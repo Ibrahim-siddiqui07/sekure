@@ -40,6 +40,7 @@ _WORLD_WRITABLE = {"777", "0777", "a+rwx", "ugo+rwx", "a=rwx"}
 
 def check(command: str, cwd: Path) -> list[Finding]:
     """All block-tier findings for one Bash command."""
+    command = shellparse.strip_heredocs(command)
     findings: list[Finding] = []
     for words in shellparse.commands(command):
         findings.extend(_check_words(words, cwd))
@@ -81,7 +82,7 @@ def _is_catastrophic(token: str, cwd: Path) -> bool:
     if glob:
         base = base[:-2] or "/"
     if all(part == ".." for part in base.split("/")):
-        return True
+        return not glob
     if base == ".":
         return not glob and (cwd / ".git").exists()
     home = os.path.normpath(str(Path.home()))
@@ -165,24 +166,46 @@ def _is_rce(command: str) -> bool:
 
 
 def _check_exfil(command: str) -> list[Finding]:
+    found: list[Finding] = []
     for statement in shellparse.split_statements(command):
         scrubbed = _IDENTITY_USE.sub(" ", statement)
-        sensitive = _KEYCHAIN.search(scrubbed) or any(
-            not (m.group(0).endswith(".pub") or _SAFE_ENV_SUFFIX.search(m.group(0)))
-            for m in _SENSITIVE_PATHS.finditer(scrubbed)
-        )
-        if sensitive and _sends(scrubbed):
+        strong, env = _sensitive_kinds(scrubbed)
+        if not (strong or env):
+            continue
+        sender = _sender_kind(scrubbed)
+        if sender and (strong or sender == "network"):
             return [Finding("bash.cred-exfil", "reads credentials and sends them over the network in one command",
                             "do not pipe secrets to the network; use the provider's own CLI login")]
-    return []
+        if sender:  # a .env copied with scp/rsync/ssh: usually a deploy, so ask rather than block
+            found = [Finding("ask.env-transfer", "copies a .env file to another host", "confirm the destination and that the file holds only what the server needs")]
+    return found
 
 
-def _sends(statement: str) -> bool:
-    """A network tool is a command word (not just text in an argument), or /dev/tcp is used."""
+def _sensitive_kinds(statement: str) -> tuple[bool, bool]:
+    """(has a credential file or keychain read, has a .env file)."""
+    strong = bool(_KEYCHAIN.search(statement))
+    env = False
+    for match in _SENSITIVE_PATHS.finditer(statement):
+        text = match.group(0)
+        if text.endswith(".pub") or _SAFE_ENV_SUFFIX.search(text):
+            continue
+        if text.split("/")[-1].startswith(".env"):
+            env = True
+        else:
+            strong = True
+    return strong, env
+
+
+def _sender_kind(statement: str) -> str:
+    """"network" (curl, wget, nc, /dev/tcp), "copy" (scp, rsync, ssh, sftp) or "" when there is no sender command."""
     if "/dev/tcp/" in statement or "/dev/udp/" in statement:
-        return True
+        return "network"
+    kind = ""
     for segment in shellparse.split_pipeline(statement):
         words = shellparse.strip_wrappers(shellparse.tokens(segment))
-        if words and _NET.fullmatch(os.path.basename(words[0])):
-            return True
-    return False
+        name = os.path.basename(words[0]) if words else ""
+        if name in ("curl", "wget", "nc", "ncat", "netcat", "socat"):
+            return "network"
+        if name in ("scp", "sftp", "rsync", "ssh"):
+            kind = "copy"
+    return kind

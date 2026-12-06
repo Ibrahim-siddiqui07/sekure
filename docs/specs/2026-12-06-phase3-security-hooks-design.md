@@ -1,7 +1,8 @@
 # Sekure Phase 3: Security Hooks Design
 
 - **Date:** 2026-12-06
-- **Status:** Approved in conversation ("do stage 2 and 3"); tier decisions come from the parent spec section 7
+- **Status:** 3a implemented (no-network hooks, branch `feat/phase3-security-hooks`); 3b not started. Approved in conversation ("do stage 2 and 3"); tier decisions come from the parent spec section 7
+- **3a deviations:** `.env` copied with `scp`/`rsync`/`ssh` is an ask (`ask.env-transfer`), not a deny, because mining real history showed deploys; `.env` sent by `curl`/`wget`/`nc` and credential files (`~/.ssh/id_*`, `~/.aws/credentials`, netrc, gh hosts, keychain) sent by anything are still denied. Exfil is matched per statement (`;`, `&&`, newline), not across the whole command line. Heredoc bodies are treated as data unless the heredoc feeds a shell. `ssh -i <key>` and `--netrc-file` are not exfil. `rm -rf ../*` is allowed; only `..` itself is denied. Allowed calls emit no output (an explicit `allow` would bypass the user permission prompt).
 - **Parent:** `2026-12-06-sekure-design.md`
 
 ## Goal

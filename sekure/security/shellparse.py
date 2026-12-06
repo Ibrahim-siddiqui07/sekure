@@ -11,6 +11,30 @@ _SUBST = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 MAX_DEPTH = 3
 
 
+_HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")
+
+
+def strip_heredocs(command: str) -> str:
+    """Drop heredoc bodies (data, e.g. a script being written) unless the heredoc feeds a shell."""
+    lines = command.split("\n")
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        i += 1
+        match = _HEREDOC.search(line)
+        if not match:
+            continue
+        end = i
+        while end < len(lines) and lines[end].strip() != match.group(2):
+            end += 1
+        prefix = strip_wrappers(tokens(line[: match.start()]))
+        if not (prefix and prefix[0] in _SHELLS):
+            i = min(end + 1, len(lines))
+    return "\n".join(out)
+
+
 def blank_quoted(text: str) -> str:
     """Replace the contents of quoted strings with spaces (same length), keeping the quotes."""
     out: list[str] = []
