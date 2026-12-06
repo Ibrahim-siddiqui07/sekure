@@ -9,7 +9,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from . import __version__, browser, budget, context, detect, doctor, hook_entry, installer, matcher, onboard, paths, skills, state
+from . import __version__, browser, budget, context, detect, doctor, hook_entry, installer, library, matcher, migrate, onboard, paths, skills, state
 from .profile import ProfileError, build_profile, load_profile
 
 
@@ -139,6 +139,82 @@ def cmd_statusline(_: argparse.Namespace) -> int:
     return hook_entry.statusline(sys.stdin, sys.stdout)
 
 
+def _backups_root() -> Path:
+    return paths.sekure_home() / "backups"
+
+
+def cmd_migrate_plan(_: argparse.Namespace) -> int:
+    print(migrate.render_plan(migrate.build_plan(Path.home(), migrate.load_config())))
+    return 0
+
+
+def cmd_migrate_apply(args: argparse.Namespace) -> int:
+    plan = migrate.build_plan(Path.home(), migrate.load_config())
+    backup_id = migrate.apply_plan(plan, Path.home(), _backups_root(), args.plan_hash)
+    print(f"applied; backup {backup_id}")
+    print(f"undo with: sekure migrate restore {backup_id}")
+    return 0
+
+
+def cmd_migrate_restore(args: argparse.Namespace) -> int:
+    migrate.restore(args.id, Path.home(), _backups_root(), force=args.force)
+    print(f"restored backup {args.id}")
+    return 0
+
+
+def cmd_migrate_list(_: argparse.Namespace) -> int:
+    for backup_id in migrate.list_backups(_backups_root()) or ["no backups"]:
+        print(backup_id)
+    return 0
+
+
+def cmd_skills_list(args: argparse.Namespace) -> int:
+    skills_dir = _root(args) / ".claude" / "skills"
+    for name in library.list_library():
+        print(f"{name} (enabled)" if (skills_dir / name).is_symlink() else name)
+    return 0
+
+
+def cmd_skills_enable(args: argparse.Namespace) -> int:
+    print(f"enabled {library.enable(_root(args), args.name)}")
+    return 0
+
+
+def cmd_skills_disable(args: argparse.Namespace) -> int:
+    library.disable(_root(args), args.name)
+    print(f"disabled {args.name}")
+    return 0
+
+
+def _add_migrate(sub: argparse._SubParsersAction) -> None:
+    migrate_p = sub.add_parser("migrate", help="staged, reversible move off overlapping plugins")
+    actions = migrate_p.add_subparsers(dest="migrate_cmd", required=True)
+    actions.add_parser("plan", help="show every change (read-only)").set_defaults(fn=cmd_migrate_plan)
+    apply_p = actions.add_parser("apply", help="back up, then apply the plan")
+    apply_p.add_argument("--plan-hash", required=True, help="hash printed by `sekure migrate plan`")
+    apply_p.set_defaults(fn=cmd_migrate_apply)
+    restore_p = actions.add_parser("restore", help="undo an apply from its backup")
+    restore_p.add_argument("id")
+    restore_p.add_argument("--force", action="store_true", help="displace conflicting paths into the backup")
+    restore_p.set_defaults(fn=cmd_migrate_restore)
+    actions.add_parser("list", help="list backups").set_defaults(fn=cmd_migrate_list)
+
+
+def _add_skills(sub: argparse._SubParsersAction) -> None:
+    skills_p = sub.add_parser("skills", help="project-scoped skill library")
+    actions = skills_p.add_subparsers(dest="skills_cmd", required=True)
+    for name, fn, help_text, takes_name in (
+        ("list", cmd_skills_list, "list library skills", False),
+        ("enable", cmd_skills_enable, "link a library skill into this project", True),
+        ("disable", cmd_skills_disable, "unlink a library skill from this project", True),
+    ):
+        p = actions.add_parser(name, help=help_text)
+        p.set_defaults(fn=fn)
+        p.add_argument("--root", help="project directory (default: cwd)")
+        if takes_name:
+            p.add_argument("name")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="sekure")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -168,6 +244,8 @@ def build_parser() -> argparse.ArgumentParser:
     step.add_argument("name")
     add("match", cmd_match, "debug: which skill a prompt routes to").add_argument("prompt")
     add("statusline", cmd_statusline, "status line command (reads Claude Code JSON on stdin)")
+    _add_migrate(sub)
+    _add_skills(sub)
     return parser
 
 
