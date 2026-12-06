@@ -78,3 +78,17 @@ def test_temp_file_cleaned_on_error(tmp_path, monkeypatch):
 
 def test_unsafe_path_error_is_value_error():
     assert issubclass(fsutil.UnsafePathError, ValueError)
+
+
+def test_overwrite_preserves_mode(tmp_path):
+    target = tmp_path / "f"
+    target.write_text("old")
+    target.chmod(0o644)
+    fsutil.safe_write(target, "new", tmp_path)
+    assert target.read_text() == "new"
+    assert (target.stat().st_mode & 0o777) == 0o644
+
+
+def test_new_file_mode_unchanged_behaviour(tmp_path):
+    fsutil.safe_write(tmp_path / "n", "x", tmp_path)
+    assert (tmp_path / "n").read_text() == "x"
