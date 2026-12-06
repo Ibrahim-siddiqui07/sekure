@@ -12,7 +12,7 @@ def applied(tmp_path):
     home = make_home(tmp_path)
     backups = tmp_path / "backups"
     plan = migrate.build_plan(home, CFG)
-    migrate.apply_plan(plan, home, backups, plan.settings_hash, now=NOW)
+    migrate.apply_plan(plan, home, backups, plan.plan_hash, now=NOW)
     return home, backups
 
 
@@ -21,7 +21,7 @@ def test_round_trip_is_byte_identical(tmp_path):
     original = snapshot(home)
     backups = tmp_path / "backups"
     plan = migrate.build_plan(home, CFG)
-    migrate.apply_plan(plan, home, backups, plan.settings_hash, now=NOW)
+    migrate.apply_plan(plan, home, backups, plan.plan_hash, now=NOW)
     assert snapshot(home) != original
     migrate.restore(ID, home, backups)
     assert snapshot(home) == original
@@ -84,7 +84,7 @@ def test_restore_settings_absent_originally(tmp_path):
     (home / ".claude" / "settings.json").unlink()
     backups = tmp_path / "backups"
     plan = migrate.build_plan(home, CFG)
-    migrate.apply_plan(plan, home, backups, plan.settings_hash, now=NOW)
+    migrate.apply_plan(plan, home, backups, plan.plan_hash, now=NOW)
     migrate.restore(ID, home, backups)
     assert not (home / ".claude" / "settings.json").exists()
 

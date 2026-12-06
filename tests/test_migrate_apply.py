@@ -21,7 +21,7 @@ def setup(tmp_path):
 def test_apply_happy_path(setup):
     home, plan, backups = setup
     target = (home / ".agents" / "skills" / "strix-a")
-    assert migrate.apply_plan(plan, home, backups, plan.settings_hash, now=NOW) == ID
+    assert migrate.apply_plan(plan, home, backups, plan.plan_hash, now=NOW) == ID
     settings = json.loads((home / ".claude" / "settings.json").read_text())
     assert settings["enabledPlugins"] == {
         "everything-claude-code@ecc": False, "python-development@wf": False,
@@ -54,7 +54,7 @@ def test_settings_edited_after_plan(setup):
     home, plan, backups = setup
     (home / ".claude" / "settings.json").write_text("{}")
     with pytest.raises(migrate.MigrateError, match="changed since plan"):
-        migrate.apply_plan(plan, home, backups, plan.settings_hash, now=NOW)
+        migrate.apply_plan(plan, home, backups, plan.plan_hash, now=NOW)
     assert not backups.exists()
 
 
@@ -63,7 +63,7 @@ def test_library_collision_changes_nothing(setup):
     (paths.sekure_home() / "library" / "skills" / "strix-b").mkdir(parents=True)
     before = snapshot(home)
     with pytest.raises(migrate.MigrateError, match="already exists"):
-        migrate.apply_plan(plan, home, backups, plan.settings_hash, now=NOW)
+        migrate.apply_plan(plan, home, backups, plan.plan_hash, now=NOW)
     assert snapshot(home) == before and not backups.exists()
 
 
@@ -77,7 +77,7 @@ def test_symlinked_settings_refused(setup, tmp_path):
     plan = migrate.build_plan(home, CFG)
     before = real.read_text()
     with pytest.raises(migrate.MigrateError, match="symlink"):
-        migrate.apply_plan(plan, home, backups, plan.settings_hash, now=NOW)
+        migrate.apply_plan(plan, home, backups, plan.plan_hash, now=NOW)
     assert real.read_text() == before and (home / ".claude" / "rules").exists()
 
 
@@ -85,14 +85,14 @@ def test_backup_id_collision(setup):
     home, plan, backups = setup
     (backups / ID).mkdir(parents=True)
     with pytest.raises(migrate.MigrateError, match="exists"):
-        migrate.apply_plan(plan, home, backups, plan.settings_hash, now=NOW)
+        migrate.apply_plan(plan, home, backups, plan.plan_hash, now=NOW)
 
 
 def test_no_plugin_changes_leaves_settings_bytes(tmp_path):
     home = make_home(tmp_path)
     (home / ".claude" / "settings.json").write_text('{"a":1}')
     plan = migrate.build_plan(home, CFG)
-    migrate.apply_plan(plan, home, tmp_path / "b", plan.settings_hash, now=NOW)
+    migrate.apply_plan(plan, home, tmp_path / "b", plan.plan_hash, now=NOW)
     assert (home / ".claude" / "settings.json").read_text() == '{"a":1}'
 
 
@@ -105,7 +105,7 @@ def test_non_utf8_settings_refused(tmp_path):
 
 def test_relative_link_still_resolves_after_move(setup):
     home, plan, backups = setup
-    migrate.apply_plan(plan, home, backups, plan.settings_hash, now=NOW)
+    migrate.apply_plan(plan, home, backups, plan.plan_hash, now=NOW)
     lib = paths.sekure_home() / "library" / "skills"
     for name in ("strix-a", "strix-b"):
         assert (lib / name / "SKILL.md").is_file()
@@ -124,9 +124,34 @@ def test_real_directory_moves_into_library(tmp_path):
     (home / ".claude" / "skills" / "strix-c").mkdir()
     (home / ".claude" / "skills" / "strix-c" / "SKILL.md").write_text("c")
     plan = migrate.build_plan(home, cfg)
-    migrate.apply_plan(plan, home, tmp_path / "b", plan.settings_hash, now=NOW)
+    migrate.apply_plan(plan, home, tmp_path / "b", plan.plan_hash, now=NOW)
     entry = paths.sekure_home() / "library" / "skills" / "strix-c"
     assert entry.is_dir() and not entry.is_symlink() and (entry / "SKILL.md").read_text() == "c"
     manifest = json.loads((tmp_path / "b" / ID / "manifest.json").read_text())
     flags = {m["to"]: m["created_link"] for m in manifest["moves"]}
     assert flags["library/strix-c"] is False and flags["library/strix-a"] is True
+
+
+@pytest.mark.parametrize("mutate", ["rules_file", "rules_removed", "skill_link", "new_skill"])
+def test_plan_hash_covers_moves(setup, mutate):
+    home, plan, backups = setup
+    claude = home / ".claude"
+    if mutate == "rules_file":
+        (claude / "rules" / "new.md").write_text("added after plan")
+    elif mutate == "rules_removed":
+        (claude / "rules" / "b.md").unlink()
+    elif mutate == "skill_link":
+        (claude / "skills" / "strix-b").unlink()
+        (claude / "skills" / "strix-b").symlink_to(home / ".agents" / "skills" / "strix-a")
+    else:
+        (claude / "skills" / "strix-a").unlink()
+    before = snapshot(home)
+    with pytest.raises(migrate.MigrateError, match="changed since plan"):
+        migrate.apply_plan(plan, home, backups, plan.plan_hash, now=NOW)
+    assert snapshot(home) == before and not backups.exists()
+
+
+def test_plan_hash_is_stable_and_distinct_from_settings_hash(setup):
+    home, plan, _ = setup
+    assert migrate.build_plan(home, CFG).plan_hash == plan.plan_hash
+    assert len(plan.plan_hash) == 16 and plan.plan_hash != plan.settings_hash

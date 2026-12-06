@@ -9,7 +9,7 @@ import re
 import shutil
 import tomllib
 from datetime import datetime, timezone
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import fsutil, paths
@@ -26,6 +26,8 @@ class Plan:
     moves: tuple[tuple[Path, str], ...]
     rules_tokens: int
     plugin_skill_counts: dict[str, int]
+    plan_hash: str = ""
+    cfg: dict | None = field(default=None, compare=False, repr=False)
 
 
 def load_config() -> dict:
@@ -80,6 +82,39 @@ def _skill_count(claude: Path, plugin: str) -> int:
     return sum(1 for _ in (claude / "plugins" / "cache").glob(f"*/{plugin}/*/skills/*/SKILL.md"))
 
 
+def _entry_fingerprint(path: Path) -> list:
+    """A link by its target; a directory by its recursive names and file sizes; else its type."""
+    if path.is_symlink():
+        return ["link", os.readlink(path)]
+    if path.is_dir():
+        listing = []
+        for p in sorted(path.rglob("*")):
+            rel = str(p.relative_to(path))
+            if p.is_symlink():
+                listing.append([rel, "link", os.readlink(p)])
+            elif p.is_file():
+                listing.append([rel, "file", p.stat().st_size])
+            else:
+                listing.append([rel, "dir"])
+        return ["dir", listing]
+    return ["other", path.stat().st_size if path.exists() else -1]
+
+
+def _plan_hash(settings_digest: str, plugin_changes: tuple[str, ...], moves: list[tuple[Path, str]]) -> str:
+    rendered = json.dumps(
+        {
+            "settings": settings_digest,
+            "plugins": sorted(plugin_changes),
+            "moves": sorted(
+                [str(src), label, src.is_symlink(), _entry_fingerprint(src)] for src, label in moves
+            ),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(rendered.encode("utf-8")).hexdigest()[:16]
+
+
 def build_plan(home: Path, cfg: dict) -> Plan:
     raw, data = read_settings(home)
     claude = home / ".claude"
@@ -96,12 +131,16 @@ def build_plan(home: Path, cfg: dict) -> Plan:
         entry = claude / "skills" / name
         if entry.is_symlink() or entry.exists():
             moves.append((entry, f"library/{name}"))
+    digest = settings_hash(raw)
+    changes = _plugin_changes(data, disable)
     return Plan(
-        settings_hash=settings_hash(raw),
-        plugin_changes=_plugin_changes(data, disable),
+        settings_hash=digest,
+        plugin_changes=changes,
         moves=tuple(moves),
         rules_tokens=rules_tokens,
         plugin_skill_counts={name: _skill_count(claude, name) for name in sorted(disable)},
+        plan_hash=_plan_hash(digest, changes, moves),
+        cfg=cfg,
     )
 
 
@@ -113,7 +152,7 @@ def render_plan(plan: Plan) -> str:
     lines.append(f"Always-on rules tokens saved: ~{plan.rules_tokens}")
     lines.append("Skills removed per plugin:")
     lines += [f"  - {name}: {count}" for name, count in plan.plugin_skill_counts.items()]
-    lines.append(f"plan hash: {plan.settings_hash}")
+    lines.append(f"plan hash: {plan.plan_hash}")
     return "\n".join(lines)
 
 
@@ -166,10 +205,11 @@ def _disabled_settings_text(data: dict, plugins: tuple[str, ...]) -> str:
 
 def apply_plan(plan: Plan, home: Path, backups_root: Path, expected_hash: str, now: datetime | None = None) -> str:
     """Back up, then apply `plan`. Returns the backup id. Raises before touching anything if unsafe."""
+    fresh = build_plan(home, plan.cfg if plan.cfg is not None else load_config())
+    if not (fresh.plan_hash == plan.plan_hash == expected_hash):
+        raise MigrateError("the plan (settings.json, plugins, or files to move) changed since plan; re-run sekure migrate plan")
+    plan = fresh
     raw, data = read_settings(home)
-    current = settings_hash(raw)
-    if current != expected_hash or current != plan.settings_hash:
-        raise MigrateError("settings.json changed since plan; re-run sekure migrate plan")
     if _settings_path(home).is_symlink():
         raise MigrateError(f"{_settings_path(home)} is a symlink; refusing to write through it")
     for src, label in plan.moves:

@@ -64,7 +64,7 @@ def test_non_dict_enabled_plugins_ignored(tmp_path):
 def test_render_plan(tmp_path):
     plan = migrate.build_plan(make_home(tmp_path), CFG)
     text = migrate.render_plan(plan)
-    assert f"plan hash: {plan.settings_hash}" in text
+    assert f"plan hash: {plan.plan_hash}" in text
     assert "everything-claude-code@ecc" in text
     assert "library/strix-a" in text
     assert "13" in text and "everything-claude-code: 3" in text
