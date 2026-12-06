@@ -64,3 +64,8 @@ def test_write_cache_refuses_symlinked_cache(tmp_path, monkeypatch):
     with pytest.raises(fsutil.UnsafePathError):
         doctor.write_cache({})
     assert victim.read_text() == "secret"
+
+
+def test_toolcache_is_the_source_and_doctor_reexports():
+    from sekure import toolcache
+    assert doctor.read_cache is toolcache.read_cache and doctor.missing is toolcache.missing

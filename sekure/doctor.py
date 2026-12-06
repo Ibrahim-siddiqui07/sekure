@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 
 from . import paths
 from .fsutil import safe_write
+from .toolcache import missing, read_cache  # noqa: F401 - re-exported for callers
 
 _VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?")
 PROBE_TIMEOUT_S = 5
@@ -77,17 +78,3 @@ def write_cache(results: dict[str, ProbeResult]) -> None:
         "tools": {n: {"ok": r.ok, "version": r.version, "path": r.path} for n, r in results.items()},
     }
     safe_write(target, json.dumps(payload, indent=2), paths.sekure_home())
-
-
-def read_cache() -> dict[str, bool] | None:
-    try:
-        data = json.loads(paths.doctor_cache_path().read_text(encoding="utf-8"))
-        return {name: bool(info.get("ok")) for name, info in data["tools"].items()}
-    except (OSError, ValueError, KeyError, AttributeError):
-        return None
-
-
-def missing(cache: dict[str, bool] | None, required: tuple[str, ...]) -> tuple[str, ...]:
-    if cache is None:
-        return ()
-    return tuple(name for name in required if name in cache and not cache[name])

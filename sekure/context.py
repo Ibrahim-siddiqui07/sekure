@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Sequence
 
-from . import doctor
+from . import toolcache
 from .profile import Profile
 from .skills import Skill
 
@@ -51,7 +51,7 @@ def _skills_line(catalog: Sequence[Skill], disabled: frozenset[str], cache: dict
     for skill in catalog:
         if skill.name in disabled:
             continue
-        gone = doctor.missing(cache, skill.requires)
+        gone = toolcache.missing(cache, skill.requires)
         parts.append(f"{skill.name} (needs {', '.join(gone)})" if gone else skill.name)
     return ", ".join(parts) if parts else "(none)"
 

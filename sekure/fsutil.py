@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 from pathlib import Path
 
 
@@ -31,6 +30,8 @@ def _check_no_symlinks(root: Path, rel: Path) -> None:
 
 
 def safe_write(path: Path, text: str, root: Path) -> None:
+    import tempfile  # deferred: only writers pay for it, not the read-only hook path
+
     resolved_root = root.resolve()
     rel = _relative_to_root(path, root, resolved_root)
     if not rel.parts:

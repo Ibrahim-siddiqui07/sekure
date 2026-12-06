@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 from typing import Any, Callable, TextIO
 
-from . import __version__, context, doctor, matcher, paths, skills, state
+from . import __version__, context, matcher, paths, skills, state, toolcache
 from . import statusline as statusline_mod
 from .profile import Profile, ProfileError, load_profile
 
@@ -65,7 +65,7 @@ def session_start(payload: dict[str, Any], stdout: TextIO) -> None:
         _emit(stdout, "SessionStart", f"sekure: profile error, fix .sekure/profile.toml: {error}"[:800])
         return
     text = context.render_session_context(
-        prof, skills.load_catalog(paths.skills_dir()), doctor.read_cache(), state.is_off(root), __version__
+        prof, skills.load_catalog(paths.skills_dir()), toolcache.read_cache(), state.is_off(root), __version__
     )
     _emit(stdout, "SessionStart", text)
 
@@ -92,7 +92,7 @@ def statusline(stdin: TextIO, stdout: TextIO) -> int:
         payload = payload if isinstance(payload, dict) else {}
         root = paths.find_project_root(statusline_mod.cwd_from(payload))
         prof = load_profile(root)
-        line = statusline_mod.render(prof, state.read_state(root), statusline_mod.cost_from(payload), doctor.read_cache())
+        line = statusline_mod.render(prof, state.read_state(root), statusline_mod.cost_from(payload), toolcache.read_cache())
     except Exception:  # noqa: BLE001 - never crash the status line; log and show a placeholder
         _log.exception("statusline failed")
         line = "sekure ?"
