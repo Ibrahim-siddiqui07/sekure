@@ -41,3 +41,12 @@ These facts come from search excerpts of code.claude.com docs, not full-page rea
 - **Weakest skill:** `research`, at 1/3 in both configs. It's the forked skill (`context: fork`, agent `scout`).
 - **Conclusion:** routing comes mostly from the model (descriptions plus the session instruction). The high-precision hint adds roughly 10 points and stays on.
 - **Namespace check (same day):** the parser now counts only `sekure:<skill>`. Re-running the 9 debug, verify and research prompts gave identical results (debug 3/3, verify 2/3, research 1/3), with no built-in `debug` or `verify` hits. The published 29/32 stands. Both research misses went straight to Bash with no skill call. The research description was reworded generally ("how a library or framework behaves", "which tool to choose"). The held-out set has now been seen, so judging any effect of that change needs a fresh set.
+
+## Hook behaviour spike on Claude Code 2.1.296 (2026-12-06)
+- **Setup:** a throwaway plugin loaded with `--plugin-dir`, `--setting-sources project`, `--allowedTools Bash`, model haiku. The model was asked to run `echo hi > marker.txt`.
+- **`permissionDecision: "deny"`:** the command did not run. The tool result was `PreToolUse:Bash hook error: <reason>`.
+- **Timeout with `onFailure: "block"`:** did not run ("timed out; blocking because onFailure is \"block\"").
+- **Exit 1 with `onFailure: "block"`:** did not run ("failed; blocking because onFailure is \"block\"").
+- **Logging hook with the user's settings (RTK hook present):** the hook received the original `tool_input.command`.
+- **No-hook control:** the command ran.
+- **Gotcha:** zsh does not word-split unquoted `$VAR`, so `claude $FLAGS` passed `--plugin-dir <path>` as one argument ("unknown option"). Quote each flag separately.
