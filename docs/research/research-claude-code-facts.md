@@ -24,3 +24,10 @@ These facts come from search excerpts of code.claude.com docs, not full-page rea
 - `claude -p … --plugin-dir . --output-format stream-json --verbose` works. The `system`/`init` event lists the loaded skills by namespaced name (`sekure:debug`, …) and the plugins. This confirms the plugin loads.
 - Tool calls arrive as `tool_use` blocks inside `assistant` messages. Spike setup: haiku, unconfigured repo, plus 17 other user plugins loaded. In that setup, the prompt "The checkout page throws an error when the cart is empty" did **not** invoke `sekure:debug`; the model went straight to Bash/grep. The exact `Skill` tool_use input shape is still unconfirmed.
 - Follow-up, needed before claiming auto-routing works: a controlled live eval with a configured fixture repo (profile present, so the prompt hint fires), the user's other plugins excluded, sonnet as the model, and held-out prompts written by someone other than the skill author.
+
+## Controlled live routing check (2026-12-06)
+- **Isolation:** `--setting-sources project` keeps the user's enabled plugins out. The `init` event listed only `sekure` and Claude Code's built-in `cc-plugin-*`. The fixture was a git repo configured with `sekure init`. Runs used sonnet with `--permission-mode plan`.
+- **Skill call shape (confirmed):** `{"type":"tool_use","name":"Skill","input":{"skill":"sekure:slop"}}`.
+- **Run 1, soft hint** ("sekure: likely skill -> X"): 1/4 routed. `slop` routed; `debug`, `build` and `review` went straight to tools.
+- **Run 2, imperative hint** ("…matches the `X` skill. Invoke it first with the Skill tool (sekure:X)…") plus a SessionStart line telling the model to invoke the matching skill: 2/2 routed (`sekure:debug`, `sekure:build`).
+- **Caveat:** n=6 total and 3 of the 3 matched prompts after the change. This is directional, not a benchmark. Run a held-out live eval of about 20+ prompts before claiming a rate. Cost was about $0.10–0.35 per prompt on sonnet.

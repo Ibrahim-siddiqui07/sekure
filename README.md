@@ -7,7 +7,7 @@ It's a Claude Code plugin with a portable core: the rules and skills also work i
 ## What you get
 
 - **Lean always-on rules.** About 1.7k tokens load every session: core engineering rules, skill descriptions and a short project block. A typical stack of plugins loads 20–30k. CI enforces the budget.
-- **Skills that pick themselves.** You never need to type a `/` command. Each of the 12 skills has a sharp "Use when… Not for…" trigger, `AGENTS.md` holds a routing table, a tiny keyword hint fires on each prompt, and every skill ends by naming the next step (build → verify → review).
+- **Skills that pick themselves.** The goal is that you never need to type a `/` command. Each of the 12 skills has a sharp "Use when… Not for…" trigger, `AGENTS.md` holds a routing table, and a keyword hint on each prompt tells the agent which skill to invoke. Every skill also ends by naming the next step (build → verify → review). In an early live check on sonnet, 3 of 3 matched prompts invoked the right skill after the hint was made explicit. That's a small sample; see Status.
 - **Onboarding interview.** The first session in a repo asks what you care about most (security, speed, performance, readability, cost) and writes `.sekure/profile.toml`. That profile tunes review depth, panels, enabled skills and model choice.
 - **Critical paths get the strongest model.** Auth, payments, crypto, secrets, migrations, infra, CI and agent config always get opus plus a security review. No preset can relax this.
 - **4by1 panel.** For high-stakes decisions, a critic, an advocate and an independent reviewer work blind to each other, then an opus judge checks their claims against the code. It's there to counter agents' tendency to just agree with you.
@@ -20,7 +20,7 @@ It's a Claude Code plugin with a portable core: the rules and skills also work i
 /plugin install sekure@sekure
 ```
 
-Open a session in any repo and Sekure starts the onboarding interview. To install the external tools once per machine (gitleaks, semgrep, ruff, osv-scanner, SkillSpector, agent-browser, rtk):
+When you open a session in a repo that isn't configured yet, Sekure asks the agent to run the onboarding interview. You can also say "set up sekure". To install the external tools once per machine (gitleaks, semgrep, ruff, osv-scanner, SkillSpector, agent-browser, rtk):
 
 ```bash
 sekure doctor                 # what's installed
@@ -50,7 +50,7 @@ Requires Python ≥ 3.11 as `python3`. Sekure itself has no Python dependencies.
 
 This is Phase 1 (Foundation). Later phases: migration off overlapping plugins → tiered security hooks → deterministic slop scanner → automatic 4by1 triggers and model routing → vault learning loop and integrations registry. The design is in [`docs/specs/`](docs/specs/), and the research behind every choice, with sources, is in [`docs/research/`](docs/research/).
 
-Known limitation: the offline routing eval scores well on prompts written by the skill author. A controlled live eval with held-out prompts is still to do (see `docs/research/research-claude-code-facts.md`).
+Known limitations: the offline routing eval (precision 1.0, recall 0.96) uses prompts written by the skill author, and the live check covered only 6 prompts. A held-out live eval is still to do (see `docs/research/research-claude-code-facts.md`). CI has not run yet; it runs on the first push.
 
 ## Credits
 

@@ -46,7 +46,7 @@ def test_prompt_hint_match(tmp_path, skills_root, monkeypatch):
     configure(tmp_path)
     _, out = run(hook_entry.prompt_hint, {"cwd": str(tmp_path), "prompt": "there is a bug in login"})
     ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
-    assert ctx == "sekure: likely skill -> debug"
+    assert ctx.startswith("sekure: this request matches the `debug` skill") and "sekure:debug" in ctx
 
 
 def test_prompt_hint_silent_when_off_or_unconfigured(tmp_path, skills_root, monkeypatch):

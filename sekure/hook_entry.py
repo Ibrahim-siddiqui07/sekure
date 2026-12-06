@@ -83,7 +83,7 @@ def prompt_hint(payload: dict[str, Any], stdout: TextIO) -> None:
     index = matcher.build_index(skills.load_catalog(paths.skills_dir()))
     hit = matcher.match(str(payload.get("prompt", "")), index, prof.disabled_skills())
     if hit:
-        _emit(stdout, "UserPromptSubmit", f"sekure: likely skill -> {hit.skill}")
+        _emit(stdout, "UserPromptSubmit", f"sekure: this request matches the `{hit.skill}` skill. Invoke it first with the Skill tool (sekure:{hit.skill}), then follow its steps.")
 
 
 def statusline(stdin: TextIO, stdout: TextIO) -> int:

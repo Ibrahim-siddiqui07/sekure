@@ -11,6 +11,7 @@ from sekure import onboard, tomlw
 
 ROOT = Path(__file__).parents[1]
 SLACK = float(os.environ.get("SEKURE_LATENCY_SLACK", "1.0"))
+TIMING_RUNS = 3
 
 
 def call(script, payload, env_extra):
@@ -35,14 +36,15 @@ def test_hook_runs_isolated_within_budget(tmp_path, skills_root, script, budget)
     env = {"SEKURE_SKILLS_DIR": str(skills_root), "SEKURE_HOME": str(tmp_path / "home")}
     payload = {"cwd": str(repo), "prompt": "fix this bug"}
     call(script, payload, env)  # warm the bytecode cache so we time steady state
-    proc, elapsed = call(script, payload, env)
+    # Best of N: wall-clock timing on a loaded machine is noisy; the minimum reflects the hook's own cost.
+    proc, elapsed = min((call(script, payload, env) for _ in range(TIMING_RUNS)), key=lambda r: r[1])
     assert proc.returncode == 0, proc.stderr
     print(f"LATENCY {script} {elapsed:.3f}s (budget {budget}s)")
     assert elapsed < budget * SLACK, f"{script} took {elapsed:.3f}s"
     out = json.loads(proc.stdout)
     assert "hookSpecificOutput" in out
     if script == "prompt_hint.py":
-        assert "likely skill -> debug" in out["hookSpecificOutput"]["additionalContext"]
+        assert "sekure:debug" in out["hookSpecificOutput"]["additionalContext"]
 
 
 def test_statusline_command_within_budget(tmp_path):
@@ -51,9 +53,13 @@ def test_statusline_command_within_budget(tmp_path):
     cmd = [sys.executable, "-I", str(ROOT / "bin" / "sekure"), "statusline"]
     payload = json.dumps({"cwd": str(repo), "cost": {"total_cost_usd": 1.5}})
     subprocess.run(cmd, input=payload, capture_output=True, text=True, env=env, timeout=10)
-    start = time.perf_counter()
-    proc = subprocess.run(cmd, input=payload, capture_output=True, text=True, env=env, timeout=10)
-    elapsed = time.perf_counter() - start
+
+    def timed():
+        start = time.perf_counter()
+        result = subprocess.run(cmd, input=payload, capture_output=True, text=True, env=env, timeout=10)
+        return result, time.perf_counter() - start
+
+    proc, elapsed = min((timed() for _ in range(TIMING_RUNS)), key=lambda r: r[1])
     assert proc.returncode == 0, proc.stderr
     print(f"LATENCY statusline {elapsed:.3f}s (budget 0.15s)")
     assert proc.stdout.startswith("sekure"), proc.stdout

@@ -28,7 +28,7 @@ def render_session_context(
         f"sekure {plugin_version} | preset {prof.preset} | priorities {' > '.join(prof.priorities)}",
         _critical_line(prof.critical_paths),
         "skills: " + _skills_line(catalog, prof.disabled_skills(), tool_cache),
-        "flow: build -> verify -> review. Critical paths: opus + security review; 4by1 on high-stakes calls.",
+        "Before acting on a request, invoke the matching sekure skill with the Skill tool. Flow: build -> verify -> review. Critical paths: opus + security review; 4by1 on high-stakes calls.",
     ]
     if resume_step:
         lines.append(f"sekure: context was compacted; resume step: {resume_step} (continue that skill's procedure).")

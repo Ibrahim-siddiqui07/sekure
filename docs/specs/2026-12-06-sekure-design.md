@@ -344,4 +344,6 @@ Every registry entry records: pinned version, license, SkillSpector result, acti
 - Claude Code specifics were verified from doc excerpts (`docs/research/research-claude-code-facts.md`). Still unconfirmed: whether a skill's `model:` lasts for the turn or the session, and exactly where skill invocations appear in stream-json. A Phase 1 spike settles both.
 - Routing-eval threshold: 85% is a starting guess. It ratchets once there is a baseline.
 - Slop weights are uncalibrated by design until Phase 4 calibration.
-- RTK and context-mode coexistence is untested. context-mode stays off until the test passes.
+- RTK and context-mode coexistence is untested. The compatibility test moved out of Phase 1 to Phase 2 (migration); context-mode stays off until it passes. Observed: context-mode writes its own routing rules into a project's `CLAUDE.md` when a session runs there.
+- Live auto-routing: early evidence is positive (3/3 after the imperative hint, n=6 total) but not yet benchmarked. A held-out live eval of 20+ prompts is required before claiming a rate.
+- SkillSpector has not scanned the vendored references yet. The first CI run may flag content that needs triage.
