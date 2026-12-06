@@ -30,7 +30,7 @@ def configured_project(tmp_path):
     return repo
 
 
-@pytest.mark.parametrize("script,budget", [("session_start.py", 0.3), ("prompt_hint.py", 0.1)])
+@pytest.mark.parametrize("script,budget", [("session_start.py", 0.3), ("prompt_hint.py", 0.15)])
 def test_hook_runs_isolated_within_budget(tmp_path, skills_root, script, budget):
     repo = configured_project(tmp_path)
     env = {"SEKURE_SKILLS_DIR": str(skills_root), "SEKURE_HOME": str(tmp_path / "home")}

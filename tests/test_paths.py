@@ -70,6 +70,7 @@ def test_default_home_dir_never_a_marker_even_with_custom_sekure_home(tmp_path, 
     (home / ".sekure").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("SEKURE_HOME", str(tmp_path / "elsewhere"))
+    (tmp_path / ".git").mkdir()  # bound the walk inside the test dir, whatever lies above it
     project = home / "code" / "app"
     project.mkdir(parents=True)
-    assert paths.find_project_root(project) == project
+    assert paths.find_project_root(project) == tmp_path  # walked past home/.sekure
