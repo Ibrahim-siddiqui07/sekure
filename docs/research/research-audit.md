@@ -14,3 +14,7 @@ Estimated always-on context today: ~20-30k tokens (rules ~2.8k, SessionStart inj
 | graphify, unslop, apple-design | unclear | Keep as on-demand skills |
 
 Conflicts: 6 overlapping code reviewers, ~5 TDD sources, ~5 security sources, 4 stacked context-saving hook systems (context-mode + rtk both rewrite Bash), competing "first-step" mandates (superpowers vs context-mode vs ECC rules), many Stop hooks adding latency.
+
+## Correction (2026-12-06, from a live `init` event)
+- The Strix skills in `~/.claude/skills` are symlinks to `~/.agents/skills`, and Claude Code loads each one once. Claude Code doesn't load `~/.agents/skills` at all (that's where the Cloudflare skills are), so nothing was double-loaded.
+- Measured: 231 skills, 95 of them from everything-claude-code.
