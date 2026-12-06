@@ -14,11 +14,16 @@ _log = logging.getLogger("sekure.hooks")
 
 
 def _setup_logging() -> None:
-    if _log.handlers:
+    target = paths.log_path()
+    current = next((h for h in _log.handlers if isinstance(h, logging.FileHandler)), None)
+    if current is not None and Path(current.baseFilename) == target:
         return
+    for old in list(_log.handlers):
+        _log.removeHandler(old)
+        old.close()
     try:
-        paths.log_path().parent.mkdir(parents=True, exist_ok=True)
-        handler: logging.Handler = logging.FileHandler(paths.log_path(), encoding="utf-8")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        handler: logging.Handler = logging.FileHandler(target, encoding="utf-8", delay=True)
     except OSError:
         handler = logging.NullHandler()
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))

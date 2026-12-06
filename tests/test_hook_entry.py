@@ -64,3 +64,12 @@ def test_statusline_entry(tmp_path, monkeypatch):
     configure(tmp_path)
     _, out = run(hook_entry.statusline, {"cwd": str(tmp_path), "cost": {"total_cost_usd": 2}})
     assert out.strip() == "sekure ▸ balanced ▸ idle ▸ $2.00"
+
+
+def test_log_follows_sekure_home(tmp_path, monkeypatch):
+    first, second = tmp_path / "one", tmp_path / "two"
+    monkeypatch.setenv("SEKURE_HOME", str(first))
+    hook_entry.session_start(io.StringIO("not json"), io.StringIO())
+    monkeypatch.setenv("SEKURE_HOME", str(second))
+    hook_entry.session_start(io.StringIO("not json"), io.StringIO())
+    assert (first / "logs" / "hooks.log").is_file() and (second / "logs" / "hooks.log").is_file()

@@ -30,6 +30,15 @@ def make_skill(root: Path, name: str, description: str, triggers: str, requires:
     )
 
 
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Never touch the real ~/.sekure, and never inherit the developer's off switch."""
+    home = tmp_path_factory.mktemp("sekure-home")
+    monkeypatch.setenv("SEKURE_HOME", str(home))
+    monkeypatch.delenv("SEKURE_OFF", raising=False)
+    return home
+
+
 @pytest.fixture
 def skills_root(tmp_path: Path) -> Path:
     root = tmp_path / "skills"

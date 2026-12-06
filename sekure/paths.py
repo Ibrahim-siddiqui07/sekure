@@ -43,12 +43,16 @@ def state_path(root: Path) -> Path:
 
 
 def find_project_root(start: Path) -> Path:
+    """Nearest dir with a project .sekure/, bounded by the git root.
+
+    The machine-level sekure_home() is also named .sekure, so it is never a project marker.
+    """
     start = start.resolve()
-    candidates = [start, *start.parents]
-    for directory in candidates:
-        if (directory / PROJECT_DIR).is_dir():
+    home = sekure_home().resolve()
+    for directory in (start, *start.parents):
+        marker = directory / PROJECT_DIR
+        if marker.is_dir() and marker.resolve() != home:
             return directory
-    for directory in candidates:
         if (directory / ".git").exists():
             return directory
     return start

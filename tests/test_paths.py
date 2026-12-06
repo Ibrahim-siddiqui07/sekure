@@ -39,3 +39,19 @@ def test_find_project_root_falls_back_to_git(tmp_path):
 
 def test_find_project_root_falls_back_to_start(tmp_path):
     assert paths.find_project_root(tmp_path) == tmp_path
+
+
+def test_sekure_home_is_not_a_project_marker(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("SEKURE_HOME", str(home / ".sekure"))
+    (home / ".sekure").mkdir(parents=True)
+    project = home / "code" / "app"
+    project.mkdir(parents=True)
+    assert paths.find_project_root(project) == project
+
+
+def test_git_root_bounds_the_search(tmp_path):
+    (tmp_path / ".sekure").mkdir()
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    assert paths.find_project_root(repo / "src") == repo
