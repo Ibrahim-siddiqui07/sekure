@@ -44,6 +44,31 @@ Requires Python ≥ 3.11 as `python3`. Sekure itself has no Python dependencies.
 | `sekure budget` | Check the always-on token budget |
 | `sekure match "<prompt>"` | Show which skill a prompt routes to |
 
+## Migrating from other plugins
+
+`sekure migrate` moves you off overlapping plugins and rules in steps you can undo. It never deletes: plugins are disabled (they stay installed) and files move into a backup folder.
+
+| Command | What it does |
+|---|---|
+| `sekure migrate plan` | Read-only. Lists every change, the always-on rule tokens saved, skills removed per plugin, and a `plan hash` of your `~/.claude/settings.json` |
+| `sekure migrate apply --plan-hash <hash>` | Backs up to `~/.sekure/backups/<UTC timestamp>/`, then disables the listed plugins, archives `~/.claude/rules/`, and moves the Strix skills into the Sekure library. Refuses if `settings.json` changed since the plan |
+| `sekure migrate restore <timestamp> [--force]` | Puts back the exact original `settings.json` and every moved path. Refuses to overwrite a path that now exists; `--force` sets it aside inside the backup instead |
+| `sekure migrate list` | Lists backups |
+
+Run `plan`, read it, then `apply` with the hash it printed. Your `~/.claude/CLAUDE.md` is never touched.
+
+### Project-scoped skills
+
+Skills moved into the library (the Strix pentest skills) stop loading everywhere. Turn them on only where you need them:
+
+```
+sekure skills list
+sekure skills enable penetration-testing-with-strix
+sekure skills disable penetration-testing-with-strix
+```
+
+`enable` links the skill into the project's `.claude/skills/` and adds that path to `.git/info/exclude`, so the personal link is never committed.
+
 ## Presets
 
 `balanced` (default) · `ship-fast` · `fortress` · `perf-first` · `prototype` · `regulated`. Add your own in `~/.sekure/presets/<name>.toml` with `extends = "<preset>"`.
