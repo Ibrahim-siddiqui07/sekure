@@ -1,0 +1,21 @@
+# Claude Code platform facts (verified 2026-12-06)
+
+These facts come from search excerpts of code.claude.com docs, not full-page reads. Re-check them against the linked pages when one matters.
+
+| Topic | Fact | Source |
+|---|---|---|
+| Skill descriptions | `description` + `when_to_use` are separate fields. The combined text is truncated at 1,536 chars in the listing (`skillListingMaxDescChars`). The listing budget is 1% of context (fallback 8,000 chars, `skillListingBudgetFraction`). Over budget, descriptions of the least-used skills are dropped | https://code.claude.com/docs/en/skills |
+| Skill forking | Frontmatter `context: fork`, `agent:`, `model:`, `effort:`, `background:`. A forked skill does not see the conversation history. Unclear whether `model:` lasts for the turn or the session | https://code.claude.com/docs/en/skills |
+| Subagents | `model`: `sonnet`/`opus`/`haiku`/`inherit`/`fable` or a full ID. `tools` is an allowlist and `disallowedTools` a denylist. Plugin agents ignore `permissionMode`, `mcpServers`, `hooks`, `initialPrompt` | https://code.claude.com/docs/en/sub-agents |
+| Plugin layout | Only `plugin.json` goes in `.claude-plugin/`. `skills/`, `agents/`, `commands/` and `hooks/hooks.json` sit at the plugin root. `marketplace.json` goes in `.claude-plugin/` at the marketplace root | https://code.claude.com/docs/en/plugins-reference |
+| Plugin settings | **No `statusLine`**. Only `agent` and `subagentStatusLine` are supported | https://code.claude.com/docs/en/plugins-reference |
+| Hook blocking | Exit 2 blocks. Exit 1 is a non-blocking error (fails open). PreToolUse `permissionDecision`: allow/deny/ask/defer, and the most restrictive wins. `deny` holds even in bypass mode | https://code.claude.com/docs/en/hooks |
+| Hook timeouts | `timeout` is in seconds (command default 600). A timed-out PreToolUse hook does **not** block unless `onFailure: "block"` is set | https://code.claude.com/docs/en/hooks |
+| SessionStart | Sources: startup/resume/clear/compact/fork. Inject via `hookSpecificOutput.additionalContext` | https://code.claude.com/docs/en/hooks |
+| UserPromptSubmit | `hookSpecificOutput.additionalContext`. A top-level field is ignored | https://code.claude.com/docs/en/hooks |
+| PostCompact | Exists, but has no decision control and cannot add context. Use SessionStart with matcher `compact` | https://code.claude.com/docs/en/hooks |
+| Hook output cap | 10,000 chars per field. Longer output is saved to a file with a 2,000-char preview | https://code.claude.com/docs/en/hooks |
+| AGENTS.md | Read natively (v2.1.277+) only when no CLAUDE.md exists. Otherwise use `@AGENTS.md` in CLAUDE.md | https://code.claude.com/docs/en/memory |
+| Per-project skill disable | `permissions.deny: ["Skill(plugin:skill)"]` in `.claude/settings.json`. `skillOverrides` doesn't apply to plugin skills | https://code.claude.com/docs/en/settings-reference |
+| Headless routing | `claude -p --output-format stream-json --verbose` emits tool events. Skill calls are presumed to appear as `Skill` tool_use (unconfirmed) | https://code.claude.com/docs/en/headless |
+| Deferred MCP | `ENABLE_TOOL_SEARCH` unset/true = deferred, `auto`, `auto:N`, `false`. Per-server `alwaysLoad` | https://code.claude.com/docs/en/mcp |
