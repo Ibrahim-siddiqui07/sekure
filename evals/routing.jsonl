@@ -1,0 +1,54 @@
+{"prompt": "Build a CSV export for the reports page", "skill": "build"}
+{"prompt": "Implement rate limiting on the login endpoint", "skill": "build"}
+{"prompt": "Can you add a feature so users can reset their password", "skill": "build"}
+{"prompt": "We need a new feature: dark mode toggle", "skill": "build"}
+{"prompt": "Add support for webhooks in the billing service", "skill": "build"}
+{"prompt": "The checkout page throws an error when the cart is empty", "skill": "debug"}
+{"prompt": "My tests are failing after the upgrade", "skill": "debug"}
+{"prompt": "There's a bug where emails are sent twice", "skill": "debug"}
+{"prompt": "The app crashes on startup", "skill": "debug"}
+{"prompt": "Search is not working anymore", "skill": "debug"}
+{"prompt": "Here's the stack trace, what's going on", "skill": "debug"}
+{"prompt": "Is it done? Can we ship it", "skill": "verify"}
+{"prompt": "Ready to merge?", "skill": "verify"}
+{"prompt": "Please double check the migration actually ran", "skill": "verify"}
+{"prompt": "Review this diff before I push", "skill": "review"}
+{"prompt": "Can you do a code review of my branch", "skill": "review"}
+{"prompt": "Look over the pull request from yesterday", "skill": "review"}
+{"prompt": "Is this endpoint secure?", "skill": "security"}
+{"prompt": "Check the auth flow for vulnerabilities", "skill": "security"}
+{"prompt": "Are we leaking any secrets or the api key here", "skill": "security"}
+{"prompt": "Is this query safe from injection", "skill": "security"}
+{"prompt": "What's the slop score of this module", "skill": "slop"}
+{"prompt": "Deslop the utils folder", "skill": "slop"}
+{"prompt": "Clean up this file, it's messy", "skill": "slop"}
+{"prompt": "Can you simplify this function without changing behavior", "skill": "slop"}
+{"prompt": "The dashboard is really slow", "skill": "perf"}
+{"prompt": "Optimize the image pipeline", "skill": "perf"}
+{"prompt": "We have a memory leak in the worker", "skill": "perf"}
+{"prompt": "API latency doubled since Monday", "skill": "perf"}
+{"prompt": "Test the page at localhost:3000 and tell me if signup works", "skill": "browser"}
+{"prompt": "Take a screenshot of the settings screen", "skill": "browser"}
+{"prompt": "Check the UI after my CSS change", "skill": "browser"}
+{"prompt": "Click through the onboarding flow in the browser", "skill": "browser"}
+{"prompt": "Research the best Python job queue for our use case", "skill": "research"}
+{"prompt": "Compare Prisma and Drizzle for this project", "skill": "research"}
+{"prompt": "Which library should we use for PDF parsing", "skill": "research"}
+{"prompt": "Find out how Stripe handles idempotency keys", "skill": "research"}
+{"prompt": "Run a 4by1 on moving to microservices", "skill": "panel"}
+{"prompt": "I want a second opinion on this schema", "skill": "panel"}
+{"prompt": "Big decision: should we drop Redis", "skill": "panel"}
+{"prompt": "Help me with this architecture decision", "skill": "panel"}
+{"prompt": "What do we know about the payments service", "skill": "vault"}
+{"prompt": "Record a decision: we use Postgres for queues", "skill": "vault"}
+{"prompt": "Save this gotcha about the timezone bug", "skill": "vault"}
+{"prompt": "Retune sekure for this repo", "skill": "onboard"}
+{"prompt": "Set up sekure here", "skill": "onboard"}
+{"prompt": "Thanks, that's all for now", "skill": "none"}
+{"prompt": "Good morning", "skill": "none"}
+{"prompt": "What does this function return?", "skill": "none"}
+{"prompt": "Explain how the router works", "skill": "none"}
+{"prompt": "Rename the variable x to count", "skill": "none"}
+{"prompt": "How many files are in src?", "skill": "none"}
+{"prompt": "Write a haiku about Mondays", "skill": "none"}
+{"prompt": "Update the README wording", "skill": "none"}

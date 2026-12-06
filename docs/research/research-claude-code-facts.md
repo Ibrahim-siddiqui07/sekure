@@ -19,3 +19,8 @@ These facts come from search excerpts of code.claude.com docs, not full-page rea
 | Per-project skill disable | `permissions.deny: ["Skill(plugin:skill)"]` in `.claude/settings.json`. `skillOverrides` doesn't apply to plugin skills | https://code.claude.com/docs/en/settings-reference |
 | Headless routing | `claude -p --output-format stream-json --verbose` emits tool events. Skill calls are presumed to appear as `Skill` tool_use (unconfirmed) | https://code.claude.com/docs/en/headless |
 | Deferred MCP | `ENABLE_TOOL_SEARCH` unset/true = deferred, `auto`, `auto:N`, `false`. Per-server `alwaysLoad` | https://code.claude.com/docs/en/mcp |
+
+## Live routing spike (2026-12-06)
+- `claude -p … --plugin-dir . --output-format stream-json --verbose` works. The `system`/`init` event lists the loaded skills by namespaced name (`sekure:debug`, …) and the plugins. This confirms the plugin loads.
+- Tool calls arrive as `tool_use` blocks inside `assistant` messages. Spike setup: haiku, unconfigured repo, plus 17 other user plugins loaded. In that setup, the prompt "The checkout page throws an error when the cart is empty" did **not** invoke `sekure:debug`; the model went straight to Bash/grep. The exact `Skill` tool_use input shape is still unconfirmed.
+- Follow-up, needed before claiming auto-routing works: a controlled live eval with a configured fixture repo (profile present, so the prompt hint fires), the user's other plugins excluded, sonnet as the model, and held-out prompts written by someone other than the skill author.
