@@ -1,0 +1,52 @@
+import json
+
+from sekure import doctor, installer
+
+
+def tools():
+    return {
+        "a": doctor.Tool("a", ("a", "--version"), (("brew", "install", "a"),), "MIT", (), ""),
+        "b": doctor.Tool("b", ("b", "--version"), (("npm", "i", "-g", "b"), ("b", "install")), "MIT", (), ""),
+    }
+
+
+def test_install_plan_only_missing():
+    probes = {"a": doctor.ProbeResult("a", True, "1.0", "/x/a"), "b": doctor.ProbeResult("b", False, "", "")}
+    assert installer.install_plan(tools(), probes) == [("npm", "i", "-g", "b"), ("b", "install")]
+
+
+def test_install_plan_never_uses_shell_pipes():
+    for tool in doctor.load_registry().values():
+        for step in tool.install:
+            assert "|" not in step and "curl" not in step and "bash" not in step
+
+
+def test_run_plan_stops_on_failure():
+    calls = []
+
+    def runner(argv):
+        calls.append(argv)
+        return 1
+
+    assert installer.run_plan([("x",), ("y",)], runner) == ("x",)
+    assert calls == [("x",)]
+
+
+def test_statusline_merge_adds_when_absent(tmp_path):
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"model": "opus"}))
+    change = installer.statusline_change(settings)
+    data = json.loads(change.after)
+    assert data["statusLine"] == installer.statusline_setting() and data["model"] == "opus"
+    assert data["statusLine"]["command"].endswith('bin/sekure" statusline')
+
+
+def test_statusline_merge_respects_existing(tmp_path):
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"statusLine": {"type": "command", "command": "mine"}}))
+    assert installer.statusline_change(settings) is None
+
+
+def test_statusline_missing_file(tmp_path):
+    change = installer.statusline_change(tmp_path / "settings.json")
+    assert change.before is None and "statusLine" in change.after
