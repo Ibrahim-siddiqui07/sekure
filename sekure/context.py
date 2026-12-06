@@ -18,11 +18,13 @@ def render_session_context(
     off: bool,
     plugin_version: str,
     resume_step: str = "",
+    security_error: str | None = None,
 ) -> str:
     if prof is None:
-        return (
+        return with_security_notice(
             "sekure: not configured in this repo. Before other work, use the onboard skill "
-            "(short interview -> .sekure/profile.toml)."
+            "(short interview -> .sekure/profile.toml).",
+            security_error,
         )
     lines = [
         f"sekure {plugin_version} | preset {prof.preset} | priorities {' > '.join(prof.priorities)}",
@@ -30,6 +32,8 @@ def render_session_context(
         "skills: " + _skills_line(catalog, prof.disabled_skills(), tool_cache),
         "Before acting on a request, invoke the matching sekure skill with the Skill tool. Flow: build -> verify -> review. Critical paths: opus + security review; 4by1 on high-stakes calls.",
     ]
+    if security_error:
+        lines.insert(1, security_notice(security_error))
     if resume_step:
         lines.append(f"sekure: context was compacted; resume step: {resume_step} (continue that skill's procedure).")
     if off:
@@ -41,6 +45,14 @@ def render_session_context(
     if tool_cache is None:
         lines.append("sekure: tools unchecked; run `sekure doctor`.")
     return _clip("\n".join(lines))
+
+
+def security_notice(cause: str) -> str:
+    return f"sekure: security hooks DISABLED: {cause}"
+
+
+def with_security_notice(text: str, cause: str | None) -> str:
+    return f"{text}\n{security_notice(cause)}" if cause else text
 
 
 def _critical_line(critical: Sequence[str]) -> str:
