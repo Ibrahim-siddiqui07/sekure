@@ -29,6 +29,8 @@ sekure setup --yes            # install, with pinned versions where the package 
 sekure setup --statusline     # offer the status line (shows the settings diff first)
 ```
 
+Sekure reuses tools already on PATH (any version) and reuses your system Chrome instead of downloading Chromium; use `sekure browser <args>` to run agent-browser with it.
+
 Requires Python ≥ 3.11 as `python3`. Sekure itself has no Python dependencies.
 
 ## Commands
