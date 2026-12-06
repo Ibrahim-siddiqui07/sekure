@@ -18,7 +18,7 @@ sekure = "sekure.cli:main"
 include = ["sekure*"]
 
 [tool.setuptools.package-data]
-sekure = ["presets/*.toml", "deps.toml", "templates/*.md"]
+sekure = ["presets/*.toml", "deps.toml", "migrate.toml", "templates/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

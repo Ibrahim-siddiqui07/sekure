@@ -1,0 +1,11 @@
+[stage1]
+# Plugin names (the part before "@" in enabledPlugins keys) to disable.
+disable_plugins = ["everything-claude-code", "python-development", "javascript-typescript",
+                   "backend-development", "cloud-infrastructure", "security-scanning",
+                   "comprehensive-review", "full-stack-orchestration"]
+archive_rules_dir = "rules"
+# Skills in ~/.claude/skills to move into the Sekure skill library (project-scoped from now on).
+library_skills = ["api-security-testing", "application-security-testing", "ci-security-scanning-with-strix",
+                  "find-security-vulnerabilities-in-code", "fix-security-vulnerabilities-with-strix",
+                  "managed-pentesting-with-strix", "owasp-top-10-testing", "penetration-testing-with-strix",
+                  "web-app-penetration-testing"]
