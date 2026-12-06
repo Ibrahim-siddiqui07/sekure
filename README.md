@@ -16,7 +16,7 @@ It's a Claude Code plugin with a portable core: the rules and skills also work i
 ## Install
 
 ```text
-/plugin marketplace add <owner>/sekure
+/plugin marketplace add Ibrahim-siddiqui07/sekure
 /plugin install sekure@sekure
 ```
 
