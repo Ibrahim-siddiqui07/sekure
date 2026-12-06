@@ -155,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.fn(args)
-    except (ProfileError, onboard.OnboardError, skills.SkillError, OSError, ValueError) as exc:
+    except (ProfileError, onboard.OnboardError, skills.SkillError, OSError, ValueError, TypeError, AttributeError) as exc:
         print(f"sekure: {exc}", file=sys.stderr)
         return 2
 

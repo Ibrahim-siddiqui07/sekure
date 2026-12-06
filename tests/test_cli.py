@@ -88,3 +88,20 @@ def test_step_rejects_bad_names(env, capsys, bad):
     assert cli.main(["step", bad, "--root", str(env)]) == 2
     assert "step" in capsys.readouterr().err
     assert not paths.state_path(env).exists()
+
+
+def test_bad_profile_types_exit_2_not_traceback(env, capsys):
+    (env / ".sekure").mkdir()
+    (env / ".sekure/profile.toml").write_text('priorities = "security"\n')
+    assert cli.main(["profile", "--root", str(env)]) == 2
+    assert "priorities" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("exc", [TypeError("t"), AttributeError("a")])
+def test_main_maps_type_and_attribute_errors_to_exit_2(env, capsys, monkeypatch, exc):
+    def boom(_args):
+        raise exc
+
+    monkeypatch.setattr(cli, "cmd_version", boom)
+    assert cli.main(["version"]) == 2
+    assert "sekure:" in capsys.readouterr().err

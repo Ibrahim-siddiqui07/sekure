@@ -84,11 +84,17 @@ def prompt_hint(payload: dict[str, Any], stdout: TextIO) -> None:
         _emit(stdout, "UserPromptSubmit", f"sekure: likely skill -> {hit.skill}")
 
 
-@_guard
-def statusline_hook(payload: dict[str, Any], stdout: TextIO) -> None:
-    root = paths.find_project_root(statusline_mod.cwd_from(payload))
-    prof, _ = _load(root)
-    stdout.write(statusline_mod.render(prof, state.read_state(root), statusline_mod.cost_from(payload), doctor.read_cache()) + "\n")
-
-
-statusline = statusline_hook  # public name used by the CLI
+def statusline(stdin: TextIO, stdout: TextIO) -> int:
+    """Status line command: any failure prints a placeholder instead of nothing."""
+    _setup_logging()
+    try:
+        payload = json.loads(stdin.read() or "{}")
+        payload = payload if isinstance(payload, dict) else {}
+        root = paths.find_project_root(statusline_mod.cwd_from(payload))
+        prof = load_profile(root)
+        line = statusline_mod.render(prof, state.read_state(root), statusline_mod.cost_from(payload), doctor.read_cache())
+    except Exception:  # noqa: BLE001 - never crash the status line; log and show a placeholder
+        _log.exception("statusline failed")
+        line = "sekure ?"
+    stdout.write(line + "\n")
+    return 0

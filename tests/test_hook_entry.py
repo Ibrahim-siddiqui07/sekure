@@ -73,3 +73,26 @@ def test_log_follows_sekure_home(tmp_path, monkeypatch):
     monkeypatch.setenv("SEKURE_HOME", str(second))
     hook_entry.session_start(io.StringIO("not json"), io.StringIO())
     assert (first / "logs" / "hooks.log").is_file() and (second / "logs" / "hooks.log").is_file()
+
+
+def test_statusline_prints_placeholder_when_rendering_fails(tmp_path, monkeypatch):
+    monkeypatch.setenv("SEKURE_HOME", str(tmp_path / "home"))
+    configure(tmp_path)
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(hook_entry.statusline_mod, "render", boom)
+    code, out = run(hook_entry.statusline, {"cwd": str(tmp_path)})
+    assert code == 0 and out == "sekure ?\n"
+
+
+def test_statusline_prints_placeholder_on_invalid_profile_and_garbage(tmp_path, monkeypatch):
+    monkeypatch.setenv("SEKURE_HOME", str(tmp_path / "home"))
+    (tmp_path / ".sekure").mkdir()
+    (tmp_path / ".sekure/profile.toml").write_text("team = 'yes'\n")
+    _, out = run(hook_entry.statusline, {"cwd": str(tmp_path)})
+    assert out == "sekure ?\n"
+    out = io.StringIO()
+    assert hook_entry.statusline(io.StringIO("not json"), out) == 0
+    assert out.getvalue() == "sekure ?\n"

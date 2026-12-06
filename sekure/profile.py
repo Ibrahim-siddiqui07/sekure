@@ -134,29 +134,48 @@ def apply_invariants(cfg: dict[str, Any]) -> tuple[dict[str, Any], tuple[str, ..
     return deep_merge(cfg, unflatten(INVARIANTS)), violations
 
 
+def _typed(raw: dict[str, Any], field: str, default: Any, kind: type, label: str) -> Any:
+    value = raw.get(field, default)
+    if isinstance(value, bool) != (kind is bool) or not isinstance(value, kind):
+        raise ProfileError(f"{field} must be {label}")
+    return value
+
+
+def _str_list(raw: dict[str, Any], field: str, default: Any) -> list[str]:
+    value = _typed(raw, field, default, list, "a list of strings")
+    if not all(isinstance(item, str) for item in value):
+        raise ProfileError(f"{field} must be a list of strings")
+    return value
+
+
 def build_profile(raw: dict[str, Any], dirs: list[Path] | None = None) -> Profile:
-    preset = raw.get("preset", DEFAULT_PRESET)
-    priorities = tuple(raw.get("priorities", PRIORITIES))
+    preset = _typed(raw, "preset", DEFAULT_PRESET, str, "a string")
+    version = _typed(raw, "sekure_version", "", str, "a string")
+    priorities = tuple(_str_list(raw, "priorities", list(PRIORITIES)))
+    extra_critical = _str_list(raw, "critical_paths", [])
+    team = _typed(raw, "team", False, bool, "true or false")
+    stack = _typed(raw, "stack", {}, dict, "a table")
+    features = _typed(raw, "features", {}, dict, "a table")
+    if not all(isinstance(v, bool) for v in features.values()):
+        raise ProfileError("features values must be true or false")
     unknown = [p for p in priorities if p not in PRIORITIES]
     if unknown:
         raise ProfileError(f"unknown priorities: {unknown}; allowed: {list(PRIORITIES)}")
-    overrides = raw.get("overrides", {})
-    if not isinstance(overrides, dict):
-        raise ProfileError("[overrides] must be a table")
+    overrides = _typed(raw, "overrides", {}, dict, "a table")
     base = resolve_preset(preset, dirs)
     unknown_sections = sorted({k.split(".")[0] for k in overrides} - set(base))
     if unknown_sections:
         raise ProfileError(f"overrides target unknown sections: {unknown_sections}")
     config, violations = apply_invariants(deep_merge(base, unflatten(overrides)))
-    critical = tuple(dict.fromkeys([*DEFAULT_CRITICAL_PATHS, *raw.get("critical_paths", [])]))
+    critical = tuple(dict.fromkeys([*DEFAULT_CRITICAL_PATHS, *extra_critical]))
     return Profile(
-        sekure_version=str(raw.get("sekure_version", "")),
+        sekure_version=version,
         preset=preset,
         priorities=priorities,
         critical_paths=critical,
-        team=bool(raw.get("team", False)),
-        stack=dict(raw.get("stack", {})),
-        features=dict(raw.get("features", {})),
+        team=team,
+        stack=dict(stack),
+        features=dict(features),
         config=config,
         violations=violations,
     )

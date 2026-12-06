@@ -97,3 +97,21 @@ def test_load_profile_reads_file(tmp_path):
     write(tmp_path / ".sekure" / "profile.toml", {"sekure_version": "0.1.0", "preset": "fortress"})
     p = prof.load_profile(tmp_path, BUILTIN)
     assert p.preset == "fortress" and p.sekure_version == "0.1.0"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("preset", 5),
+    ("sekure_version", 1),
+    ("priorities", "security"),
+    ("priorities", [1, 2]),
+    ("critical_paths", "src/**"),
+    ("critical_paths", [1]),
+    ("team", "yes"),
+    ("stack", ["python"]),
+    ("features", "all"),
+    ("features", {"vault": "yes"}),
+    ("overrides", ["x"]),
+])
+def test_build_profile_rejects_wrong_types(field, value):
+    with pytest.raises(prof.ProfileError, match=field):
+        prof.build_profile({field: value}, BUILTIN)
