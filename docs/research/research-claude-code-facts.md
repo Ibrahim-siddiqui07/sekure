@@ -31,3 +31,12 @@ These facts come from search excerpts of code.claude.com docs, not full-page rea
 - **Run 1, soft hint** ("sekure: likely skill -> X"): 1/4 routed. `slop` routed; `debug`, `build` and `review` went straight to tools.
 - **Run 2, imperative hint** ("…matches the `X` skill. Invoke it first with the Skill tool (sekure:X)…") plus a SessionStart line telling the model to invoke the matching skill: 2/2 routed (`sekure:debug`, `sekure:build`).
 - **Caveat:** n=6 total and 3 of the 3 matched prompts after the change. This is directional, not a benchmark. Run a held-out live eval of about 20+ prompts before claiming a rate. Cost was about $0.10–0.35 per prompt on sonnet.
+
+## Held-out live routing eval (2026-12-06)
+- **Setup:** 32 prompts in `evals/routing_heldout.jsonl`, written by an independent agent that never saw Sekure's triggers or descriptions. Configured fixture repo, user plugins isolated with `--setting-sources project`, sonnet, plan mode, one run per config.
+- **Offline keyword matcher on the held-out set:** precision 0.63 and recall 0.18 before banning ambiguous single-word triggers; precision 1.0 and recall 0.18 after. The ban was a general rule, but the set had already been seen.
+- **Live, hint on:** 29/32 (0.91). The right skill was invoked on 25 of 28 skill-worthy prompts.
+- **Live, hint off:** 26/32 (0.81), 22 of 28.
+- **Zero wrong-skill invocations in either config.** Every miss was "no skill invoked". All 4 `none` prompts were correctly left alone.
+- **Weakest skill:** `research`, at 1/3 in both configs. It's the forked skill (`context: fork`, agent `scout`).
+- **Conclusion:** routing comes mostly from the model (descriptions plus the session instruction). The high-precision hint adds roughly 10 points and stays on.
