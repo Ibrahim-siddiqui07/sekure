@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import tomllib
 from datetime import datetime, timezone
@@ -177,3 +178,49 @@ def apply_plan(plan: Plan, home: Path, backups_root: Path, expected_hash: str, n
         text = _disabled_settings_text(data, plan.plugin_changes)
         fsutil.safe_write(_settings_path(home), text, root=home / ".claude")
     return stamp
+
+
+BACKUP_ID = re.compile(r"\d{8}T\d{6}Z")
+
+
+def _load_manifest(backup_id: str, backups_root: Path) -> tuple[Path, dict]:
+    if not BACKUP_ID.fullmatch(backup_id):
+        raise MigrateError(f"invalid backup id {backup_id!r}")
+    backup = backups_root / backup_id
+    try:
+        return backup, json.loads((backup / "manifest.json").read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise MigrateError(f"no such backup {backup_id}") from exc
+    except json.JSONDecodeError as exc:
+        raise MigrateError(f"backup {backup_id} has a corrupt manifest: {exc}") from exc
+
+
+def restore(backup_id: str, home: Path, backups_root: Path, force: bool = False) -> None:
+    """Undo `apply_plan`. A conflicting path is an error, or (force) is displaced into the backup, never deleted."""
+    backup, manifest = _load_manifest(backup_id, backups_root)
+    claude = home / ".claude"
+    for m in manifest["moves"]:
+        if claude not in Path(m["from"]).parents:
+            raise MigrateError(f"manifest path {m['from']} is outside {claude}")
+    # A move whose source is gone never happened (interrupted apply) or was already restored.
+    pending = [
+        (_dest(m["to"], backup), Path(m["from"]))
+        for m in reversed(manifest["moves"])
+        if _exists(_dest(m["to"], backup))
+    ]
+    conflicts = [target for _, target in pending if _exists(target)]
+    if conflicts and not force:
+        raise MigrateError(f"{conflicts[0]} exists; restore would overwrite it (use --force to displace it)")
+    for index, (source, target) in enumerate(pending):
+        if _exists(target):
+            _move(target, backup / "displaced" / f"{index}-{target.name}")
+        _move(source, target)
+    if manifest["settings_existed"]:
+        original = (backup / "settings.json.orig").read_bytes().decode("utf-8")
+        fsutil.safe_write(_settings_path(home), original, root=home / ".claude")
+
+
+def list_backups(backups_root: Path) -> list[str]:
+    if not backups_root.is_dir():
+        return []
+    return sorted(p.name for p in backups_root.iterdir() if BACKUP_ID.fullmatch(p.name) and p.is_dir())
