@@ -80,7 +80,7 @@ def _walk_dirs(directory: Path, depth: int):
     if depth > MAX_DEPTH:
         return
     try:
-        children = sorted(p for p in directory.iterdir() if p.is_dir() and p.name not in SKIP_DIRS)
+        children = sorted(p for p in directory.iterdir() if p.is_dir() and not p.is_symlink() and p.name not in SKIP_DIRS)
     except OSError:
         return
     for child in children:

@@ -136,3 +136,37 @@ def test_apply_refuses_path_outside_root(tmp_path):
     with pytest.raises(onboard.UnsafePathError):
         onboard.apply_changes([change], repo)
     assert not (tmp_path / "outside.txt").exists()
+
+
+@pytest.mark.parametrize("content", [
+    f"{onboard.END}\nx\n{onboard.BEGIN}\n",
+    f"{onboard.BEGIN}\na\n{onboard.END}\n{onboard.BEGIN}\nb\n{onboard.END}\n",
+    f"{onboard.BEGIN}\nunterminated\n",
+])
+def test_malformed_markers_refused(tmp_path, content):
+    (tmp_path / "AGENTS.md").write_text(content)
+    with pytest.raises(onboard.OnboardError, match="malformed sekure markers in AGENTS.md"):
+        plan(tmp_path)
+
+
+def test_claude_md_import_detected_by_exact_line(tmp_path):
+    (tmp_path / "CLAUDE.md").write_text("see @AGENTS.md.bak for old notes\n")
+    onboard.apply_changes(plan(tmp_path), tmp_path)
+    assert (tmp_path / "CLAUDE.md").read_text().splitlines()[-1] == "@AGENTS.md"
+    (tmp_path / "CLAUDE.md").write_text("# P\n  @AGENTS.md  \n")
+    assert "CLAUDE.md" not in {c.path.name for c in plan(tmp_path)}
+
+
+@pytest.mark.parametrize("content", [
+    "[]",
+    '"str"',
+    '{"permissions": []}',
+    '{"permissions": {"deny": "Bash"}}',
+    '{"permissions": {"deny": [1]}}',
+])
+def test_settings_wrong_shape_refused(tmp_path, content):
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude/settings.json").write_text(content)
+    with pytest.raises(onboard.OnboardError, match="settings.json"):
+        plan(tmp_path)
+    assert (tmp_path / ".claude/settings.json").read_text() == content

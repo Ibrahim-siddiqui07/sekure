@@ -36,3 +36,15 @@ def test_critical_paths_skip_defaults_and_vendor_dirs(tmp_path):
     assert "src/ledger/payouts/**" in found
     assert not any(p.startswith("node_modules") for p in found)
     assert "src/auth/**" not in found  # already covered by **/auth/**
+
+
+def test_symlinked_directories_are_never_followed(tmp_path):
+    outside = tmp_path / "outside"
+    (outside / "admin").mkdir(parents=True)
+    repo = tmp_path / "repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src" / "link").symlink_to(outside, target_is_directory=True)
+    (repo / "wallet").symlink_to(outside / "admin", target_is_directory=True)
+    (repo / "loop").symlink_to(repo, target_is_directory=True)
+    found = detect.detect_critical_paths(repo)
+    assert found == ()

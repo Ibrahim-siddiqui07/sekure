@@ -8,7 +8,7 @@ from typing import Callable
 
 from . import paths
 from .doctor import ProbeResult, Tool
-from .onboard import Change, OnboardError
+from .onboard import Change, OnboardError, check_settings_shape
 
 
 
@@ -40,6 +40,7 @@ def statusline_change(settings: Path) -> Change | None:
         data = json.loads(before) if before else {}
     except ValueError as exc:
         raise OnboardError(f"{settings}: invalid JSON ({exc})") from exc
+    check_settings_shape(data, settings)
     if "statusLine" in data:
         return None
     return Change(settings, before, json.dumps({**data, "statusLine": statusline_setting()}, indent=2) + "\n")

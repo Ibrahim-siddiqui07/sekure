@@ -5,9 +5,13 @@ Agent Skills reference validator rejects unknown top-level keys. Values are comm
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+
+_BLOCK_INDICATOR = re.compile(r"[>|][+-]?")
 
 
 class SkillError(ValueError):
@@ -35,7 +39,11 @@ def parse_frontmatter(text: str) -> dict[str, Any]:
         raise SkillError("unterminated frontmatter")
     meta: dict[str, Any] = {}
     section: dict[str, Any] | None = None
-    for line in text[4:end].splitlines():
+    lines = text[4:end].splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         key, sep, value = line.strip().partition(":")
@@ -45,13 +53,27 @@ def parse_frontmatter(text: str) -> dict[str, Any]:
             if section is not None:
                 section[key.strip()] = _parse_value(value.strip())
             continue
-        if value.strip():
-            meta[key.strip()] = _parse_value(value.strip())
+        value = value.strip()
+        if _BLOCK_INDICATOR.fullmatch(value):
+            block: list[str] = []
+            while index < len(lines) and (not lines[index].strip() or lines[index][0].isspace()):
+                block.append(lines[index].strip())
+                index += 1
+            meta[key.strip()] = _join_block(value[0], block)
+            section = None
+        elif value:
+            meta[key.strip()] = _parse_value(value)
             section = None
         else:
             section = {}
             meta[key.strip()] = section
     return meta
+
+
+def _join_block(style: str, block: list[str]) -> str:
+    if style == ">":
+        return " ".join(part for part in block if part).strip()
+    return "\n".join(block).strip()
 
 
 def _parse_value(raw: str) -> Any:

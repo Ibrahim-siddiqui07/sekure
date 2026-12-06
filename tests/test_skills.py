@@ -54,3 +54,29 @@ def test_description_required(skills_root):
     md.write_text("---\nname: build\n---\nbody")
     with pytest.raises(skills.SkillError, match="description"):
         skills.load_catalog(skills_root)
+
+
+@pytest.mark.parametrize("indicator,expected", [
+    (">", "line one line two"),
+    (">-", "line one line two"),
+    ("|", "line one\nline two"),
+    ("|-", "line one\nline two"),
+])
+def test_block_scalars(indicator, expected):
+    text = f"---\nname: x\ndescription: {indicator}\n  line one\n  line two\nwhen_to_use: after\n---\nbody"
+    meta = skills.parse_frontmatter(text)
+    assert meta["description"] == expected
+    assert meta["when_to_use"] == "after" and meta["name"] == "x"
+
+
+def test_block_scalar_at_end_and_with_blank_lines():
+    meta = skills.parse_frontmatter("---\nname: x\ndescription: >\n  first\n\n  second\n---\n")
+    assert meta["description"] == "first second"
+    meta = skills.parse_frontmatter("---\nname: x\ndescription: |\n  first\n  second\n---\n")
+    assert meta["description"] == "first\nsecond"
+
+
+def test_block_scalar_skill_loads(skills_root):
+    md = skills_root / "debug" / "SKILL.md"
+    md.write_text("---\nname: debug\ndescription: >\n  Use when broken.\n  Not for features.\n---\nbody")
+    assert {x.name: x for x in skills.load_catalog(skills_root)}["debug"].description == "Use when broken. Not for features."

@@ -64,3 +64,16 @@ def test_statusline_apply_refuses_symlinked_settings(tmp_path):
     with pytest.raises(fsutil.UnsafePathError):
         onboard.apply_changes([change], change.path.parent)
     assert victim.read_text() == "{}"
+
+
+import pytest as _pytest
+
+
+@_pytest.mark.parametrize("content", ["[]", "3", '{"permissions": "x"}', '{"permissions": {"deny": [1]}}', '{"permissions": {"deny": {}}}'])
+def test_statusline_wrong_shape_refused(tmp_path, content):
+    from sekure import onboard
+    settings = tmp_path / "settings.json"
+    settings.write_text(content)
+    with _pytest.raises(onboard.OnboardError, match="settings.json"):
+        installer.statusline_change(settings)
+    assert settings.read_text() == content

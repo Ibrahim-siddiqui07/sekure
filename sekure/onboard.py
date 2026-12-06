@@ -101,7 +101,10 @@ def _agents_md(path: Path, core_rules: str) -> Change:
     block = f"{BEGIN}\n{core_rules.rstrip()}\n{END}\n"
     if before is None:
         return Change(path, None, block)
-    if BEGIN in before and END in before:
+    begins, ends = before.count(BEGIN), before.count(END)
+    if begins > 1 or ends > 1 or begins != ends or (begins and before.index(END) < before.index(BEGIN)):
+        raise OnboardError("malformed sekure markers in AGENTS.md")
+    if begins:
         head, rest = before.split(BEGIN, 1)
         tail = rest.split(END, 1)[1].lstrip("\n")
         return Change(path, before, head + block + tail)
@@ -112,9 +115,21 @@ def _claude_md(path: Path) -> Change:
     before = _read(path)
     if before is None:
         return Change(path, None, IMPORT_LINE + "\n")
-    if IMPORT_LINE in before:
+    if any(line.strip() == IMPORT_LINE for line in before.splitlines()):
         return Change(path, before, before)
     return Change(path, before, before.rstrip("\n") + "\n\n" + IMPORT_LINE + "\n")
+
+
+def check_settings_shape(data: Any, path: Path) -> None:
+    """Refuse (rather than crash on or clobber) a settings.json we do not understand."""
+    if not isinstance(data, dict):
+        raise OnboardError(f"{path}: top level must be a JSON object")
+    perms = data.get("permissions", {})
+    if not isinstance(perms, dict):
+        raise OnboardError(f"{path}: permissions must be an object")
+    deny = perms.get("deny", [])
+    if not isinstance(deny, list) or not all(isinstance(rule, str) for rule in deny):
+        raise OnboardError(f"{path}: permissions.deny must be a list of strings")
 
 
 def _settings(path: Path, disabled: list[str]) -> Change | None:
@@ -125,6 +140,7 @@ def _settings(path: Path, disabled: list[str]) -> Change | None:
         data = json.loads(before) if before else {}
     except ValueError as exc:
         raise OnboardError(f"{path}: invalid JSON, fix it before onboarding ({exc})") from exc
+    check_settings_shape(data, path)
     perms = data.get("permissions", {})
     deny = list(perms.get("deny", []))
     kept = [rule for rule in deny if not rule.startswith(SKILL_RULE_PREFIX)]
