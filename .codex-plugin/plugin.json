@@ -1,0 +1,12 @@
+{
+  "name": "sekure",
+  "version": "0.1.0",
+  "description": "Agent harness for clean, secure, low-slop code shipped fast: lean rules, auto-routed skills, 4by1 review panel, onboarding profiles.",
+  "license": "MIT",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Sekure",
+    "shortDescription": "Clean, secure, low-slop code, shipped fast",
+    "category": "Coding"
+  }
+}
