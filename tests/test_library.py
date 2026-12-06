@@ -1,0 +1,107 @@
+import os
+
+import pytest
+
+from sekure import library, paths
+
+
+@pytest.fixture
+def lib():
+    d = library.library_dir()
+    for name in ("strix-a", "strix-b"):
+        (d / name).mkdir(parents=True)
+        (d / name / "SKILL.md").write_text(name)
+    return d
+
+
+@pytest.fixture
+def repo(tmp_path):
+    root = tmp_path / "repo"
+    (root / ".git" / "info").mkdir(parents=True)
+    return root
+
+
+def test_library_dir_under_sekure_home():
+    assert library.library_dir() == paths.sekure_home() / "library" / "skills"
+
+
+def test_list_library(lib):
+    assert library.list_library() == ["strix-a", "strix-b"]
+
+
+def test_list_library_missing():
+    assert library.list_library() == []
+
+
+def test_enable_links_and_excludes(lib, repo):
+    library.enable(repo, "strix-a")
+    link = repo / ".claude" / "skills" / "strix-a"
+    assert link.is_symlink() and os.readlink(link) == str(lib / "strix-a")
+    assert (repo / ".git" / "info" / "exclude").read_text().splitlines().count(".claude/skills/strix-a") == 1
+
+
+def test_exclude_idempotent_and_preserves(lib, repo):
+    exclude = repo / ".git" / "info" / "exclude"
+    exclude.write_text("# mine")
+    library.enable(repo, "strix-a")
+    library.disable(repo, "strix-a")
+    library.enable(repo, "strix-a")
+    lines = exclude.read_text().splitlines()
+    assert lines == ["# mine", ".claude/skills/strix-a"]
+
+
+def test_enable_without_git_dir(lib, tmp_path):
+    root = tmp_path / "plain"
+    root.mkdir()
+    library.enable(root, "strix-a")
+    assert (root / ".claude" / "skills" / "strix-a").is_symlink()
+
+
+@pytest.mark.parametrize("bad", ["../x", "Strix", "a/b", "", "a b"])
+def test_enable_bad_name(lib, repo, bad):
+    with pytest.raises(library.LibraryError, match="invalid skill name"):
+        library.enable(repo, bad)
+
+
+def test_enable_unknown(lib, repo):
+    with pytest.raises(library.LibraryError, match="not in the library"):
+        library.enable(repo, "nope")
+
+
+def test_enable_destination_exists(lib, repo):
+    (repo / ".claude" / "skills" / "strix-a").mkdir(parents=True)
+    with pytest.raises(library.LibraryError, match="exists"):
+        library.enable(repo, "strix-a")
+
+
+def test_enable_refuses_symlinked_skills_dir(lib, repo, tmp_path):
+    (repo / ".claude").mkdir()
+    (tmp_path / "evil").mkdir()
+    (repo / ".claude" / "skills").symlink_to(tmp_path / "evil")
+    with pytest.raises(library.LibraryError, match="symlink"):
+        library.enable(repo, "strix-a")
+    assert not any((tmp_path / "evil").iterdir())
+
+
+def test_disable_removes_only_library_link(lib, repo, tmp_path):
+    library.enable(repo, "strix-a")
+    library.disable(repo, "strix-a")
+    assert not (repo / ".claude" / "skills" / "strix-a").is_symlink()
+    assert (lib / "strix-a" / "SKILL.md").exists()
+
+
+def test_disable_refuses_foreign(lib, repo, tmp_path):
+    skills = repo / ".claude" / "skills"
+    skills.mkdir(parents=True)
+    (skills / "real").mkdir()
+    (tmp_path / "other").mkdir()
+    (skills / "foreign").symlink_to(tmp_path / "other")
+    for name in ("real", "foreign", "missing"):
+        with pytest.raises(library.LibraryError):
+            library.disable(repo, name)
+    assert (skills / "foreign").is_symlink() and (skills / "real").is_dir()
+
+
+def test_disable_bad_name(repo):
+    with pytest.raises(library.LibraryError, match="invalid skill name"):
+        library.disable(repo, "../x")
