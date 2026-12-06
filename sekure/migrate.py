@@ -274,6 +274,16 @@ def _load_manifest(backup_id: str, backups_root: Path) -> tuple[Path, dict]:
         raise MigrateError(f"backup {backup_id} has a corrupt manifest: {exc}") from exc
 
 
+def _settings_edited_since_apply(manifest: dict, home: Path) -> bool:
+    """True when settings.json is neither what apply wrote nor the untouched original."""
+    if not manifest.get("settings_existed"):
+        return False
+    path = _settings_path(home)
+    current = settings_hash(path.read_bytes() if path.exists() else b"")
+    known = {manifest.get("applied_settings_hash"), manifest.get("settings_hash")}
+    return current not in known
+
+
 def restore(backup_id: str, home: Path, backups_root: Path, force: bool = False) -> None:
     """Undo `apply_plan`. A conflicting path is an error, or (force) is displaced into the backup, never deleted."""
     backup, manifest = _load_manifest(backup_id, backups_root)
@@ -287,6 +297,12 @@ def restore(backup_id: str, home: Path, backups_root: Path, force: bool = False)
         for m in reversed(manifest["moves"])
         if _exists(_restore_source(m, backup))
     ]
+    settings_edited = _settings_edited_since_apply(manifest, home)
+    if settings_edited and not force:
+        raise MigrateError(
+            f"{_settings_path(home)} changed after apply; restore would overwrite your edits "
+            "(use --force to restore anyway; your current file is kept in the backup)"
+        )
     conflicts = [target for _, _, target in pending if _exists(target)]
     if conflicts and not force:
         raise MigrateError(f"{conflicts[0]} exists; restore would overwrite it (use --force to displace it)")
@@ -300,6 +316,11 @@ def restore(backup_id: str, home: Path, backups_root: Path, force: bool = False)
                 link.unlink()
     if manifest["settings_existed"]:
         original = (backup / "settings.json.orig").read_bytes().decode("utf-8")
+        if settings_edited and _settings_path(home).is_file():
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            displaced = backup / "displaced" / f"settings.json.{stamp}"
+            displaced.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(_settings_path(home), displaced)
         fsutil.safe_write(_settings_path(home), original, root=home / ".claude")
 
 

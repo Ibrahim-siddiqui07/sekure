@@ -129,3 +129,37 @@ def test_corrupt_manifest(tmp_path):
     (backups / ID / "manifest.json").write_text("{nope")
     with pytest.raises(migrate.MigrateError, match="corrupt"):
         migrate.restore(ID, home, backups)
+
+
+def test_restore_refuses_settings_edited_after_apply(tmp_path):
+    home, backups = applied(tmp_path)
+    settings = home / ".claude" / "settings.json"
+    settings.write_text('{"edited": "after apply"}')
+    before = snapshot(home)
+    with pytest.raises(migrate.MigrateError, match="settings.json"):
+        migrate.restore(ID, home, backups)
+    assert snapshot(home) == before  # nothing moved back either
+    assert (backups / ID / "rules").exists()
+
+
+def test_restore_force_displaces_edited_settings(tmp_path):
+    home, backups = applied(tmp_path)
+    original = (backups / ID / "settings.json.orig").read_bytes()
+    settings = home / ".claude" / "settings.json"
+    settings.write_text('{"edited": "after apply"}')
+    migrate.restore(ID, home, backups, force=True)
+    assert settings.read_bytes() == original
+    displaced = list((backups / ID / "displaced").glob("settings.json.*"))
+    assert len(displaced) == 1 and displaced[0].read_text() == '{"edited": "after apply"}'
+
+
+def test_restore_refuses_edit_even_when_settings_were_not_rewritten(tmp_path):
+    home = make_home(tmp_path)
+    (home / ".claude" / "settings.json").write_text('{"a":1}')  # no plugin changes -> not rewritten
+    backups = tmp_path / "backups"
+    plan = migrate.build_plan(home, CFG)
+    migrate.apply_plan(plan, home, backups, plan.plan_hash, now=NOW)
+    (home / ".claude" / "settings.json").write_text('{"a":2}')
+    with pytest.raises(migrate.MigrateError, match="settings.json"):
+        migrate.restore(ID, home, backups)
+    assert (home / ".claude" / "settings.json").read_text() == '{"a":2}'
