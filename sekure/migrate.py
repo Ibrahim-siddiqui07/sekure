@@ -203,6 +203,14 @@ def _disabled_settings_text(data: dict, plugins: tuple[str, ...]) -> str:
     return json.dumps(updated, indent=2, ensure_ascii=False) + "\n"
 
 
+def _write_settings_if_unchanged(home: Path, expected_digest: str, text: str) -> None:
+    path = _settings_path(home)
+    current = path.read_bytes() if path.exists() else b""
+    if settings_hash(current) != expected_digest:
+        raise MigrateError("settings.json changed while applying; it was not rewritten")
+    fsutil.safe_write(path, text, root=home / ".claude")
+
+
 def apply_plan(plan: Plan, home: Path, backups_root: Path, expected_hash: str, now: datetime | None = None) -> str:
     """Back up, then apply `plan`. Returns the backup id. Raises before touching anything if unsafe."""
     fresh = build_plan(home, plan.cfg if plan.cfg is not None else load_config())
@@ -224,9 +232,12 @@ def apply_plan(plan: Plan, home: Path, backups_root: Path, expected_hash: str, n
     except FileExistsError as exc:
         raise MigrateError(f"backup {backup} exists; retry in a second") from exc
     (backup / "settings.json.orig").write_bytes(raw)
+    new_text = _disabled_settings_text(data, plan.plugin_changes) if plan.plugin_changes else None
+    applied_hash = settings_hash(new_text.encode("utf-8")) if new_text is not None else plan.settings_hash
     manifest = {
         "version": 1,
         "settings_hash": plan.settings_hash,
+        "applied_settings_hash": applied_hash,
         "settings_existed": _settings_path(home).exists(),
         "plugins": list(plan.plugin_changes),
         "moves": [
@@ -235,11 +246,16 @@ def apply_plan(plan: Plan, home: Path, backups_root: Path, expected_hash: str, n
         ],
     }
     (backup / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    for (src, label), entry in zip(plan.moves, manifest["moves"]):
-        _apply_move(src, label, backup, entry["created_link"])
-    if plan.plugin_changes:
-        text = _disabled_settings_text(data, plan.plugin_changes)
-        fsutil.safe_write(_settings_path(home), text, root=home / ".claude")
+    try:
+        for (src, label), entry in zip(plan.moves, manifest["moves"]):
+            _apply_move(src, label, backup, entry["created_link"])
+        if new_text is not None:
+            _write_settings_if_unchanged(home, plan.settings_hash, new_text)
+    except Exception as exc:
+        raise MigrateError(
+            f"apply failed part-way: {exc}. Your originals are in backup {stamp}; "
+            f"undo with: sekure migrate restore {stamp}"
+        ) from exc
     return stamp
 
 

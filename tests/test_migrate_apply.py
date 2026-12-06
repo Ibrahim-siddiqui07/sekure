@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import pytest
 
 from sekure import migrate, paths
-from tests.migrate_fixtures import CFG, make_home, snapshot
+from tests.migrate_fixtures import CFG, library_snapshot, make_home, snapshot
 
 NOW = datetime(2026, 12, 6, 12, 0, 0, tzinfo=timezone.utc)
 ID = "20261206T120000Z"
@@ -155,3 +155,40 @@ def test_plan_hash_is_stable_and_distinct_from_settings_hash(setup):
     home, plan, _ = setup
     assert migrate.build_plan(home, CFG).plan_hash == plan.plan_hash
     assert len(plan.plan_hash) == 16 and plan.plan_hash != plan.settings_hash
+
+
+def test_failed_move_reports_restore_command(setup, monkeypatch):
+    home, plan, backups = setup
+    original = snapshot(home)
+    real_move = migrate._move
+
+    def flaky(src, dest):
+        if "strix-b" in str(dest):
+            raise OSError("disk full")
+        real_move(src, dest)
+
+    monkeypatch.setattr(migrate, "_move", flaky)
+    with pytest.raises(migrate.MigrateError) as err:
+        migrate.apply_plan(plan, home, backups, plan.plan_hash, now=NOW)
+    assert ID in str(err.value) and f"sekure migrate restore {ID}" in str(err.value)
+    assert "disk full" in str(err.value)
+    monkeypatch.setattr(migrate, "_move", real_move)
+    migrate.restore(ID, home, backups)
+    assert snapshot(home) == original and library_snapshot() == {}
+
+
+def test_settings_changed_just_before_write_refused(setup, monkeypatch):
+    home, plan, backups = setup
+    settings = home / ".claude" / "settings.json"
+    real_text = migrate._disabled_settings_text
+
+    def racing(data, plugins):
+        text = real_text(data, plugins)
+        settings.write_text('{"edited": "meanwhile"}')
+        return text
+
+    monkeypatch.setattr(migrate, "_disabled_settings_text", racing)
+    with pytest.raises(migrate.MigrateError, match="settings.json changed") as err:
+        migrate.apply_plan(plan, home, backups, plan.plan_hash, now=NOW)
+    assert settings.read_text() == '{"edited": "meanwhile"}'
+    assert f"sekure migrate restore {ID}" in str(err.value)

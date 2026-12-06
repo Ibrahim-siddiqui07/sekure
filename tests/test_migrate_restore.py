@@ -72,11 +72,30 @@ def test_unknown_backup(tmp_path):
         migrate.restore(ID, tmp_path / "home", tmp_path / "backups")
 
 
-def test_restore_after_partial_apply(tmp_path):
-    home, backups = applied(tmp_path)
-    # simulate a crash after the manifest: pretend the library move never happened
+def test_restore_after_partial_apply(tmp_path, monkeypatch):
+    home = make_home(tmp_path)
+    original = snapshot(home)
+    backups = tmp_path / "backups"
+    plan = migrate.build_plan(home, CFG)
+    real_move = migrate._move
+
+    def crash_on_last(src, dest):
+        if "strix-b" in str(dest):
+            raise OSError("power cut")
+        real_move(src, dest)
+
+    monkeypatch.setattr(migrate, "_move", crash_on_last)
+    with pytest.raises(migrate.MigrateError):
+        migrate.apply_plan(plan, home, backups, plan.plan_hash, now=NOW)
+    monkeypatch.setattr(migrate, "_move", real_move)
+    # partial state: rules and strix-a moved, strix-b and settings untouched
+    assert not (home / ".claude" / "rules").exists()
+    assert (home / ".claude" / "skills" / "strix-b").is_symlink()
     migrate.restore(ID, home, backups)
-    migrate.restore(ID, home, backups)  # second run: nothing to move back, settings rewritten
+    assert snapshot(home) == original
+    assert library_snapshot() == {}
+    migrate.restore(ID, home, backups)  # idempotent
+    assert snapshot(home) == original
 
 
 def test_restore_settings_absent_originally(tmp_path):
