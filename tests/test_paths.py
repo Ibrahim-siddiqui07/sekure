@@ -63,3 +63,13 @@ def test_git_root_bounds_the_search(tmp_path):
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
     assert paths.find_project_root(repo / "src") == repo
+
+
+def test_default_home_dir_never_a_marker_even_with_custom_sekure_home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / ".sekure").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SEKURE_HOME", str(tmp_path / "elsewhere"))
+    project = home / "code" / "app"
+    project.mkdir(parents=True)
+    assert paths.find_project_root(project) == project
