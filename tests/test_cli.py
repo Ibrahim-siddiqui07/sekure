@@ -105,3 +105,10 @@ def test_main_maps_type_and_attribute_errors_to_exit_2(env, capsys, monkeypatch,
     monkeypatch.setattr(cli, "cmd_version", boom)
     assert cli.main(["version"]) == 2
     assert "sekure:" in capsys.readouterr().err
+
+
+def test_budget_uses_worst_case_session_sample(env, capsys):
+    unconfigured = cli.context.render_session_context(None, (), None, False, "0.1.0")
+    assert cli.main(["budget", "--agents-md", "/nonexistent/AGENTS.md"]) == 0
+    report = json.loads(capsys.readouterr().out.split("\nOVER")[0])
+    assert report["session_start"] > cli.budget.estimate_tokens(unconfigured)

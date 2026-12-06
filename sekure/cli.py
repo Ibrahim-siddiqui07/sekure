@@ -8,7 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from . import __version__, budget, context, detect, doctor, hook_entry, installer, matcher, onboard, paths, skills, state
-from .profile import ProfileError, load_profile
+from .profile import ProfileError, build_profile, load_profile
 
 
 def core_rules_path() -> Path:
@@ -88,7 +88,9 @@ def cmd_profile(args: argparse.Namespace) -> int:
 
 
 def cmd_budget(args: argparse.Namespace) -> int:
-    sample = context.render_session_context(None, skills.load_catalog(paths.skills_dir()), None, True, __version__)
+    # Worst case: configured, OFF, version mismatch, tools unchecked -> every optional line renders.
+    worst = build_profile({"sekure_version": "0.0.0"})
+    sample = context.render_session_context(worst, skills.load_catalog(paths.skills_dir()), None, True, __version__)
     report = budget.measure(Path(args.agents_md), paths.skills_dir(), paths.agents_dir(), sample)
     print(json.dumps({**asdict(report), "total": report.total}, indent=2))
     problems = report.violations()
