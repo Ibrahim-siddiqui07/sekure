@@ -1,0 +1,89 @@
+"""Hook I/O. Every entry point returns 0 and never raises: hooks must not break sessions."""
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Any, Callable, TextIO
+
+from . import __version__, context, doctor, matcher, paths, skills, state
+from . import statusline as statusline_mod
+from .profile import Profile, ProfileError, load_profile
+
+_log = logging.getLogger("sekure.hooks")
+
+
+def _setup_logging() -> None:
+    if _log.handlers:
+        return
+    try:
+        paths.log_path().parent.mkdir(parents=True, exist_ok=True)
+        handler: logging.Handler = logging.FileHandler(paths.log_path(), encoding="utf-8")
+    except OSError:
+        handler = logging.NullHandler()
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    _log.addHandler(handler)
+
+
+def _guard(fn: Callable[[dict[str, Any], TextIO], None]) -> Callable[[TextIO, TextIO], int]:
+    def runner(stdin: TextIO, stdout: TextIO) -> int:
+        _setup_logging()
+        try:
+            payload = json.loads(stdin.read() or "{}")
+            fn(payload if isinstance(payload, dict) else {}, stdout)
+        except Exception:  # noqa: BLE001 - hooks must fail open and log, never crash the session
+            _log.exception("hook %s failed", fn.__name__)
+        return 0
+    return runner
+
+
+def _root(payload: dict[str, Any]) -> Path:
+    return paths.find_project_root(Path(payload.get("cwd") or Path.cwd()))
+
+
+def _emit(stdout: TextIO, event: str, text: str) -> None:
+    stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
+
+
+def _load(root: Path) -> tuple[Profile | None, str | None]:
+    try:
+        return load_profile(root), None
+    except ProfileError as exc:
+        return None, str(exc)
+
+
+@_guard
+def session_start(payload: dict[str, Any], stdout: TextIO) -> None:
+    root = _root(payload)
+    prof, error = _load(root)
+    if error:
+        _emit(stdout, "SessionStart", f"sekure: profile error, fix .sekure/profile.toml: {error}"[:800])
+        return
+    text = context.render_session_context(
+        prof, skills.load_catalog(paths.skills_dir()), doctor.read_cache(), state.is_off(root), __version__
+    )
+    _emit(stdout, "SessionStart", text)
+
+
+@_guard
+def prompt_hint(payload: dict[str, Any], stdout: TextIO) -> None:
+    root = _root(payload)
+    if state.is_off(root):
+        return
+    prof, _ = _load(root)
+    if prof is None or not prof.config.get("matcher", {}).get("enabled", True):
+        return
+    index = matcher.build_index(skills.load_catalog(paths.skills_dir()))
+    hit = matcher.match(str(payload.get("prompt", "")), index, prof.disabled_skills())
+    if hit:
+        _emit(stdout, "UserPromptSubmit", f"sekure: likely skill -> {hit.skill}")
+
+
+@_guard
+def statusline_hook(payload: dict[str, Any], stdout: TextIO) -> None:
+    root = paths.find_project_root(statusline_mod.cwd_from(payload))
+    prof, _ = _load(root)
+    stdout.write(statusline_mod.render(prof, state.read_state(root), statusline_mod.cost_from(payload), doctor.read_cache()) + "\n")
+
+
+statusline = statusline_hook  # public name used by the CLI
