@@ -1,0 +1,11 @@
+description = "Throwaway or hackathon work. Warnings off; hard blocks stay on."
+extends = "ship-fast"
+
+[review]
+sample_rate = 0.0
+
+[slop]
+warn_grade = "E"
+
+[hooks]
+warn_tier = false

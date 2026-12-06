@@ -1,0 +1,5 @@
+description = "Performance first. Measure, optimize natively, Rust ports allowed after review."
+extends = "balanced"
+
+[perf]
+fast_anything = true

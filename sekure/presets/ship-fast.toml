@@ -1,0 +1,11 @@
+description = "Speed first. Rigor only where it is critical."
+extends = "balanced"
+
+[review]
+sample_rate = 0.2
+
+[panel]
+auto = "critical-only"
+
+[slop]
+warn_grade = "D"

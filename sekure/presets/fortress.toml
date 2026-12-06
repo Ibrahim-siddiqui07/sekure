@@ -1,0 +1,15 @@
+description = "Safety first. Everything reviewed on the strongest model."
+extends = "balanced"
+
+[review]
+sample_rate = 1.0
+model = "opus"
+
+[security]
+scope = "all"
+
+[panel]
+auto = "every-plan"
+
+[slop]
+warn_grade = "B"

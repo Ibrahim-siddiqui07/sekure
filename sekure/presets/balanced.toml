@@ -1,0 +1,33 @@
+description = "Default. Safe and steady: full rigor on critical paths, sampled review elsewhere."
+
+[review]
+sample_rate = 0.5
+model = "sonnet"
+
+[security]
+scope = "critical"
+
+[panel]
+auto = "high-stakes"
+
+[slop]
+warn_grade = "C"
+
+[hooks]
+block_tier = true
+warn_tier = true
+
+[matcher]
+enabled = true
+
+[perf]
+fast_anything = false
+
+[audit]
+log = false
+
+[critical]
+model = "opus"
+
+[skills]
+disabled = []

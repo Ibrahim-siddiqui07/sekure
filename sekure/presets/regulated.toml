@@ -1,0 +1,5 @@
+description = "Fintech, health, or compliance-bound work. Fortress plus an audit trail."
+extends = "fortress"
+
+[audit]
+log = true
