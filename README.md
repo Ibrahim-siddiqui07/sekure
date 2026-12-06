@@ -1,3 +1,59 @@
 # Sekure
 
-Agent harness. Docs land in Phase 1b.
+An agent harness that makes coding agents ship **clean, secure, low-slop code fast**, without burning tokens.
+
+It's a Claude Code plugin with a portable core: the rules and skills also work in Codex, Gemini CLI and Cursor. Install it once and every project picks it up.
+
+## What you get
+
+- **Lean always-on rules.** About 1.7k tokens load every session: core engineering rules, skill descriptions and a short project block. A typical stack of plugins loads 20–30k. CI enforces the budget.
+- **Skills that pick themselves.** You never need to type a `/` command. Each of the 12 skills has a sharp "Use when… Not for…" trigger, `AGENTS.md` holds a routing table, a tiny keyword hint fires on each prompt, and every skill ends by naming the next step (build → verify → review).
+- **Onboarding interview.** The first session in a repo asks what you care about most (security, speed, performance, readability, cost) and writes `.sekure/profile.toml`. That profile tunes review depth, panels, enabled skills and model choice.
+- **Critical paths get the strongest model.** Auth, payments, crypto, secrets, migrations, infra, CI and agent config always get opus plus a security review. No preset can relax this.
+- **4by1 panel.** For high-stakes decisions, a critic, an advocate and an independent reviewer work blind to each other, then an opus judge checks their claims against the code. It's there to counter agents' tendency to just agree with you.
+- **Project memory.** `docs/brain/` is an Obsidian-compatible vault of decisions and gotchas, committed with the code.
+
+## Install
+
+```text
+/plugin marketplace add <owner>/sekure
+/plugin install sekure@sekure
+```
+
+Open a session in any repo and Sekure starts the onboarding interview. To install the external tools once per machine (gitleaks, semgrep, ruff, osv-scanner, SkillSpector, agent-browser, rtk):
+
+```bash
+sekure doctor                 # what's installed
+sekure setup                  # show the install plan (nothing runs)
+sekure setup --yes            # install, with pinned versions where the package manager allows
+sekure setup --statusline     # offer the status line (shows the settings diff first)
+```
+
+Requires Python ≥ 3.11 as `python3`. Sekure itself has no Python dependencies.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `sekure detect` | Detect the stack and candidate critical paths |
+| `sekure init --answers a.json [--apply]` | Write the project files. Shows a diff first and only writes with `--apply` |
+| `sekure profile` | Show the effective profile (preset, overrides and invariants applied) |
+| `sekure off` / `sekure on` | Pause or resume warnings and hints for this project. Hard blocks stay on |
+| `sekure budget` | Check the always-on token budget |
+| `sekure match "<prompt>"` | Show which skill a prompt routes to |
+
+## Presets
+
+`balanced` (default) · `ship-fast` · `fortress` · `perf-first` · `prototype` · `regulated`. Add your own in `~/.sekure/presets/<name>.toml` with `extends = "<preset>"`.
+
+## Status
+
+This is Phase 1 (Foundation). Later phases: migration off overlapping plugins → tiered security hooks → deterministic slop scanner → automatic 4by1 triggers and model routing → vault learning loop and integrations registry. The design is in [`docs/specs/`](docs/specs/), and the research behind every choice, with sources, is in [`docs/research/`](docs/research/).
+
+Known limitation: the offline routing eval scores well on prompts written by the skill author. A controlled live eval with held-out prompts is still to do (see `docs/research/research-claude-code-facts.md`).
+
+## Credits
+
+Debugging, verification and TDD procedures are adapted from [obra/superpowers](https://github.com/obra/superpowers) (MIT); see [NOTICE.md](NOTICE.md). The design draws on Anthropic's "Don't build agents, build skills" talk, the OpenSSF guide for AI code assistants, OWASP, and the studies cited in `docs/research/`.
+
+MIT licensed.

@@ -166,7 +166,7 @@ Each description follows the formula **"Use when <natural phrasings>. Not for <n
 | `onboard` | first run, retune sekure | inline interview | none |
 | `scout` | (used by other skills) | forked, Haiku, read-only | caller |
 
-Vendored sources, each with attribution, pinned SHA and a SkillSpector scan:
+Vendored procedures live in each skill's `references/` folder and load only on demand. They are adapted from superpowers v5.1.0 (MIT): systematic debugging and its companions, verification-before-completion, TDD and testing anti-patterns. Attribution is in `NOTICE.md`. SkillSpector scans `skills/` in CI. Planned additional sources:
 - superpowers (MIT): verification, systematic debugging, TDD discipline
 - addyosmani/agent-skills (MIT): simplification, hardening
 
@@ -285,8 +285,8 @@ Every hook is stdlib Python started with `python3 -I`, and every hook sets an ex
 ### 6.11 Testing (Phase 1)
 - **Unit (pytest, ≥80% coverage):** profile loading and merging (preset → user preset → overrides → invariants), the init writer (marker insertion, idempotency, no clobbering), the keyword matcher, the doctor cache, token budget counting.
 - **Hook contract tests:** feed recorded hook JSON on stdin; assert the output schema, latency under budget, and fail-open/closed behaviour.
-- **Routing eval (CI):** `evals/routing.jsonl` holds ~50 prompts with their expected skill. It runs headless (`claude -p --output-format stream-json --verbose`) and reads `Skill` tool_use blocks to see which skill fired. This is partly verified, and the first plan task is a spike that confirms it. Accuracy is tracked, and the build fails below the threshold (start at 85%, ratchet upward).
-- **Budget check (CI):** the always-on token budget.
+- **Routing eval:** `evals/routing.jsonl` holds ~50 prompts with their expected skill. `offline` mode scores the keyword hint matcher in CI (precision ≥0.95). `live` mode runs `claude -p` manually, because it costs tokens. It runs headless (`claude -p --output-format stream-json --verbose`) and reads `Skill` tool_use blocks to see which skill fired. This is partly verified, and the first plan task is a spike that confirms it. Accuracy is tracked, and the build fails below the threshold (start at 85%, ratchet upward).
+- **Budget check (CI):** the always-on token budget, measured on `sekure/templates/agents_core.md` with the worst-case session block.
 - **Self-scan (CI):** SkillSpector over `skills/`, with SARIF uploaded. This is CI for the Sekure repo itself, not a template for user projects.
 
 ---
