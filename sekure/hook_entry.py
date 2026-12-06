@@ -64,8 +64,10 @@ def session_start(payload: dict[str, Any], stdout: TextIO) -> None:
     if error:
         _emit(stdout, "SessionStart", f"sekure: profile error, fix .sekure/profile.toml: {error}"[:800])
         return
+    step = state.read_state(root).step if payload.get("source") == "compact" else ""
     text = context.render_session_context(
-        prof, skills.load_catalog(paths.skills_dir()), toolcache.read_cache(), state.is_off(root), __version__
+        prof, skills.load_catalog(paths.skills_dir()), toolcache.read_cache(), state.is_off(root), __version__,
+        resume_step="" if step in ("", "idle") else step,
     )
     _emit(stdout, "SessionStart", text)
 

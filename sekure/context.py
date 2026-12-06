@@ -17,6 +17,7 @@ def render_session_context(
     tool_cache: dict[str, bool] | None,
     off: bool,
     plugin_version: str,
+    resume_step: str = "",
 ) -> str:
     if prof is None:
         return (
@@ -29,6 +30,8 @@ def render_session_context(
         "skills: " + _skills_line(catalog, prof.disabled_skills(), tool_cache),
         "flow: build -> verify -> review. Critical paths: opus + security review; 4by1 on high-stakes calls.",
     ]
+    if resume_step:
+        lines.append(f"sekure: context was compacted; resume step: {resume_step} (continue that skill's procedure).")
     if off:
         lines.append("sekure OFF: warnings, hints and auto-panels paused; hard blocks still on.")
     if prof.sekure_version and prof.sekure_version != plugin_version:

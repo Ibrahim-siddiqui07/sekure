@@ -96,3 +96,14 @@ def test_statusline_prints_placeholder_on_invalid_profile_and_garbage(tmp_path, 
     out = io.StringIO()
     assert hook_entry.statusline(io.StringIO("not json"), out) == 0
     assert out.getvalue() == "sekure ?\n"
+
+
+def test_session_start_after_compact_resumes_step(tmp_path, skills_root, monkeypatch):
+    from sekure import state
+    monkeypatch.setenv("SEKURE_SKILLS_DIR", str(skills_root))
+    configure(tmp_path)
+    state.write_state(tmp_path, state.State(step="verify"))
+    _, out = run(hook_entry.session_start, {"cwd": str(tmp_path), "source": "compact"})
+    assert "resume step: verify" in json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    _, out = run(hook_entry.session_start, {"cwd": str(tmp_path), "source": "startup"})
+    assert "resume step" not in json.loads(out)["hookSpecificOutput"]["additionalContext"]

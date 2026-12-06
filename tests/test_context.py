@@ -42,3 +42,11 @@ def test_stays_within_budget(skills_root):
     p = make_profile(sekure_version="0.1.0", critical_paths=[f"x{i}/**" for i in range(50)])
     text = context.render_session_context(p, skills.load_catalog(skills_root), None, True, "0.2.0")
     assert len(text) <= context.MAX_CHARS
+
+
+def test_resume_step_line_after_compaction(skills_root):
+    p = make_profile(sekure_version="0.1.0")
+    text = context.render_session_context(p, skills.load_catalog(skills_root), {}, False, "0.1.0", resume_step="verify")
+    assert "resume step: verify" in text
+    plain = context.render_session_context(p, skills.load_catalog(skills_root), {}, False, "0.1.0")
+    assert "resume step" not in plain
