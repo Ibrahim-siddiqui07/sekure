@@ -105,3 +105,46 @@ def test_disable_refuses_foreign(lib, repo, tmp_path):
 def test_disable_bad_name(repo):
     with pytest.raises(library.LibraryError, match="invalid skill name"):
         library.disable(repo, "../x")
+
+
+def _git(cwd, *args):
+    import subprocess
+
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        cwd=cwd, check=True, capture_output=True,
+    )
+
+
+def test_enable_in_git_worktree_writes_real_exclude(lib, tmp_path, monkeypatch):
+    import shutil
+
+    if shutil.which("git") is None:
+        pytest.skip("git unavailable")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    main = tmp_path / "main"
+    main.mkdir()
+    _git(main, "init", "-q")
+    _git(main, "commit", "-q", "--allow-empty", "-m", "i")
+    wt = tmp_path / "wt"
+    _git(main, "worktree", "add", "-q", str(wt))
+    assert (wt / ".git").is_file()
+    library.enable(wt, "strix-a")
+    exclude = main / ".git" / "info" / "exclude"
+    assert ".claude/skills/strix-a" in exclude.read_text().splitlines()
+
+
+def test_enable_git_file_without_git_refuses(lib, tmp_path, monkeypatch):
+    import subprocess
+
+    root = tmp_path / "wt2"
+    root.mkdir()
+    (root / ".git").write_text("gitdir: /nowhere\n")
+
+    def boom(*a, **k):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(subprocess, "run", boom)
+    with pytest.raises(library.LibraryError, match="git"):
+        library.enable(root, "strix-a")
+    assert not (root / ".claude" / "skills" / "strix-a").exists()

@@ -38,17 +38,42 @@ def _exclude_line(name: str) -> str:
     return f".claude/skills/{name}"
 
 
-def _add_exclude(root: Path, name: str) -> None:
+def _exclude_path(root: Path) -> Path | None:
+    """Where to record the ignore line, or None when `root` is not a git checkout.
+
+    A `.git` file (worktree/submodule) is resolved through git itself; if that fails we refuse.
+    """
     git = root / ".git"
-    if git.is_symlink() or not git.is_dir():
+    if git.is_symlink():
+        return None
+    if git.is_dir():
+        return git / "info" / "exclude"
+    if not git.is_file():
+        return None
+    import subprocess  # deferred: only the worktree path needs it
+
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--git-path", "info/exclude"],
+            cwd=root, capture_output=True, text=True, timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise LibraryError(f"{root} has a .git file and git is unavailable: {exc}") from exc
+    out = result.stdout.strip()
+    if result.returncode != 0 or not out:
+        raise LibraryError(f"git could not resolve the exclude file for {root}: {result.stderr.strip()}")
+    return Path(os.path.abspath(root / out))
+
+
+def _add_exclude(exclude: Path | None, name: str) -> None:
+    if exclude is None:
         return
-    exclude = git / "info" / "exclude"
     current = exclude.read_text(encoding="utf-8") if exclude.is_file() and not exclude.is_symlink() else ""
     line = _exclude_line(name)
     if line in current.splitlines():
         return
     separator = "" if not current or current.endswith("\n") else "\n"
-    fsutil.safe_write(exclude, f"{current}{separator}{line}\n", root=git)
+    fsutil.safe_write(exclude, f"{current}{separator}{line}\n", root=exclude.parent.parent)
 
 
 def enable(root: Path, name: str) -> Path:
@@ -62,9 +87,10 @@ def enable(root: Path, name: str) -> Path:
     link = _skills_dir(root) / name
     if os.path.lexists(link):
         raise LibraryError(f"{link} already exists")
+    exclude = _exclude_path(root)  # resolve first: a refusal must not leave a link behind
     link.parent.mkdir(parents=True, exist_ok=True)
     link.symlink_to(source)
-    _add_exclude(root, name)
+    _add_exclude(exclude, name)
     return link
 
 
