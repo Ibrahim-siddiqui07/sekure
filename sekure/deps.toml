@@ -17,7 +17,7 @@ check = ["semgrep", "--version"]
 install = [["brew", "install", "semgrep"]]
 license = "LGPL-2.1 (engine); rules have their own license"
 used_by = ["security"]
-tested_version = ""
+tested_version = "1.188.0"
 
 [tools.ruff]
 check = ["ruff", "--version"]
@@ -31,7 +31,7 @@ check = ["osv-scanner", "--version"]
 install = [["brew", "install", "osv-scanner"]]
 license = "Apache-2.0"
 used_by = ["security"]
-tested_version = ""
+tested_version = "2.7.1"
 
 [tools.skillspector]
 check = ["skillspector", "--version"]
