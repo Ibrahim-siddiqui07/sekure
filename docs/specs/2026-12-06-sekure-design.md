@@ -36,7 +36,7 @@ It is Claude Code first, but the core is portable, so the same rules and skills 
 | D10 | Auto-selection | No `/` commands needed. Skills auto-load from sharp triggers, a routing table, prompt hints and chained handoffs. Routing accuracy is tested in CI |
 | D11 | 4by1 rule | Critic + Advocate + Independent + Judge. Fires automatically on high-stakes decisions, or on demand ("4by1") |
 | D12 | Memory | Per-project Obsidian-compatible vault at `docs/brain/`, committed with the code |
-| D13 | Onboarding | First run interviews the user and writes `.sekure/profile.yaml`, which tunes everything |
+| D13 | Onboarding | First run interviews the user and writes `.sekure/profile.toml`, which tunes everything |
 | D14 | Profiles | Extensible presets (ship-fast, balanced, fortress, perf-first, prototype, regulated) plus per-key overrides and user-defined presets |
 | D15 | Critical areas | Always handled by the strongest model, whatever the preset |
 | D16 | Architecture style | **Skill-first** (per Anthropic's "Don't build agents, build skills"). Subagents only for context isolation, blind independence, or model routing |
@@ -44,7 +44,8 @@ It is Claude Code first, but the core is portable, so the same rules and skills 
 | D18 | One-time setup | `sekure setup` installs every pinned dependency once per machine. Projects never download anything |
 | D19 | Extras | Eval suite; learning loop; cost status line; version pinning; off switch. (CI/pre-commit templates for user projects: declined) |
 | D20 | Build approach | Fresh repo using superpowers' multi-agent layout, with vetted MIT/Apache pieces vendored at pinned SHAs and attributed |
-| D21 | Tooling language | Hooks and CLI in Python ≥3.11, **stdlib only**, run with `python3 -I`, for fast startup, no install step, and isolation from repo-planted modules |
+| D21 | Tooling language | Hooks and CLI in Python ≥3.11, **stdlib only**, run with `python3 -I`, for fast startup, no install step, and isolation from repo-planted modules. Config files are TOML (`tomllib`) |
+| D22 | CLI install | The `sekure` CLI is installed once with `uv tool install git+https://github.com/<owner>/sekure@<tag>`. Hooks never need the CLI: they import the package straight from the plugin directory |
 
 ---
 
@@ -73,9 +74,10 @@ sekure/
 ├─ agents/                           minimal: scout, panel-critic/advocate/independent, panel-judge
 ├─ hooks/hooks.json + hooks/*.py     stdlib Python, latency-budgeted
 ├─ sekure/                           python package: CLI (setup, doctor, init, profile, update, off)
-├─ presets/*.yaml                    built-in profile presets
-├─ templates/                        files that init writes into projects
-├─ integrations/registry.yaml        curated external tools (Phase 6)
+│  ├─ presets/*.toml                 built-in profile presets
+│  ├─ templates/                     files that init writes into projects (incl. agents_core.md)
+│  └─ deps.toml                      pinned external tools
+├─ integrations/registry.toml        curated external tools (Phase 6)
 ├─ evals/                            routing eval + task eval (with vs without Sekure)
 ├─ docs/research/, docs/specs/, docs/plans/
 └─ tests/
@@ -195,20 +197,31 @@ Models are referenced by alias (`haiku`/`sonnet`/`opus`/`inherit`; verified), ne
 The matcher's keyword table is generated from the skill descriptions, so there is one source of truth.
 
 ### 6.6 Profiles and presets
-`.sekure/profile.yaml` (committed):
+`.sekure/profile.toml` (committed). The format is TOML because Python's stdlib reads it (`tomllib`) and hooks must stay dependency-free:
 
-```yaml
-sekure_version: "0.1.0"        # pinned; `sekure update` changes it
-preset: balanced               # ship-fast | balanced | fortress | perf-first | prototype | regulated | <custom>
-priorities: [security, speed, readability, performance, cost]   # ranked
-stack: {languages: [python, typescript], frameworks: [fastapi, nextjs], test: [pytest, vitest]}
-critical_paths: ["**/auth/**", "**/payments/**", "**/migrations/**", "infra/**", ".github/workflows/**"]
-overrides:                     # any preset key
-  review.sample_rate: 1.0
-features: {vault: true, browser: true, context_mode: false, rtk: true}
+```toml
+sekure_version = "0.1.0"        # pinned; `sekure update` changes it
+preset = "balanced"             # ship-fast | balanced | fortress | perf-first | prototype | regulated | <custom>
+priorities = ["security", "speed", "readability", "performance", "cost"]   # ranked
+critical_paths = ["src/billing/**"]   # added to the built-in defaults, which cannot be removed
+team = false
+
+[stack]
+languages = ["python", "typescript"]
+frameworks = ["fastapi", "nextjs"]
+test = ["pytest", "vitest"]
+
+[features]
+vault = true
+browser = true
+context_mode = false
+rtk = true
+
+[overrides]                     # any preset key, dotted
+"review.sample_rate" = 1.0
 ```
 
-- Presets live in `presets/*.yaml`. A user preset in `~/.sekure/presets/` can `extends:` a built-in one.
+- Presets live in `sekure/presets/*.toml`. A user preset in `~/.sekure/presets/` can set `extends = "<preset>"` to build on a built-in one.
 - Preset knobs include:
   - review sample rate
   - review model
@@ -223,7 +236,7 @@ features: {vault: true, browser: true, context_mode: false, rtk: true}
 - Default critical-path globs cover: auth/session, payments, crypto, secrets handling, permissions/RBAC, DB migrations and deletes, IaC, CI config, `.claude/`, `.mcp.json`. Keyword detection supplements the globs (Phase 3).
 
 ### 6.7 Init and onboarding
-1. **Detect.** SessionStart sees no `.sekure/profile.yaml` and injects `sekure: not configured here, run onboarding`. The `onboard` skill triggers.
+1. **Detect.** SessionStart sees no `.sekure/profile.toml` and injects `sekure: not configured here, run onboarding`. The `onboard` skill triggers.
 2. **Auto-detect.** Languages, frameworks and test runners come from manifests (package.json, pyproject, lockfiles). Candidate critical paths come from directory names.
 3. **Interview.** Six questions with detected answers pre-filled. Claude Code uses AskUserQuestion; other agents use plain text.
    1. Rank your priorities.
@@ -233,7 +246,7 @@ features: {vault: true, browser: true, context_mode: false, rtk: true}
    5. Vault on or off?
    6. Is there a UI that needs browser checks?
 4. **Write, diff-first.** The user confirms before anything is written. Skills the profile disables are added to `.claude/settings.json` as `permissions.deny: ["Skill(sekure:<name>)"]`, the verified per-project mechanism. That is a config edit, so it is shown in the same diff.
-   - `.sekure/profile.yaml`
+   - `.sekure/profile.toml`
    - the Sekure block in `AGENTS.md` (between markers; existing content preserved)
    - `CLAUDE.md` containing `@AGENTS.md`, only when absent; when present, `@AGENTS.md` is appended if missing
    - the `docs/brain/` skeleton (`index.md`, `architecture.md`, `decisions/`, `gotchas/`) when the vault is enabled
