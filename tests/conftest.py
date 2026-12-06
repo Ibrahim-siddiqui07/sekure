@@ -1,0 +1,38 @@
+from pathlib import Path
+
+import pytest
+
+SKILLS = {
+    "debug": (
+        "Use when something is broken, erroring, or a test is failing. Not for new features.",
+        "broken, error, failing test, bug",
+        "",
+    ),
+    "build": (
+        "Use when asked to build, add, or implement a feature. Not for fixing bugs.",
+        "build, implement, add feature",
+        "",
+    ),
+    "browser": (
+        "Use when asked to test the page, check the UI, or take a screenshot. Not for API tests.",
+        "test the page, check the ui, screenshot",
+        "agent-browser",
+    ),
+}
+
+
+def make_skill(root: Path, name: str, description: str, triggers: str, requires: str) -> None:
+    folder = root / name
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: {description}\nmetadata:\n"
+        f'  triggers: "{triggers}"\n  requires: "{requires}"\n---\n\n# {name}\n\nBody.\n'
+    )
+
+
+@pytest.fixture
+def skills_root(tmp_path: Path) -> Path:
+    root = tmp_path / "skills"
+    for name, (desc, triggers, requires) in SKILLS.items():
+        make_skill(root, name, desc, triggers, requires)
+    return root
