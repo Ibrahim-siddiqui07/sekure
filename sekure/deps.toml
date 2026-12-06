@@ -42,7 +42,8 @@ tested_version = "2.13.7"
 
 [tools.agent-browser]
 check = ["agent-browser", "--version"]
-install = [["npm", "install", "-g", "agent-browser@0.45.0"], ["agent-browser", "install"]]
+install = [["npm", "install", "-g", "agent-browser@0.45.0"]]
+browser_download = ["agent-browser", "install"]
 license = "Apache-2.0"
 used_by = ["browser"]
 tested_version = "0.45.0"

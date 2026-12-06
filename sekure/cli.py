@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
 import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from . import __version__, budget, context, detect, doctor, hook_entry, installer, matcher, onboard, paths, skills, state
+from . import __version__, browser, budget, context, detect, doctor, hook_entry, installer, matcher, onboard, paths, skills, state
 from .profile import ProfileError, build_profile, load_profile
 
 
@@ -37,7 +39,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 def cmd_setup(args: argparse.Namespace) -> int:
     registry = doctor.load_registry()
-    plan = installer.install_plan(registry, doctor.probe_all(registry))
+    chrome = browser.chrome_path()
+    if chrome:
+        print(f"reusing system Chrome: {chrome} (skipping ~684MB download)")
+    plan = installer.install_plan(registry, doctor.probe_all(registry), chrome)
     for step in plan:
         print("would run:" if not args.yes else "running:", " ".join(step))
     failed = installer.run_plan(plan) if args.yes else None
@@ -54,6 +59,18 @@ def cmd_setup(args: argparse.Namespace) -> int:
                 onboard.apply_changes([change], change.path.parent)
     if args.yes:
         doctor.write_cache(doctor.probe_all(registry))
+    return 0
+
+
+_exec = os.execvp
+
+
+def cmd_browser(args: argparse.Namespace) -> int:
+    if shutil.which("agent-browser") is None:
+        print("agent-browser not installed; run: sekure setup", file=sys.stderr)
+        return 2
+    argv = browser.agent_browser_argv(args.args, browser.chrome_path())
+    _exec(argv[0], argv)
     return 0
 
 
@@ -138,6 +155,7 @@ def build_parser() -> argparse.ArgumentParser:
     setup = add("setup", cmd_setup, "one-time machine setup")
     setup.add_argument("--yes", action="store_true", help="actually install / write")
     setup.add_argument("--statusline", action="store_true", help="also offer the status line")
+    add("browser", cmd_browser, "run agent-browser, reusing the system Chrome").add_argument("args", nargs=argparse.REMAINDER)
     add("detect", cmd_detect, "detect stack and critical paths", root=True)
     init = add("init", cmd_init, "write project files from interview answers", root=True)
     init.add_argument("--answers", required=True, help="JSON file with interview answers")
@@ -154,7 +172,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    raw = sys.argv[1:] if argv is None else argv
+    if raw[:1] == ["browser"]:  # pass every flag through to agent-browser untouched
+        args = argparse.Namespace(fn=cmd_browser, args=raw[1:])
+    else:
+        args = build_parser().parse_args(argv)
     try:
         return args.fn(args)
     except (ProfileError, onboard.OnboardError, skills.SkillError, OSError, ValueError, TypeError, AttributeError) as exc:

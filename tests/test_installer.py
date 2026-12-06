@@ -15,6 +15,29 @@ def test_install_plan_only_missing():
     assert installer.install_plan(tools(), probes) == [("npm", "i", "-g", "b"), ("b", "install")]
 
 
+def tools_with_download():
+    reg = tools()
+    reg["b"] = doctor.Tool("b", ("b", "--version"), (("npm", "i", "-g", "b"),), "MIT", (), "", ("b", "install"))
+    return reg
+
+
+def test_install_plan_adds_browser_download_without_chrome():
+    probes = {"a": doctor.ProbeResult("a", True, "1.0", "/x/a"), "b": doctor.ProbeResult("b", False, "", "")}
+    assert installer.install_plan(tools_with_download(), probes) == [("npm", "i", "-g", "b"), ("b", "install")]
+
+
+def test_install_plan_skips_browser_download_with_chrome():
+    probes = {"a": doctor.ProbeResult("a", True, "1.0", "/x/a"), "b": doctor.ProbeResult("b", False, "", "")}
+    assert installer.install_plan(tools_with_download(), probes, chrome="/c/chrome") == [("npm", "i", "-g", "b")]
+
+
+def test_registry_agent_browser_splits_download():
+    tool = doctor.load_registry()["agent-browser"]
+    assert tool.install == (("npm", "install", "-g", "agent-browser@0.45.0"),)
+    assert tool.browser_download == ("agent-browser", "install")
+    assert doctor.load_registry()["rtk"].browser_download == ()
+
+
 def test_install_plan_never_uses_shell_pipes():
     for tool in doctor.load_registry().values():
         for step in tool.install:

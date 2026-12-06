@@ -19,8 +19,17 @@ def statusline_setting() -> dict[str, str]:
     return {"type": "command", "command": f'python3 -I "{paths.plugin_root() / "bin" / "sekure"}" statusline'}
 
 
-def install_plan(registry: dict[str, Tool], probes: dict[str, ProbeResult]) -> list[tuple[str, ...]]:
-    return [step for name, tool in registry.items() if not probes[name].ok for step in tool.install]
+def install_plan(
+    registry: dict[str, Tool], probes: dict[str, ProbeResult], chrome: str | None = None
+) -> list[tuple[str, ...]]:
+    plan: list[tuple[str, ...]] = []
+    for name, tool in registry.items():
+        if probes[name].ok:
+            continue
+        plan.extend(tool.install)
+        if tool.browser_download and chrome is None:
+            plan.append(tool.browser_download)
+    return plan
 
 
 def default_runner(argv: tuple[str, ...]) -> int:

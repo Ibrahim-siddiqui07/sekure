@@ -26,6 +26,7 @@ class Tool:
     license: str
     used_by: tuple[str, ...]
     tested_version: str
+    browser_download: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,7 @@ def load_registry() -> dict[str, Tool]:
             license=spec["license"],
             used_by=tuple(spec.get("used_by", [])),
             tested_version=spec.get("tested_version", ""),
+            browser_download=tuple(spec.get("browser_download", [])),
         )
         for name, spec in data["tools"].items()
     }

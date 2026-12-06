@@ -112,3 +112,52 @@ def test_budget_uses_worst_case_session_sample(env, capsys):
     assert cli.main(["budget", "--agents-md", "/nonexistent/AGENTS.md"]) == 0
     report = json.loads(capsys.readouterr().out.split("\nOVER")[0])
     assert report["session_start"] > cli.budget.estimate_tokens(unconfigured)
+
+
+def _fake_registry(monkeypatch):
+    from sekure import doctor
+    reg = {"b": doctor.Tool("b", ("b",), (("npm", "i", "b"),), "MIT", (), "", ("b", "install"))}
+    monkeypatch.setattr(doctor, "load_registry", lambda: reg)
+    monkeypatch.setattr(doctor, "probe_all", lambda r: {"b": doctor.ProbeResult("b", False, "", "")})
+
+
+def test_setup_reuses_system_chrome(env, capsys, monkeypatch):
+    _fake_registry(monkeypatch)
+    monkeypatch.setattr(cli.browser, "chrome_path", lambda: "/c/chrome")
+    assert cli.main(["setup"]) == 0
+    out = capsys.readouterr().out
+    assert "reusing system Chrome: /c/chrome (skipping ~684MB download)" in out
+    assert "would run: npm i b" in out and "b install" not in out
+
+
+def test_setup_plans_download_without_chrome(env, capsys, monkeypatch):
+    _fake_registry(monkeypatch)
+    monkeypatch.setattr(cli.browser, "chrome_path", lambda: None)
+    assert cli.main(["setup"]) == 0
+    out = capsys.readouterr().out
+    assert "reusing system Chrome" not in out and "would run: b install" in out
+
+
+def test_browser_execs_agent_browser_with_chrome(monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli, "_exec", lambda f, argv: calls.append((f, argv)))
+    monkeypatch.setattr(cli.shutil, "which", lambda n: "/bin/agent-browser")
+    monkeypatch.setattr(cli.browser, "chrome_path", lambda: "/c/chrome")
+    cli.main(["browser", "snapshot", "-i"])
+    assert calls == [("agent-browser", ["agent-browser", "--executable-path", "/c/chrome", "snapshot", "-i"])]
+
+
+def test_browser_missing_agent_browser_exits_2(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_exec", lambda *a: pytest.fail("must not exec"))
+    monkeypatch.setattr(cli.shutil, "which", lambda n: None)
+    assert cli.main(["browser", "open", "x"]) == 2
+    assert "agent-browser not installed; run: sekure setup" in capsys.readouterr().err
+
+
+def test_browser_passes_leading_flags_through(monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli, "_exec", lambda f, argv: calls.append(argv))
+    monkeypatch.setattr(cli.shutil, "which", lambda n: "/bin/agent-browser")
+    monkeypatch.setattr(cli.browser, "chrome_path", lambda: None)
+    cli.main(["browser", "--version"])
+    assert calls == [["agent-browser", "--version"]]
