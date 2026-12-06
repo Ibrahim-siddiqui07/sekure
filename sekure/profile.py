@@ -1,6 +1,7 @@
 """Profile resolution: preset chain -> overrides -> invariants."""
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +29,7 @@ DEFAULT_CRITICAL_PATHS = (
     ".mcp.json",
 )
 INVARIANTS: dict[str, Any] = {"critical.model": "opus", "hooks.block_tier": True}
+_PRESET_NAME = re.compile(r"^[a-z0-9-]+$")
 _PRESET_META_KEYS = ("extends", "description")
 
 
@@ -97,7 +99,14 @@ def _get(cfg: dict[str, Any], dotted: str) -> Any:
     return node
 
 
+def _check_preset_name(name: Any, field: str) -> str:
+    if not isinstance(name, str) or not _PRESET_NAME.fullmatch(name):
+        raise ProfileError(f"{field} must match [a-z0-9-]+, got {name!r}")
+    return name
+
+
 def _find_preset(name: str, dirs: list[Path]) -> Path:
+    _check_preset_name(name, "preset")
     for directory in dirs:
         candidate = directory / f"{name}.toml"
         if candidate.is_file():
@@ -118,6 +127,8 @@ def resolve_preset(name: str, dirs: list[Path] | None = None) -> dict[str, Any]:
         layer = read_toml(_find_preset(current, search))
         chain.append(layer)
         current = layer.get("extends")
+        if current is not None:
+            _check_preset_name(current, "extends")
     resolved: dict[str, Any] = {}
     for layer in reversed(chain):
         body = {k: v for k, v in layer.items() if k not in _PRESET_META_KEYS}
@@ -162,6 +173,7 @@ def build_profile(raw: dict[str, Any], dirs: list[Path] | None = None) -> Profil
     if unknown:
         raise ProfileError(f"unknown priorities: {unknown}; allowed: {list(PRIORITIES)}")
     overrides = _typed(raw, "overrides", {}, dict, "a table")
+    _check_preset_name(preset, "preset")
     base = resolve_preset(preset, dirs)
     unknown_sections = sorted({k.split(".")[0] for k in overrides} - set(base))
     if unknown_sections:

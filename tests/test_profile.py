@@ -115,3 +115,22 @@ def test_load_profile_reads_file(tmp_path):
 def test_build_profile_rejects_wrong_types(field, value):
     with pytest.raises(prof.ProfileError, match=field):
         prof.build_profile({field: value}, BUILTIN)
+
+
+@pytest.mark.parametrize("name", ["/tmp/evil", "../x", "A", "a b", "a.b", ""])
+def test_preset_name_must_be_simple(name):
+    with pytest.raises(prof.ProfileError, match="preset"):
+        prof.build_profile({"preset": name}, BUILTIN)
+
+
+@pytest.mark.parametrize("extends", ["../x", "/tmp/evil", 5])
+def test_extends_must_be_simple_name(tmp_path, extends):
+    write(tmp_path / "mine.toml", {"extends": extends})
+    with pytest.raises(prof.ProfileError, match="extends"):
+        prof.resolve_preset("mine", [tmp_path])
+
+
+def test_resolve_preset_rejects_path_name_directly(tmp_path):
+    (tmp_path / "evil.toml").write_text("[x]\na = 1\n")
+    with pytest.raises(prof.ProfileError, match="preset"):
+        prof.resolve_preset(str(tmp_path / "evil"), [tmp_path])
