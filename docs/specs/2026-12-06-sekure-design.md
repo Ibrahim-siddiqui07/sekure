@@ -110,6 +110,7 @@ Token estimate = chars / 4, a conservative proxy. CI fails if the budget is exce
 | **4. Slop scanner** | `sekure slop` for TS/JS and Python; score + report; agent review step; calibration protocol | 1 |
 | **5. 4by1 and routing** | Panel skill and agents; enforceable triggers; escalation; cost tracking per agent | 1, 3 |
 | **6. Vault and integrations** | `docs/brain/` workflows; learning loop; integrations registry (fast-anything, Decepticon, mcpfs watch…); task eval suite | 1–5 |
+| **7. Skill packs** | Opt-in packs enabled per repo by the profile, so they cost nothing elsewhere. First pack: frontend design (UI quality, design systems, accessibility, motion). It builds on the user's existing unslop and apple-design skills after license checks and a SkillSpector scan | 1, 6 |
 
 Phase 2 comes early on purpose. Auto-routing cannot be reliable while ~250 foreign skill descriptions still load.
 
@@ -334,6 +335,7 @@ Tools: gitleaks (per edit), semgrep CE + bandit (single file), osv-scanner (depe
 | fast-anything | Apache/MIT | optional | perf skill, when CPU-bound hot paths remain; preset perf-first; 4by1 before porting |
 | Decepticon | Apache-2.0 | optional, manual only | Authorized local or staging targets only, explicit scope, 4by1. Install from a pinned image or pip, never the curl script. Never auto-triggered |
 | codex plugin | Apache-2.0 | optional | panel-independent seat |
+| microsoft/TokenEconomizer | MIT | recommended (default on once compatible) | Learns repo facts across sessions, prunes tools a repo never uses (deny rules go in `.claude/settings.local.json`, separate from Sekure's `settings.json` skill denies), and guards against failure loops. Evidence: arXiv 2610.22732, about 24% (Sonnet) to 31% (Opus) lower cost with pass@1 roughly flat. Needs a one-time `/tokeneconomizer:toolprune refresh-catalog` per machine and after Claude Code updates. Supports Claude Code 2.1.300–2.1.310, so `doctor` warns outside that range. Joins the RTK/context-mode compatibility test in Phase 2 |
 | openai/mcpfs | Apache-2.0 | watch-list | Linux-only demo; revisit for devcontainers and CI |
 
 Every registry entry records: pinned version, license, SkillSpector result, activation rule, owner notes.
