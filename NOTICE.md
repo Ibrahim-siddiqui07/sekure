@@ -2,7 +2,7 @@
 
 ## obra/superpowers (v5.1.0)
 
-Sekure adapts these files from https://github.com/obra/superpowers. Their front matter is removed and their cross-references now point at Sekure skills. Each file starts with an "Adapted from" line.
+Sekure adapts these files from https://github.com/obra/superpowers. Their front matter is removed, their cross-references now point at Sekure skills, and one example in `systematic-debugging.md` was rewritten so it never prints or touches credentials. Each file starts with an "Adapted from" line.
 
 - `skills/debug/references/systematic-debugging.md`
 - `skills/debug/references/root-cause-tracing.md`

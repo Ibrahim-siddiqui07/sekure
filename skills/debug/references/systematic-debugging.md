@@ -85,24 +85,20 @@ You MUST complete each phase before proceeding to the next.
 
    **Example (multi-layer system):**
    ```bash
-   # Layer 1: Workflow
-   echo "=== Secrets available in workflow: ==="
-   echo "IDENTITY: ${IDENTITY:+SET}${IDENTITY:-UNSET}"
+   # Layer 1: Workflow - is the setting passed in? (prints SET/UNSET, never the value)
+   [ -n "${CONFIG_PATH:-}" ] && echo "workflow: CONFIG_PATH set" || echo "workflow: CONFIG_PATH unset"
 
-   # Layer 2: Build script
-   echo "=== Env vars in build script: ==="
-   env | grep IDENTITY || echo "IDENTITY not in environment"
+   # Layer 2: Build script - does it still see it?
+   [ -n "$CONFIG_PATH" ] && echo "build: CONFIG_PATH set" || echo "build: CONFIG_PATH missing"
 
-   # Layer 3: Signing script
-   echo "=== Keychain state: ==="
-   security list-keychains
-   security find-identity -v
+   # Layer 3: Loader - does the file exist and parse?
+   test -f "$CONFIG_PATH" && python3 -c 'import json,os; json.load(open(os.environ["CONFIG_PATH"])); print("config parses")'
 
-   # Layer 4: Actual signing
-   codesign --sign "$IDENTITY" --verbose=4 "$APP"
+   # Layer 4: Actual start
+   ./app --config "$CONFIG_PATH" --verbose
    ```
 
-   **This reveals:** Which layer fails (secrets → workflow ✓, workflow → build ✗)
+   **This reveals:** Which layer fails (workflow ✓, build ✗). Print whether a value is set, never the value itself, when it may be a secret.
 
 5. **Trace Data Flow**
 

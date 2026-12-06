@@ -1,0 +1,16 @@
+# SkillSpector baseline — findings listed here are suppressed on future scans.
+# Edit 'reason' fields and add glob 'rules' as needed. See docs/SUPPRESSION.md.
+version: 2
+scanner_version: 2.13.7
+rules: []
+fingerprints:
+- hash: sha256:78a58a4d9fa50891eaeafc89245ab21414875302e2b85e3b5fc403ae002e1c54
+  rule_id: EA2
+  file: references/verification-before-completion.md
+  reason: 'Reviewed 2026-12-06: EA2 flags guidance about not claiming completion without
+    evidence; no autonomous action.'
+- hash: sha256:438c911f1e925baf4da8dadf24054537a206f90d56de8ce21aa83660856386d3
+  rule_id: EA2
+  file: references/verification-before-completion.md
+  reason: 'Reviewed 2026-12-06: EA2 flags guidance about not claiming completion without
+    evidence; no autonomous action.'

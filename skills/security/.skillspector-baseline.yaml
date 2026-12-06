@@ -1,0 +1,11 @@
+# SkillSpector baseline — findings listed here are suppressed on future scans.
+# Edit 'reason' fields and add glob 'rules' as needed. See docs/SUPPRESSION.md.
+version: 2
+scanner_version: 2.13.7
+rules: []
+fingerprints:
+- hash: sha256:a0b5e73fff9681b9b2419767ea0dd92b7944dba5b57efa23b34eab9cf7629044
+  rule_id: EA2
+  file: SKILL.md
+  reason: 'Reviewed 2026-12-06: EA2 flags read-only scanners (gitleaks, semgrep, osv-scanner)
+    that only report findings; no autonomous high-impact action.'

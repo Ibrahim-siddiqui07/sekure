@@ -1,0 +1,24 @@
+# SkillSpector baseline — findings listed here are suppressed on future scans.
+# Edit 'reason' fields and add glob 'rules' as needed. See docs/SUPPRESSION.md.
+version: 2
+scanner_version: 2.13.7
+rules: []
+fingerprints:
+- hash: sha256:c1a3b321bcb6a3fa953f349209357e4a3a79b3024cee4ce6d3ecc4c73fac2ab1
+  rule_id: E4
+  file: references/defense-in-depth.md
+  reason: 'Reviewed 2026-12-06: E4 is a local debug-logging example (nothing sent
+    externally); EA4 is text that recommends timeouts; AE1 is a static-parser coverage
+    limit on documentation, not executable code.'
+- hash: sha256:f09e7793ad22b2daa06ef253a9ce1ac2d771b641ca71904007ef1f9becebbe41
+  rule_id: EA4
+  file: references/condition-based-waiting.md
+  reason: 'Reviewed 2026-12-06: E4 is a local debug-logging example (nothing sent
+    externally); EA4 is text that recommends timeouts; AE1 is a static-parser coverage
+    limit on documentation, not executable code.'
+- hash: sha256:939b7f601dc2094541e10610f27950a3943739b0199556a5458ac2c5579159f2
+  rule_id: AE1
+  file: SKILL.md
+  reason: 'Reviewed 2026-12-06: E4 is a local debug-logging example (nothing sent
+    externally); EA4 is text that recommends timeouts; AE1 is a static-parser coverage
+    limit on documentation, not executable code.'
