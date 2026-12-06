@@ -125,8 +125,26 @@ def _library_dest(label: str) -> Path:
     return paths.sekure_home() / "library" / "skills" / label.split("/", 1)[1]
 
 
-def _dest(label: str, backup: Path) -> Path:
-    return backup / "rules" if label == "rules" else _library_dest(label)
+def _restore_source(move: dict, backup: Path) -> Path:
+    """Where a moved entry currently lives (the backup, or the library for a moved real directory)."""
+    label = move["to"]
+    if label == "rules" or move.get("created_link"):
+        return backup / label
+    return _library_dest(label)
+
+
+def _apply_move(src: Path, label: str, backup: Path, created_link: bool) -> None:
+    if label == "rules":
+        _move(src, backup / "rules")
+    elif created_link:
+        # Keep the original entry untouched in the backup; the library gets a fresh absolute link.
+        real = os.path.realpath(src)
+        _move(src, backup / label)
+        dest = _library_dest(label)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(real, dest)
+    else:
+        _move(src, _library_dest(label))
 
 
 def _move(src: Path, dest: Path) -> None:
@@ -154,9 +172,11 @@ def apply_plan(plan: Plan, home: Path, backups_root: Path, expected_hash: str, n
         raise MigrateError("settings.json changed since plan; re-run sekure migrate plan")
     if _settings_path(home).is_symlink():
         raise MigrateError(f"{_settings_path(home)} is a symlink; refusing to write through it")
-    for _, label in plan.moves:
+    for src, label in plan.moves:
         if label != "rules" and _exists(_library_dest(label)):
             raise MigrateError(f"{_library_dest(label)} already exists")
+        if src.is_symlink() and not os.path.exists(src):
+            raise MigrateError(f"{src} is a dangling link; fix or remove it before migrating")
     stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
     backup = backups_root / stamp
     try:
@@ -169,11 +189,14 @@ def apply_plan(plan: Plan, home: Path, backups_root: Path, expected_hash: str, n
         "settings_hash": plan.settings_hash,
         "settings_existed": _settings_path(home).exists(),
         "plugins": list(plan.plugin_changes),
-        "moves": [{"from": str(src), "to": label} for src, label in plan.moves],
+        "moves": [
+            {"from": str(src), "to": label, "created_link": label != "rules" and src.is_symlink()}
+            for src, label in plan.moves
+        ],
     }
     (backup / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    for src, label in plan.moves:
-        _move(src, _dest(label, backup))
+    for (src, label), entry in zip(plan.moves, manifest["moves"]):
+        _apply_move(src, label, backup, entry["created_link"])
     if plan.plugin_changes:
         text = _disabled_settings_text(data, plan.plugin_changes)
         fsutil.safe_write(_settings_path(home), text, root=home / ".claude")
@@ -204,17 +227,21 @@ def restore(backup_id: str, home: Path, backups_root: Path, force: bool = False)
             raise MigrateError(f"manifest path {m['from']} is outside {claude}")
     # A move whose source is gone never happened (interrupted apply) or was already restored.
     pending = [
-        (_dest(m["to"], backup), Path(m["from"]))
+        (m, _restore_source(m, backup), Path(m["from"]))
         for m in reversed(manifest["moves"])
-        if _exists(_dest(m["to"], backup))
+        if _exists(_restore_source(m, backup))
     ]
-    conflicts = [target for _, target in pending if _exists(target)]
+    conflicts = [target for _, _, target in pending if _exists(target)]
     if conflicts and not force:
         raise MigrateError(f"{conflicts[0]} exists; restore would overwrite it (use --force to displace it)")
-    for index, (source, target) in enumerate(pending):
+    for index, (move, source, target) in enumerate(pending):
         if _exists(target):
             _move(target, backup / "displaced" / f"{index}-{target.name}")
         _move(source, target)
+        if move.get("created_link"):
+            link = _library_dest(move["to"])
+            if link.is_symlink():  # only the link apply created; never a directory
+                link.unlink()
     if manifest["settings_existed"]:
         original = (backup / "settings.json.orig").read_bytes().decode("utf-8")
         fsutil.safe_write(_settings_path(home), original, root=home / ".claude")

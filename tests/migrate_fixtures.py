@@ -31,8 +31,10 @@ def make_home(tmp_path: Path) -> Path:
     skills = claude / "skills"
     skills.mkdir()
     (skills / "strix-a").symlink_to(shared)
-    (skills / "strix-b").mkdir()
-    (skills / "strix-b" / "SKILL.md").write_text("b")
+    shared_b = home / ".agents" / "skills" / "strix-b"
+    shared_b.mkdir(parents=True)
+    (shared_b / "SKILL.md").write_text("b")
+    (skills / "strix-b").symlink_to("../../.agents/skills/strix-b")  # relative, like the real ones
     (skills / "graphify").mkdir()
     for n in ("s1", "s2", "s3"):
         d = claude / "plugins" / "cache" / "mkt" / "everything-claude-code" / "1.0" / "skills" / n
@@ -42,13 +44,24 @@ def make_home(tmp_path: Path) -> Path:
 
 
 def snapshot(root: Path) -> dict:
+    """Every entry under `root` with its type, content and permission bits."""
     out = {}
     for p in sorted(root.rglob("*")):
         rel = str(p.relative_to(root))
         if p.is_symlink():
             out[rel] = ("link", str(p.readlink()))
         elif p.is_file():
-            out[rel] = ("file", p.read_bytes())
+            out[rel] = ("file", p.read_bytes(), p.stat().st_mode & 0o777)
         else:
-            out[rel] = ("dir",)
+            out[rel] = ("dir", p.stat().st_mode & 0o777)
     return out
+
+
+def library_snapshot() -> dict:
+    """The SEKURE_HOME library side: files and links only (empty parent dirs may remain)."""
+    from sekure import paths
+
+    root = paths.sekure_home() / "library"
+    if not root.is_dir():
+        return {}
+    return {k: v for k, v in snapshot(root).items() if v[0] != "dir"}

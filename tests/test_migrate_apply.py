@@ -1,4 +1,5 @@
 import json
+import os
 from datetime import datetime, timezone
 
 import pytest
@@ -100,3 +101,32 @@ def test_non_utf8_settings_refused(tmp_path):
     (home / ".claude" / "settings.json").write_bytes('{"a":1}'.encode("utf-16"))
     with pytest.raises(migrate.MigrateError):
         migrate.build_plan(home, CFG)
+
+
+def test_relative_link_still_resolves_after_move(setup):
+    home, plan, backups = setup
+    migrate.apply_plan(plan, home, backups, plan.settings_hash, now=NOW)
+    lib = paths.sekure_home() / "library" / "skills"
+    for name in ("strix-a", "strix-b"):
+        assert (lib / name / "SKILL.md").is_file()
+        assert (lib / name).is_symlink() and os.path.isabs(os.readlink(lib / name))
+    real_b = (home / ".agents" / "skills" / "strix-b").resolve()
+    assert (lib / "strix-b").resolve() == real_b
+    # the ORIGINAL relative entry is kept unchanged in the backup
+    assert os.readlink(backups / ID / "library" / "strix-b") == "../../.agents/skills/strix-b"
+    manifest = json.loads((backups / ID / "manifest.json").read_text())
+    assert all(m["created_link"] for m in manifest["moves"] if m["to"] != "rules")
+
+
+def test_real_directory_moves_into_library(tmp_path):
+    home = make_home(tmp_path)
+    cfg = {**CFG, "library_skills": ["strix-a", "strix-b", "strix-c"]}
+    (home / ".claude" / "skills" / "strix-c").mkdir()
+    (home / ".claude" / "skills" / "strix-c" / "SKILL.md").write_text("c")
+    plan = migrate.build_plan(home, cfg)
+    migrate.apply_plan(plan, home, tmp_path / "b", plan.settings_hash, now=NOW)
+    entry = paths.sekure_home() / "library" / "skills" / "strix-c"
+    assert entry.is_dir() and not entry.is_symlink() and (entry / "SKILL.md").read_text() == "c"
+    manifest = json.loads((tmp_path / "b" / ID / "manifest.json").read_text())
+    flags = {m["to"]: m["created_link"] for m in manifest["moves"]}
+    assert flags["library/strix-c"] is False and flags["library/strix-a"] is True

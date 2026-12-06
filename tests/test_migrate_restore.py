@@ -1,7 +1,10 @@
+import os
+
 import pytest
 
 from sekure import migrate
-from tests.migrate_fixtures import CFG, make_home, snapshot
+from sekure import paths
+from tests.migrate_fixtures import CFG, library_snapshot, make_home, snapshot
 from tests.test_migrate_apply import ID, NOW
 
 
@@ -22,6 +25,19 @@ def test_round_trip_is_byte_identical(tmp_path):
     assert snapshot(home) != original
     migrate.restore(ID, home, backups)
     assert snapshot(home) == original
+    assert library_snapshot() == {}
+    assert (home / ".claude" / "skills" / "strix-a").is_symlink()
+    assert os.readlink(home / ".claude" / "skills" / "strix-b") == "../../.agents/skills/strix-b"
+
+
+def test_restore_keeps_real_library_directory(tmp_path):
+    home, backups = applied(tmp_path)
+    entry = paths.sekure_home() / "library" / "skills" / "strix-a"
+    entry.unlink()
+    entry.mkdir()
+    (entry / "mine.md").write_text("user data")
+    migrate.restore(ID, home, backups)
+    assert (entry / "mine.md").read_text() == "user data"
     assert (home / ".claude" / "skills" / "strix-a").is_symlink()
 
 
