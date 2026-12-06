@@ -1,0 +1,48 @@
+[tools.rtk]
+check = ["rtk", "--version"]
+install = [["brew", "install", "rtk"]]
+license = "Apache-2.0 / BUSL-1.1"
+used_by = ["token-saving"]
+tested_version = ""
+
+[tools.gitleaks]
+check = ["gitleaks", "version"]
+install = [["brew", "install", "gitleaks"]]
+license = "MIT"
+used_by = ["security"]
+tested_version = ""
+
+[tools.semgrep]
+check = ["semgrep", "--version"]
+install = [["brew", "install", "semgrep"]]
+license = "LGPL-2.1 (engine); rules have their own license"
+used_by = ["security"]
+tested_version = ""
+
+[tools.ruff]
+check = ["ruff", "--version"]
+install = [["uv", "tool", "install", "ruff==0.17.6"]]
+license = "MIT"
+used_by = ["slop"]
+tested_version = "0.17.6"
+
+[tools.osv-scanner]
+check = ["osv-scanner", "--version"]
+install = [["brew", "install", "osv-scanner"]]
+license = "Apache-2.0"
+used_by = ["security"]
+tested_version = ""
+
+[tools.skillspector]
+check = ["skillspector", "--version"]
+install = [["uv", "tool", "install", "--python", "3.13", "git+https://github.com/NVIDIA/skillspector.git@v2.13.7"]]
+license = "Apache-2.0"
+used_by = ["security"]
+tested_version = "2.13.7"
+
+[tools.agent-browser]
+check = ["agent-browser", "--version"]
+install = [["npm", "install", "-g", "agent-browser@0.45.0"], ["agent-browser", "install"]]
+license = "Apache-2.0"
+used_by = ["browser"]
+tested_version = "0.45.0"
