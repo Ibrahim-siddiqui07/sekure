@@ -119,3 +119,15 @@ def test_core_rules_port_immutability_and_no_hardcoded_config():
     text = CORE.read_text(encoding="utf-8")
     assert "- Prefer immutable data: return new values instead of mutating inputs." in text
     assert "- No magic numbers or hardcoded config; use named constants or configuration." in text
+
+
+# Single generic words fire on unrelated requests ("rename usr in auth.py" -> security).
+# Held-out eval 2026-12-06: these caused 3 of 8 hints to be wrong. Triggers must be specific.
+AMBIGUOUS_SINGLE_WORDS = {"build", "auth", "error", "compare", "test", "fix", "add", "check",
+                          "make", "update", "code", "change", "run", "help"}
+
+
+def test_no_ambiguous_single_word_triggers():
+    for s in catalog():
+        bad = [t for t in s.triggers if matcher.normalize(t).strip() in AMBIGUOUS_SINGLE_WORDS]
+        assert not bad, f"{s.name}: ambiguous triggers {bad}"

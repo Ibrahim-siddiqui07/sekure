@@ -2,7 +2,7 @@
 name: build
 description: Use when asked to build, implement, or add a feature or new behavior. Runs understand, plan, test-first, implement. Not for fixing broken behavior (use debug) or behavior-preserving cleanup (use slop).
 metadata:
-  triggers: "build, implement, add a feature, new feature, add support"
+  triggers: "implement, add a feature, new feature, add support"
 ---
 
 # build

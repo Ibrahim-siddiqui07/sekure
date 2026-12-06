@@ -2,7 +2,7 @@
 name: debug
 description: Use when something is broken - an error, exception, crash, failing test, regression, or "it doesn't work". Finds the root cause before changing code. Not for new features (use build) or slowness (use perf).
 metadata:
-  triggers: "broken, error, failing, bug, crash, exception, not working, stack trace, regression"
+  triggers: "broken, failing, bug, crash, exception, not working, stack trace, regression"
 ---
 
 # debug

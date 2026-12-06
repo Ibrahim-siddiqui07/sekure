@@ -1,0 +1,32 @@
+{"prompt": "add a csv export button to the invoices page, should respect whatever filters are active", "skill": "build"}
+{"prompt": "we need rate-limited webhook retries w/ exponential backoff in the fastapi worker. can you wire that up", "skill": "build"}
+{"prompt": "implement dark mode toggle that persists across sessions, tailwind is already set up", "skill": "build"}
+{"prompt": "users keep getting a 500 on /api/orders after the last deploy, traceback says KeyError: 'currency'. no idea why", "skill": "debug"}
+{"prompt": "my jest suite passes locally but 4 tests fail on CI with timeouts, only the ones touching the db", "skill": "debug"}
+{"prompt": "the dashboard just goes blank white after login sometimes?? console shows something about undefined map", "skill": "debug"}
+{"prompt": "ok i think the migration refactor is done, make sure it actually works before i merge", "skill": "verify"}
+{"prompt": "run the full test suite + typecheck and tell me honestly if we're green", "skill": "verify"}
+{"prompt": "before i say this is finished, confirm the signup flow still works end to end and nothing regressed", "skill": "verify"}
+{"prompt": "can you look over my PR #482 before i ask for approvals", "skill": "review"}
+{"prompt": "go through the diff on this branch and tell me what you'd flag if you were the reviewer", "skill": "review"}
+{"prompt": "got a teammate's changes to the auth middleware, give them a critical read pls", "skill": "review"}
+{"prompt": "is our jwt handling safe? we store the token in localStorage and never rotate the secret", "skill": "security"}
+{"prompt": "i build sql strings with f-strings in a few search endpoints, is that gonna bite us", "skill": "security"}
+{"prompt": "found an .env with stripe keys committed in git history. how bad is it and what should i do about the repo", "skill": "security"}
+{"prompt": "this module is full of redundant comments and over-abstracted helpers that look chatgpt-generated. tidy it up, no behavior changes", "skill": "slop"}
+{"prompt": "how much boilerplate / ai-looking cruft is in src/services? give me a score then clean the worst files", "skill": "slop"}
+{"prompt": "the product list query takes like 8 seconds with 50k rows, make it way faster", "skill": "perf"}
+{"prompt": "our python worker eats 3GB of ram processing a big csv, can we cut that down", "skill": "perf"}
+{"prompt": "open the checkout page in a real browser and see if the promo code field actually works", "skill": "browser"}
+{"prompt": "can you load localhost:3000 and click through the onboarding, tell me if anything looks broken visually", "skill": "browser"}
+{"prompt": "what are the tradeoffs between drizzle, prisma and kysely for our setup? which would you pick", "skill": "research"}
+{"prompt": "how does next.js app router caching actually work with fetch revalidate? docs are confusing", "skill": "research"}
+{"prompt": "find out if there's a maintained python lib for parsing .eml with attachments, compare a couple", "skill": "research"}
+{"prompt": "we're deciding whether to rewrite the billing service as a separate microservice or keep it in the monolith. big call, i want several independent takes", "skill": "panel"}
+{"prompt": "irreversible schema change on the prod users table, get a few different perspectives on whether to go ahead", "skill": "panel"}
+{"prompt": "remember that we chose postgres over mongo because of the reporting joins, write that down so we don't relitigate", "skill": "vault"}
+{"prompt": "what did we decide last time about the retry policy for stripe webhooks? and any gotchas we noted", "skill": "vault"}
+{"prompt": "rename the variable usr to user in utils/auth.py line 40", "skill": "none"}
+{"prompt": "what does useMemo do, in simple terms", "skill": "none"}
+{"prompt": "thanks, that's all for today!", "skill": "none"}
+{"prompt": "change the footer copyright year to 2027 in layout.tsx", "skill": "none"}

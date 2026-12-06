@@ -2,7 +2,7 @@
 name: security
 description: Use when code touches authentication, authorization, user input, secrets, crypto, files, or network calls, or when asked whether something is secure. Applies the security checklist and local scanners. Not for full penetration tests of a running app.
 metadata:
-  triggers: "security, secure, vulnerability, auth, authentication, authorization, injection, xss, secrets, api key, owasp"
+  triggers: "security, secure, vulnerability, authentication, authorization, injection, xss, secrets, api key, owasp"
 ---
 
 # security

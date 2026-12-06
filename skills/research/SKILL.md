@@ -4,7 +4,7 @@ description: Use when asked to research something, compare options, find out how
 context: fork
 agent: scout
 metadata:
-  triggers: "research, compare, find out, look up, which library, alternatives"
+  triggers: "research, find out, look up, which library, alternatives"
 ---
 
 # research

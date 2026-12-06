@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Iterable
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,17 +67,37 @@ def skill_from_stream(lines: Iterable[str]) -> str:
     return NONE
 
 
-def claude_runner(prompt: str) -> list[str]:
+def make_fixture(directory: Path, hint: bool) -> Path:
+    """A small configured git repo; `hint` toggles the per-prompt keyword hint via the profile."""
+    directory.mkdir(parents=True, exist_ok=False)
+    (directory / "app.py").write_text("def total(items):\n    return sum(i['price'] for i in items)\n")
+    (directory / "test_app.py").write_text("from app import total\n\ndef test_total():\n    assert total([]) == 0\n")
+    git = ["git", "-C", str(directory)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run([*git, "-c", "user.email=eval@sekure", "-c", "user.name=eval", "commit", "-qm", "init"], check=True)
+    answers = directory / ".sekure-answers.json"
+    answers.write_text(json.dumps({"browser": True, "vault": True, "overrides": {"matcher.enabled": hint}}))
+    subprocess.run([sys.executable, "-I", str(ROOT / "bin" / "sekure"), "init", "--root", str(directory),
+                    "--answers", str(answers), "--apply"], check=True, capture_output=True)
+    answers.unlink()
+    return directory
+
+
+def claude_runner(prompt: str, cwd: Path, model: str) -> list[str]:
+    # --setting-sources project: the user's own enabled plugins stay out; only this plugin loads.
     proc = subprocess.run(
-        ["claude", "-p", prompt, "--plugin-dir", str(ROOT), "--output-format", "stream-json",
-         "--verbose", "--permission-mode", "plan"],
-        capture_output=True, text=True, timeout=LIVE_TIMEOUT_S, check=False,
+        ["claude", "-p", prompt, "--plugin-dir", str(ROOT), "--setting-sources", "project",
+         "--output-format", "stream-json", "--verbose", "--permission-mode", "plan", "--model", model],
+        capture_output=True, text=True, timeout=LIVE_TIMEOUT_S, check=False, cwd=cwd, stdin=subprocess.DEVNULL,
     )
     return proc.stdout.splitlines()
 
 
-def score_live(cases: list[dict[str, str]], runner: Callable[[str], list[str]]) -> dict[str, object]:
-    results = [{"prompt": c["prompt"], "want": c["skill"], "got": skill_from_stream(runner(c["prompt"]))} for c in cases]
+def score_live(cases: list[dict[str, str]], runner: Callable[[str], list[str]], jobs: int = 1) -> dict[str, object]:
+    with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        got = list(pool.map(lambda c: skill_from_stream(runner(c["prompt"])), cases))
+    results = [{"prompt": c["prompt"], "want": c["skill"], "got": g} for c, g in zip(cases, got)]
     correct = sum(r["want"] == r["got"] for r in results)
     return {
         "cases": len(results),
@@ -88,16 +109,25 @@ def score_live(cases: list[dict[str, str]], runner: Callable[[str], list[str]]) 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["offline", "live"])
+    parser.add_argument("--dataset", type=Path, default=DATASET)
     parser.add_argument("--limit", type=int, default=0, help="live: only run the first N cases")
+    parser.add_argument("--model", default="sonnet", help="live: model alias")
+    parser.add_argument("--hint", choices=["on", "off"], default="on", help="live: per-prompt keyword hint")
+    parser.add_argument("--jobs", type=int, default=4, help="live: parallel sessions")
+    parser.add_argument("--fixture", type=Path, help="live: directory to create the fixture repo in")
     args = parser.parse_args(argv)
-    cases = load_cases()
+    cases = load_cases(args.dataset)
     if args.mode == "offline":
         index = matcher.build_index(skills.load_catalog(ROOT / "skills"))
         result = score_offline(cases, index)
         print(json.dumps(result, indent=2))
         return 0 if result["precision"] >= MIN_PRECISION else 1
+    if args.fixture is None:
+        parser.error("live mode needs --fixture <new dir>")
+    fixture = make_fixture(args.fixture, hint=args.hint == "on")
     selected = cases[: args.limit] if args.limit else cases
-    print(json.dumps(score_live(selected, claude_runner), indent=2))
+    result = score_live(selected, lambda prompt: claude_runner(prompt, fixture, args.model), jobs=args.jobs)
+    print(json.dumps({"model": args.model, "hint": args.hint, **result}, indent=2))
     return 0
 
 
