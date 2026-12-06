@@ -4,11 +4,14 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
+import shutil
 import tomllib
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import paths
+from . import fsutil, paths
 
 
 class MigrateError(ValueError):
@@ -44,8 +47,8 @@ def read_settings(home: Path) -> tuple[bytes, dict]:
         return b"", {}
     raw = path.read_bytes()
     try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise MigrateError(f"{path} is not valid JSON: {exc}") from exc
     if not isinstance(data, dict):
         raise MigrateError(f"{path} must contain a JSON object")
@@ -111,3 +114,66 @@ def render_plan(plan: Plan) -> str:
     lines += [f"  - {name}: {count}" for name, count in plan.plugin_skill_counts.items()]
     lines.append(f"plan hash: {plan.settings_hash}")
     return "\n".join(lines)
+
+
+def _settings_path(home: Path) -> Path:
+    return home / ".claude" / "settings.json"
+
+
+def _library_dest(label: str) -> Path:
+    return paths.sekure_home() / "library" / "skills" / label.split("/", 1)[1]
+
+
+def _dest(label: str, backup: Path) -> Path:
+    return backup / "rules" if label == "rules" else _library_dest(label)
+
+
+def _move(src: Path, dest: Path) -> None:
+    """Move without following symlinks: a link moves as a link."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if os.path.lexists(dest):
+        raise MigrateError(f"{dest} already exists")
+    shutil.move(str(src), str(dest))
+
+
+def _exists(path: Path) -> bool:
+    return os.path.lexists(path)
+
+
+def _disabled_settings_text(data: dict, plugins: tuple[str, ...]) -> str:
+    updated = {**data, "enabledPlugins": {**data["enabledPlugins"], **{key: False for key in plugins}}}
+    return json.dumps(updated, indent=2, ensure_ascii=False) + "\n"
+
+
+def apply_plan(plan: Plan, home: Path, backups_root: Path, expected_hash: str, now: datetime | None = None) -> str:
+    """Back up, then apply `plan`. Returns the backup id. Raises before touching anything if unsafe."""
+    raw, data = read_settings(home)
+    current = settings_hash(raw)
+    if current != expected_hash or current != plan.settings_hash:
+        raise MigrateError("settings.json changed since plan; re-run sekure migrate plan")
+    if _settings_path(home).is_symlink():
+        raise MigrateError(f"{_settings_path(home)} is a symlink; refusing to write through it")
+    for _, label in plan.moves:
+        if label != "rules" and _exists(_library_dest(label)):
+            raise MigrateError(f"{_library_dest(label)} already exists")
+    stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
+    backup = backups_root / stamp
+    try:
+        backup.mkdir(parents=True, exist_ok=False)
+    except FileExistsError as exc:
+        raise MigrateError(f"backup {backup} exists; retry in a second") from exc
+    (backup / "settings.json.orig").write_bytes(raw)
+    manifest = {
+        "version": 1,
+        "settings_hash": plan.settings_hash,
+        "settings_existed": _settings_path(home).exists(),
+        "plugins": list(plan.plugin_changes),
+        "moves": [{"from": str(src), "to": label} for src, label in plan.moves],
+    }
+    (backup / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    for src, label in plan.moves:
+        _move(src, _dest(label, backup))
+    if plan.plugin_changes:
+        text = _disabled_settings_text(data, plan.plugin_changes)
+        fsutil.safe_write(_settings_path(home), text, root=home / ".claude")
+    return stamp
