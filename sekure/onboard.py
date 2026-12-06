@@ -15,7 +15,6 @@ from .tomlw import dumps
 BEGIN = "<!-- sekure:begin -->"
 END = "<!-- sekure:end -->"
 IMPORT_LINE = "@AGENTS.md"
-GITIGNORE_LINE = ".sekure/state.json"
 SKILL_RULE_PREFIX = "Skill(sekure:"
 BRAIN_FILES = {
     "docs/brain/index.md": "# Project brain\n\nIndex of what this project knows. Agents read this first, then open only the notes they need.\n\n- [[architecture]]\n- decisions/: one note per decision (`YYYY-MM-DD title.md`)\n- gotchas/: traps and their fixes\n",
@@ -78,7 +77,6 @@ def plan_changes(root: Path, ans: Answers, core_rules: str, version: str, preset
         _change(paths.profile_path(root), dumps(doc)),
         _agents_md(root / "AGENTS.md", core_rules),
         _claude_md(root / "CLAUDE.md"),
-        _gitignore(root / ".gitignore"),
         _settings(root / ".claude" / "settings.json", sorted(prof.disabled_skills())),
     ]
     if ans.vault:
@@ -117,14 +115,6 @@ def _claude_md(path: Path) -> Change:
     if IMPORT_LINE in before:
         return Change(path, before, before)
     return Change(path, before, before.rstrip("\n") + "\n\n" + IMPORT_LINE + "\n")
-
-
-def _gitignore(path: Path) -> Change:
-    before = _read(path) or ""
-    if GITIGNORE_LINE in before.splitlines():
-        return Change(path, _read(path), before)
-    prefix = before if not before or before.endswith("\n") else before + "\n"
-    return Change(path, _read(path), prefix + GITIGNORE_LINE + "\n")
 
 
 def _settings(path: Path, disabled: list[str]) -> Change | None:

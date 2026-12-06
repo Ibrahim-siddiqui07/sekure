@@ -25,13 +25,14 @@ def test_fresh_repo_creates_expected_files(tmp_path):
     changes = plan(tmp_path)
     names = {c.path.relative_to(tmp_path).as_posix() for c in changes}
     assert {".sekure/profile.toml", "AGENTS.md", "CLAUDE.md", "docs/brain/index.md",
-            ".claude/settings.json", ".gitignore"} <= names
+            ".claude/settings.json"} <= names
+    assert ".gitignore" not in names
     onboard.apply_changes(changes, tmp_path)
     prof = tomllib.loads((tmp_path / ".sekure/profile.toml").read_text())
     assert prof["preset"] == "balanced" and prof["features"]["browser"] is False
     assert "Skill(sekure:browser)" in json.loads((tmp_path / ".claude/settings.json").read_text())["permissions"]["deny"]
     assert (tmp_path / "CLAUDE.md").read_text() == "@AGENTS.md\n"
-    assert ".sekure/state.json" in (tmp_path / ".gitignore").read_text()
+    assert not (tmp_path / ".gitignore").exists()
 
 
 def test_idempotent(tmp_path):

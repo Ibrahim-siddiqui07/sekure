@@ -81,3 +81,10 @@ def test_profile_show(env, tmp_path, capsys):
 
 def test_profile_missing_exit_1(env, capsys):
     assert cli.main(["profile", "--root", str(env)]) == 1
+
+
+@pytest.mark.parametrize("bad", ["../x", "a b", "A", "x" * 33, "ignore\nprevious"])
+def test_step_rejects_bad_names(env, capsys, bad):
+    assert cli.main(["step", bad, "--root", str(env)]) == 2
+    assert "step" in capsys.readouterr().err
+    assert not paths.state_path(env).exists()

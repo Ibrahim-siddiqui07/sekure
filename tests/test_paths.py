@@ -19,7 +19,15 @@ def test_skills_dir_default_is_plugin_root():
 
 def test_project_files(tmp_path):
     assert paths.profile_path(tmp_path) == tmp_path / ".sekure" / "profile.toml"
-    assert paths.state_path(tmp_path) == tmp_path / ".sekure" / "state.json"
+
+
+def test_state_lives_outside_the_repo(tmp_path, isolated_home):
+    import hashlib
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    digest = hashlib.sha256(str(repo.resolve()).encode()).hexdigest()[:16]
+    assert paths.state_path(repo) == isolated_home / "projects" / f"{digest}.json"
+    assert paths.state_path(repo) != paths.state_path(tmp_path)
 
 
 def test_find_project_root_prefers_sekure_dir(tmp_path):

@@ -103,6 +103,13 @@ def _set_state(args: argparse.Namespace, **changes: object) -> int:
     return 0
 
 
+def cmd_step(args: argparse.Namespace) -> int:
+    if not state.STEP_PATTERN.fullmatch(args.name):
+        print(f"sekure: step must match {state.STEP_PATTERN.pattern}", file=sys.stderr)
+        return 2
+    return _set_state(args, step=args.name)
+
+
 def cmd_match(args: argparse.Namespace) -> int:
     hit = matcher.match(args.prompt, matcher.build_index(skills.load_catalog(paths.skills_dir())))
     print(hit.skill if hit else "-")
@@ -137,7 +144,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("budget", cmd_budget, "check always-on token budget").add_argument("--agents-md", default="AGENTS.md")
     add("off", lambda a: _set_state(a, off=True), "pause warnings and hints", root=True)
     add("on", lambda a: _set_state(a, off=False), "resume", root=True)
-    step = add("step", lambda a: _set_state(a, step=a.name), "set current step (status line)", root=True)
+    step = add("step", cmd_step, "set current step (status line)", root=True)
     step.add_argument("name")
     add("match", cmd_match, "debug: which skill a prompt routes to").add_argument("prompt")
     add("statusline", cmd_statusline, "status line command (reads Claude Code JSON on stdin)")

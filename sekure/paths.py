@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 
@@ -39,7 +40,9 @@ def profile_path(root: Path) -> Path:
 
 
 def state_path(root: Path) -> Path:
-    return root / PROJECT_DIR / "state.json"
+    """Per-project runtime state lives under sekure_home(), never inside the (untrusted) repo."""
+    digest = hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:16]
+    return sekure_home() / "projects" / f"{digest}.json"
 
 
 def find_project_root(start: Path) -> Path:
