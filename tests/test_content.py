@@ -113,3 +113,9 @@ def test_vendored_references_are_attributed():
     for ref in SKILLS_DIR.glob("*/references/*.md"):
         if "Adapted from obra/superpowers" in ref.read_text()[:300]:
             assert "Copyright (c) 2025 Jesse Vincent" in notice
+
+
+def test_core_rules_port_immutability_and_no_hardcoded_config():
+    text = CORE.read_text(encoding="utf-8")
+    assert "- Prefer immutable data: return new values instead of mutating inputs." in text
+    assert "- No magic numbers or hardcoded config; use named constants or configuration." in text

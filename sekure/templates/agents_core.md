@@ -16,6 +16,8 @@ These rules apply to every change in this repo. Skills hold the detailed procedu
 - No defensive checks for states that cannot happen; validate at boundaries instead.
 - No wrapper, interface or config option without a real second use.
 - Keep functions small and focused; deep nesting is a smell.
+- Prefer immutable data: return new values instead of mutating inputs.
+- No magic numbers or hardcoded config; use named constants or configuration.
 
 ## Security baseline
 - Validate all external input at the boundary, and encode output for its sink.
