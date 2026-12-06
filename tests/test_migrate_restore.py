@@ -163,3 +163,57 @@ def test_restore_refuses_edit_even_when_settings_were_not_rewritten(tmp_path):
     with pytest.raises(migrate.MigrateError, match="settings.json"):
         migrate.restore(ID, home, backups)
     assert (home / ".claude" / "settings.json").read_text() == '{"a":2}'
+
+
+def _tamper(backups, old, new):
+    manifest = backups / ID / "manifest.json"
+    manifest.write_text(manifest.read_text().replace(old, new))
+
+
+def test_dotdot_path_escaping_claude_refused(tmp_path):
+    home, backups = applied(tmp_path)
+    _tamper(backups, str(home / ".claude" / "rules"), str(home / ".claude" / ".." / "elsewhere"))
+    with pytest.raises(migrate.MigrateError, match="outside"):
+        migrate.restore(ID, home, backups)
+    assert (backups / ID / "rules").exists()
+
+
+def test_dotdot_inside_claude_is_normalised(tmp_path):
+    home, backups = applied(tmp_path)
+    _tamper(backups, str(home / ".claude" / "rules"), str(home / ".claude" / "skills" / ".." / "rules"))
+    migrate.restore(ID, home, backups)
+    assert (home / ".claude" / "rules" / "b.md").exists()
+
+
+def test_claude_dir_itself_refused(tmp_path):
+    home, backups = applied(tmp_path)
+    _tamper(backups, str(home / ".claude" / "rules"), str(home / ".claude"))
+    with pytest.raises(migrate.MigrateError, match="outside"):
+        migrate.restore(ID, home, backups)
+
+
+@pytest.mark.parametrize("label", ["library", "library/", "library/Bad_Name", "library/a/b", "other", "", "../rules", "library/.."])
+def test_bad_move_labels_refused(tmp_path, label):
+    home, backups = applied(tmp_path)
+    _tamper(backups, '"to": "library/strix-a"', f'"to": "{label}"')
+    with pytest.raises(migrate.MigrateError, match="label"):
+        migrate.restore(ID, home, backups)
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda m: m.update(moves="nope"),
+    lambda m: m["moves"].append("junk"),
+    lambda m: m["moves"][0].pop("from"),
+    lambda m: m["moves"][0].update({"to": 5}),
+    lambda m: m.pop("moves"),
+])
+def test_malformed_manifest_is_migrate_error(tmp_path, mutate):
+    import json
+
+    home, backups = applied(tmp_path)
+    path = backups / ID / "manifest.json"
+    manifest = json.loads(path.read_text())
+    mutate(manifest)
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(migrate.MigrateError):
+        migrate.restore(ID, home, backups)

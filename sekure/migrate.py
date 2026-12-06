@@ -284,13 +284,34 @@ def _settings_edited_since_apply(manifest: dict, home: Path) -> bool:
     return current not in known
 
 
+LIBRARY_LABEL = re.compile(r"library/[a-z0-9-]+")
+
+
+def _validated_moves(manifest: object, claude: Path) -> list[dict]:
+    """Return the manifest's moves with normalised paths, or raise MigrateError on anything unexpected."""
+    moves = manifest.get("moves") if isinstance(manifest, dict) else None
+    if not isinstance(moves, list):
+        raise MigrateError("backup manifest is malformed: no list of moves")
+    base = os.path.abspath(claude)
+    clean = []
+    for m in moves:
+        if not isinstance(m, dict) or not isinstance(m.get("from"), str) or not isinstance(m.get("to"), str):
+            raise MigrateError(f"backup manifest is malformed: bad move entry {m!r}")
+        label = m["to"]
+        if label != "rules" and not LIBRARY_LABEL.fullmatch(label):
+            raise MigrateError(f"backup manifest has an unexpected move label {label!r}")
+        source = os.path.abspath(m["from"])
+        if source == base or os.path.commonpath([source, base]) != base:
+            raise MigrateError(f"manifest path {m['from']} is outside {claude}")
+        clean.append({**m, "from": source})
+    return clean
+
+
 def restore(backup_id: str, home: Path, backups_root: Path, force: bool = False) -> None:
     """Undo `apply_plan`. A conflicting path is an error, or (force) is displaced into the backup, never deleted."""
     backup, manifest = _load_manifest(backup_id, backups_root)
     claude = home / ".claude"
-    for m in manifest["moves"]:
-        if claude not in Path(m["from"]).parents:
-            raise MigrateError(f"manifest path {m['from']} is outside {claude}")
+    manifest = {**manifest, "moves": _validated_moves(manifest, claude)}
     # A move whose source is gone never happened (interrupted apply) or was already restored.
     pending = [
         (m, _restore_source(m, backup), Path(m["from"]))
@@ -314,7 +335,7 @@ def restore(backup_id: str, home: Path, backups_root: Path, force: bool = False)
             link = _library_dest(move["to"])
             if link.is_symlink():  # only the link apply created; never a directory
                 link.unlink()
-    if manifest["settings_existed"]:
+    if manifest.get("settings_existed"):
         original = (backup / "settings.json.orig").read_bytes().decode("utf-8")
         if settings_edited and _settings_path(home).is_file():
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
