@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import difflib
 import json
-import os
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
 from . import paths
+from .fsutil import UnsafePathError, safe_write
 from .profile import PRIORITIES, build_profile
 from .tomlw import dumps
 
@@ -158,9 +158,6 @@ def render_diff(changes: list[Change], root: Path) -> str:
     return "".join(chunks)
 
 
-def apply_changes(changes: list[Change]) -> None:
+def apply_changes(changes: list[Change], root: Path) -> None:
     for change in changes:
-        change.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = change.path.with_name(change.path.name + ".sekure-tmp")
-        tmp.write_text(change.after, encoding="utf-8")
-        os.replace(tmp, change.path)
+        safe_write(change.path, change.after, root)

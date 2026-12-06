@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -12,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from . import paths
+from .fsutil import safe_write
 
 _VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?")
 PROBE_TIMEOUT_S = 5
@@ -72,14 +72,11 @@ def probe_all(registry: dict[str, Tool]) -> dict[str, ProbeResult]:
 
 def write_cache(results: dict[str, ProbeResult]) -> None:
     target = paths.doctor_cache_path()
-    target.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "tools": {n: {"ok": r.ok, "version": r.version, "path": r.path} for n, r in results.items()},
     }
-    tmp = target.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    os.replace(tmp, target)
+    safe_write(target, json.dumps(payload, indent=2), paths.sekure_home())
 
 
 def read_cache() -> dict[str, bool] | None:

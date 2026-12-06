@@ -31,3 +31,16 @@ def test_with_changes_returns_new_object():
     original = state.State()
     changed = original.with_changes(step="verify")
     assert original.step == "" and changed.step == "verify"
+
+
+def test_write_state_refuses_symlinked_target(tmp_path, isolated_home):
+    import pytest
+    from sekure import fsutil, paths
+    victim = tmp_path / "victim.txt"
+    victim.write_text("secret")
+    target = paths.state_path(tmp_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.symlink_to(victim)
+    with pytest.raises(fsutil.UnsafePathError):
+        state.write_state(tmp_path, state.State(off=True))
+    assert victim.read_text() == "secret"

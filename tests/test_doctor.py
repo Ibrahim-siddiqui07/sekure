@@ -50,3 +50,17 @@ def test_npm_and_uv_installs_are_pinned():
 def test_missing_tools_helper():
     assert doctor.missing({"a": True, "b": False}, ("a", "b", "c")) == ("b",)
     assert doctor.missing(None, ("a",)) == ()
+
+
+def test_write_cache_refuses_symlinked_cache(tmp_path, monkeypatch):
+    import pytest
+    from sekure import fsutil
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("SEKURE_HOME", str(home))
+    victim = tmp_path / "victim.txt"
+    victim.write_text("secret")
+    (home / "doctor.json").symlink_to(victim)
+    with pytest.raises(fsutil.UnsafePathError):
+        doctor.write_cache({})
+    assert victim.read_text() == "secret"

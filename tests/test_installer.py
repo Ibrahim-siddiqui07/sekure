@@ -50,3 +50,17 @@ def test_statusline_merge_respects_existing(tmp_path):
 def test_statusline_missing_file(tmp_path):
     change = installer.statusline_change(tmp_path / "settings.json")
     assert change.before is None and "statusLine" in change.after
+
+
+def test_statusline_apply_refuses_symlinked_settings(tmp_path):
+    import pytest
+    from sekure import fsutil, onboard
+    victim = tmp_path / "victim.json"
+    victim.write_text("{}")
+    claude = tmp_path / ".claude"
+    claude.mkdir()
+    (claude / "settings.json").symlink_to(victim)
+    change = installer.statusline_change(claude / "settings.json")
+    with pytest.raises(fsutil.UnsafePathError):
+        onboard.apply_changes([change], change.path.parent)
+    assert victim.read_text() == "{}"

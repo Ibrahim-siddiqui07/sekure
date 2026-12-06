@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from . import paths
+from .fsutil import safe_write
 
 
 @dataclass(frozen=True)
@@ -28,10 +29,7 @@ def read_state(root: Path) -> State:
 
 def write_state(root: Path, new_state: State) -> None:
     target = paths.state_path(root)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(".tmp")
-    tmp.write_text(json.dumps(asdict(new_state)), encoding="utf-8")
-    os.replace(tmp, target)
+    safe_write(target, json.dumps(asdict(new_state)), root)
 
 
 def is_off(root: Path) -> bool:

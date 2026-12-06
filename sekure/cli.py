@@ -51,7 +51,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
         else:
             print(onboard.render_diff([change], change.path.parent))
             if args.yes:
-                onboard.apply_changes([change])
+                onboard.apply_changes([change], change.path.parent)
     if args.yes:
         doctor.write_cache(doctor.probe_all(registry))
     return 0
@@ -73,7 +73,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         return 0
     print(onboard.render_diff(changes, root))
     if args.apply:
-        onboard.apply_changes(changes)
+        onboard.apply_changes(changes, root)
         print(f"applied {len(changes)} change(s)")
     return 0
 
