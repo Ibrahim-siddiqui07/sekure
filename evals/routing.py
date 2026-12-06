@@ -6,6 +6,7 @@ live:    which skill Claude actually invokes, via `claude -p` with this plugin (
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -63,8 +64,16 @@ def skill_from_stream(lines: Iterable[str]) -> str:
         content = message.get("content") if isinstance(message, dict) else None
         for block in content if isinstance(content, list) else []:
             if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == "Skill":
-                return str(block.get("input", {}).get("skill", NONE)).split(":")[-1]
+                return str(block.get("input", {}).get("skill", NONE))
     return NONE
+
+
+def as_sekure(full_name: str) -> str:
+    """Only `sekure:<skill>` counts. Claude Code ships built-ins with the same short names (debug, verify)."""
+    if full_name == NONE:
+        return NONE
+    prefix = "sekure:"
+    return full_name[len(prefix):] if full_name.startswith(prefix) else f"other:{full_name}"
 
 
 def make_fixture(directory: Path, hint: bool) -> Path:
@@ -84,19 +93,23 @@ def make_fixture(directory: Path, hint: bool) -> Path:
     return directory
 
 
-def claude_runner(prompt: str, cwd: Path, model: str) -> list[str]:
+def claude_runner(prompt: str, cwd: Path, model: str, raw_dir: Path | None = None) -> list[str]:
     # --setting-sources project: the user's own enabled plugins stay out; only this plugin loads.
     proc = subprocess.run(
         ["claude", "-p", prompt, "--plugin-dir", str(ROOT), "--setting-sources", "project",
          "--output-format", "stream-json", "--verbose", "--permission-mode", "plan", "--model", model],
         capture_output=True, text=True, timeout=LIVE_TIMEOUT_S, check=False, cwd=cwd, stdin=subprocess.DEVNULL,
     )
+    if raw_dir is not None:
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        name = hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:12]
+        (raw_dir / f"{name}.jsonl").write_text(proc.stdout, encoding="utf-8")
     return proc.stdout.splitlines()
 
 
 def score_live(cases: list[dict[str, str]], runner: Callable[[str], list[str]], jobs: int = 1) -> dict[str, object]:
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-        got = list(pool.map(lambda c: skill_from_stream(runner(c["prompt"])), cases))
+        got = list(pool.map(lambda c: as_sekure(skill_from_stream(runner(c["prompt"]))), cases))
     results = [{"prompt": c["prompt"], "want": c["skill"], "got": g} for c, g in zip(cases, got)]
     correct = sum(r["want"] == r["got"] for r in results)
     return {
@@ -115,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--hint", choices=["on", "off"], default="on", help="live: per-prompt keyword hint")
     parser.add_argument("--jobs", type=int, default=4, help="live: parallel sessions")
     parser.add_argument("--fixture", type=Path, help="live: directory to create the fixture repo in")
+    parser.add_argument("--skills", default="", help="live: only cases whose expected skill is in this comma list")
     args = parser.parse_args(argv)
     cases = load_cases(args.dataset)
     if args.mode == "offline":
@@ -125,8 +139,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.fixture is None:
         parser.error("live mode needs --fixture <new dir>")
     fixture = make_fixture(args.fixture, hint=args.hint == "on")
-    selected = cases[: args.limit] if args.limit else cases
-    result = score_live(selected, lambda prompt: claude_runner(prompt, fixture, args.model), jobs=args.jobs)
+    wanted = {name.strip() for name in args.skills.split(",") if name.strip()}
+    selected = [c for c in cases if not wanted or c["skill"] in wanted]
+    selected = selected[: args.limit] if args.limit else selected
+    raw_dir = args.fixture.parent / f"{args.fixture.name}-raw"
+    result = score_live(selected, lambda prompt: claude_runner(prompt, fixture, args.model, raw_dir), jobs=args.jobs)
     print(json.dumps({"model": args.model, "hint": args.hint, **result}, indent=2))
     return 0
 

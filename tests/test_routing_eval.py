@@ -10,7 +10,10 @@ def test_skill_from_stream_finds_first_skill_call():
         json.dumps({"type": "assistant", "message": {"content": [
             {"type": "tool_use", "name": "Skill", "input": {"skill": "sekure:debug"}}]}}),
     ]
-    assert routing.skill_from_stream(lines) == "debug"
+    assert routing.skill_from_stream(lines) == "sekure:debug"
+    assert routing.as_sekure("sekure:debug") == "debug"
+    assert routing.as_sekure("debug") == "other:debug"  # built-in with the same short name
+    assert routing.as_sekure("none") == "none"
     assert routing.skill_from_stream(["{}"]) == "none"
 
 
@@ -25,7 +28,7 @@ def test_offline_scores(tmp_path):
 def test_live_uses_runner():
     cases = [{"prompt": "x", "skill": "debug"}, {"prompt": "y", "skill": "none"}]
     def runner(prompt):
-        return [json.dumps({"message": {"content": [{"type": "tool_use", "name": "Skill", "input": {"skill": "debug"}}]}})] if prompt == "x" else []
+        return [json.dumps({"message": {"content": [{"type": "tool_use", "name": "Skill", "input": {"skill": "sekure:debug"}}]}})] if prompt == "x" else []
     assert routing.score_live(cases, runner)["accuracy"] == 1.0
 
 

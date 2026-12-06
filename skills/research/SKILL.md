@@ -1,6 +1,6 @@
 ---
 name: research
-description: Use when asked to research something, compare options, find out how something works, or pick a library. Runs in a separate cheap read-only agent and returns a short cited summary. Not for editing code.
+description: Use when the question is about how a library, framework, or API behaves, which tool or approach to choose and why, or anything needing docs or web sources rather than this repo's code. Runs in a cheap read-only agent and returns a cited summary. Not for editing code.
 context: fork
 agent: scout
 metadata:
