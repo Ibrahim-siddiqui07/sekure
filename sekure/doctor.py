@@ -15,7 +15,7 @@ from .fsutil import safe_write
 from .toolcache import missing, read_cache  # noqa: F401 - re-exported for callers
 
 _VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?")
-PROBE_TIMEOUT_S = 5
+PROBE_TIMEOUT_S = 30  # some CLIs (semgrep) take several seconds just to print a version
 
 
 @dataclass(frozen=True)

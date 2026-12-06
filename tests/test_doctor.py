@@ -69,3 +69,8 @@ def test_write_cache_refuses_symlinked_cache(tmp_path, monkeypatch):
 def test_toolcache_is_the_source_and_doctor_reexports():
     from sekure import toolcache
     assert doctor.read_cache is toolcache.read_cache and doctor.missing is toolcache.missing
+
+
+def test_probe_timeout_allows_slow_starting_tools():
+    # semgrep takes ~4s to print its version (longer on first run); a short timeout misreports it missing.
+    assert doctor.PROBE_TIMEOUT_S >= 30

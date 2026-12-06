@@ -55,8 +55,19 @@ jobs:
               --format sarif --output "sarif/$name.sarif" || status=1
           done
           exit $status
+      - name: Give each skill's SARIF run its own category
+        if: always()
+        # Code scanning rejects several runs under one category, so tag each run per skill.
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          for f in pathlib.Path("sarif").glob("*.sarif"):
+              data = json.loads(f.read_text())
+              for run in data.get("runs", []):
+                  run["automationDetails"] = {"id": f"skillspector/{f.stem}/"}
+              f.write_text(json.dumps(data))
+          PY
       - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         if: always()
         with:
           sarif_file: sarif
-          category: skillspector
