@@ -786,18 +786,18 @@ import pytest
 SKILLS = {
     "debug": (
         "Use when something is broken, erroring, or a test is failing. Not for new features.",
-        "[broken, error, failing test, bug]",
-        "[]",
+        "broken, error, failing test, bug",
+        "",
     ),
     "build": (
         "Use when asked to build, add, or implement a feature. Not for fixing bugs.",
-        "[build, implement, add feature]",
-        "[]",
+        "build, implement, add feature",
+        "",
     ),
     "browser": (
         "Use when asked to test the page, check the UI, or take a screenshot. Not for API tests.",
-        "[test the page, check the ui, screenshot]",
-        "[agent-browser]",
+        "test the page, check the ui, screenshot",
+        "agent-browser",
     ),
 }
 
@@ -806,8 +806,8 @@ def make_skill(root: Path, name: str, description: str, triggers: str, requires:
     folder = root / name
     folder.mkdir(parents=True)
     (folder / "SKILL.md").write_text(
-        f"---\nname: {name}\ndescription: {description}\ntriggers: {triggers}\n"
-        f"requires: {requires}\n---\n\n# {name}\n\nBody.\n"
+        f"---\nname: {name}\ndescription: {description}\nmetadata:\n"
+        f'  triggers: "{triggers}"\n  requires: "{requires}"\n---\n\n# {name}\n\nBody.\n"
     )
 
 
@@ -826,10 +826,22 @@ import pytest
 from sekure import skills
 
 
-def test_parse_frontmatter_scalars_lists_and_quotes():
-    text = '---\nname: x\ndescription: "Use when: things"\ntriggers: [a, \'b c\']\n  nested: ignored\n---\nbody'
+def test_parse_frontmatter_scalars_lists_quotes_and_metadata():
+    text = (
+        '---\nname: x\ndescription: "Use when: things"\nallowed: [a, \'b c\']\n'
+        'metadata:\n  triggers: "a, b c"\n  requires: [z]\n---\nbody'
+    )
     meta = skills.parse_frontmatter(text)
-    assert meta == {"name": "x", "description": "Use when: things", "triggers": ["a", "b c"]}
+    assert meta == {
+        "name": "x",
+        "description": "Use when: things",
+        "allowed": ["a", "b c"],
+        "metadata": {"triggers": "a, b c", "requires": ["z"]},
+    }
+
+
+def test_indented_line_without_section_is_ignored():
+    assert skills.parse_frontmatter("---\nname: x\n  stray: 1\n---\n") == {"name": "x"}
 
 
 def test_parse_frontmatter_absent_returns_empty():
@@ -876,7 +888,11 @@ Expected: FAIL (`ImportError: cannot import name 'skills'`).
 
 `sekure/skills.py`:
 ```python
-"""Parse SKILL.md frontmatter into an immutable catalog."""
+"""Parse SKILL.md frontmatter into an immutable catalog.
+
+Sekure's own keys (triggers, requires) live under the standard `metadata:` map, because the
+Agent Skills reference validator rejects unknown top-level keys. Values are comma-separated strings.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -908,12 +924,23 @@ def parse_frontmatter(text: str) -> dict[str, Any]:
     if end == -1:
         raise SkillError("unterminated frontmatter")
     meta: dict[str, Any] = {}
+    section: dict[str, Any] | None = None
     for line in text[4:end].splitlines():
-        if not line.strip() or line[0].isspace() or line.lstrip().startswith("#"):
+        if not line.strip() or line.lstrip().startswith("#"):
             continue
-        key, sep, value = line.partition(":")
-        if sep:
+        key, sep, value = line.strip().partition(":")
+        if not sep:
+            continue
+        if line[0].isspace():
+            if section is not None:
+                section[key.strip()] = _parse_value(value.strip())
+            continue
+        if value.strip():
             meta[key.strip()] = _parse_value(value.strip())
+            section = None
+        else:
+            section = {}
+            meta[key.strip()] = section
     return meta
 
 
@@ -929,10 +956,14 @@ def _unquote(raw: str) -> str:
     return raw
 
 
-def _as_tuple(value: Any) -> tuple[str, ...]:
-    if value in (None, ""):
+def _csv(value: Any) -> tuple[str, ...]:
+    if isinstance(value, list):
+        items = value
+    elif isinstance(value, str):
+        items = value.split(",")
+    else:
         return ()
-    return tuple(value) if isinstance(value, list) else (str(value),)
+    return tuple(item.strip() for item in items if item.strip())
 
 
 def load_skill(skill_md: Path) -> Skill:
@@ -943,12 +974,13 @@ def load_skill(skill_md: Path) -> Skill:
         raise SkillError(f"{skill_md}: name '{name}' does not match folder '{folder}'")
     if not meta.get("description"):
         raise SkillError(f"{skill_md}: description is required")
+    extra = meta.get("metadata") if isinstance(meta.get("metadata"), dict) else {}
     return Skill(
         name=name,
         description=meta["description"],
         when_to_use=meta.get("when_to_use", ""),
-        triggers=_as_tuple(meta.get("triggers")),
-        requires=_as_tuple(meta.get("requires")),
+        triggers=_csv(extra.get("triggers")),
+        requires=_csv(extra.get("requires")),
         path=skill_md,
     )
 
@@ -962,7 +994,7 @@ def load_catalog(root: Path) -> tuple[Skill, ...]:
 - [ ] **Step 4: Run it and confirm it passes**
 
 Run: `PYTEST tests/test_skills.py`
-Expected: `7 passed`
+Expected: `8 passed`
 
 - [ ] **Step 5: Commit**
 
@@ -1205,7 +1237,7 @@ git commit -m "feat: add session state with off switch"
 
 - [ ] **Step 1: Write the registry**
 
-`sekure/deps.toml`. In `tested_version`, an empty string means "not yet pinned; any version accepted". Task 15 fills in the real values.
+`sekure/deps.toml`. npm and uv installs are pinned exactly. Homebrew cannot pin formula versions, so brew tools install the latest release and record the version they were tested with. An empty `tested_version` means "not yet recorded"; Task 15 fills it in.
 ```toml
 [tools.rtk]
 check = ["rtk", "--version"]
@@ -1230,10 +1262,10 @@ tested_version = ""
 
 [tools.ruff]
 check = ["ruff", "--version"]
-install = [["uv", "tool", "install", "ruff"]]
+install = [["uv", "tool", "install", "ruff==0.17.6"]]
 license = "MIT"
 used_by = ["slop"]
-tested_version = ""
+tested_version = "0.17.6"
 
 [tools.osv-scanner]
 check = ["osv-scanner", "--version"]
@@ -1244,17 +1276,17 @@ tested_version = ""
 
 [tools.skillspector]
 check = ["skillspector", "--version"]
-install = [["uv", "tool", "install", "--python", "3.13", "git+https://github.com/NVIDIA/skillspector.git"]]
+install = [["uv", "tool", "install", "--python", "3.13", "git+https://github.com/NVIDIA/skillspector.git@v2.13.7"]]
 license = "Apache-2.0"
 used_by = ["security"]
-tested_version = ""
+tested_version = "2.13.7"
 
 [tools.agent-browser]
 check = ["agent-browser", "--version"]
-install = [["npm", "install", "-g", "agent-browser"], ["agent-browser", "install"]]
+install = [["npm", "install", "-g", "agent-browser@0.45.0"], ["agent-browser", "install"]]
 license = "Apache-2.0"
 used_by = ["browser"]
-tested_version = ""
+tested_version = "0.45.0"
 ```
 
 - [ ] **Step 2: Write the failing test**
@@ -1301,6 +1333,13 @@ def test_cache_roundtrip(tmp_path, monkeypatch):
 def test_read_cache_missing_is_none(tmp_path, monkeypatch):
     monkeypatch.setenv("SEKURE_HOME", str(tmp_path))
     assert doctor.read_cache() is None
+
+
+def test_npm_and_uv_installs_are_pinned():
+    for tool in doctor.load_registry().values():
+        for step in tool.install:
+            if step[0] in ("npm", "uv"):
+                assert any("==" in arg or ("@" in arg and not arg.startswith("@")) for arg in step[2:]), step
 
 
 def test_missing_tools_helper():
@@ -1418,7 +1457,7 @@ def missing(cache: dict[str, bool] | None, required: tuple[str, ...]) -> tuple[s
 - [ ] **Step 5: Run it and confirm it passes**
 
 Run: `PYTEST tests/test_doctor.py`
-Expected: `5 passed`. Note that `missing()` only reports tools the cache knows about, so a skill that requires an unregistered tool is never marked degraded by mistake.
+Expected: `6 passed`. Note that `missing()` only reports tools the cache knows about, so a skill that requires an unregistered tool is never marked degraded by mistake.
 
 - [ ] **Step 6: Commit**
 
@@ -1924,6 +1963,13 @@ def test_settings_merge_preserves_existing(tmp_path):
     assert data["x"] == 1 and data["permissions"]["deny"] == ["Bash(rm:*)", "Skill(sekure:browser)"]
 
 
+def test_retune_reenables_skill(tmp_path):
+    onboard.apply_changes(plan(tmp_path, browser=False))
+    onboard.apply_changes(plan(tmp_path, browser=True))
+    deny = json.loads((tmp_path / ".claude/settings.json").read_text())["permissions"]["deny"]
+    assert "Skill(sekure:browser)" not in deny
+
+
 def test_invalid_settings_json_refuses(tmp_path):
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".claude/settings.json").write_text("{bad")
@@ -1985,6 +2031,7 @@ BEGIN = "<!-- sekure:begin -->"
 END = "<!-- sekure:end -->"
 IMPORT_LINE = "@AGENTS.md"
 GITIGNORE_LINE = ".sekure/state.json"
+SKILL_RULE_PREFIX = "Skill(sekure:"
 BRAIN_FILES = {
     "docs/brain/index.md": "# Project brain\n\nIndex of what this project knows. Agents read this first, then open only the notes they need.\n\n- [[architecture]]\n- decisions/: one note per decision (`YYYY-MM-DD title.md`)\n- gotchas/: traps and their fixes\n",
     "docs/brain/architecture.md": "# Architecture\n\nHow the system fits together. Keep it short and current.\n",
@@ -2105,8 +2152,8 @@ def _settings(path: Path, disabled: list[str]) -> Change | None:
         raise OnboardError(f"{path}: invalid JSON, fix it before onboarding ({exc})") from exc
     perms = data.get("permissions", {})
     deny = list(perms.get("deny", []))
-    wanted = [f"Skill(sekure:{name})" for name in disabled]
-    merged = deny + [rule for rule in wanted if rule not in deny]
+    kept = [rule for rule in deny if not rule.startswith(SKILL_RULE_PREFIX)]
+    merged = kept + [f"{SKILL_RULE_PREFIX}{name})" for name in disabled]
     if merged == deny:
         return Change(path, before, before or "")
     new_data = {**data, "permissions": {**perms, "deny": merged}}
@@ -2137,7 +2184,7 @@ def apply_changes(changes: list[Change]) -> None:
 - [ ] **Step 4: Run it and confirm it passes**
 
 Run: `PYTEST tests/test_onboard.py`
-Expected: `11 passed`
+Expected: `12 passed`
 
 - [ ] **Step 5: Commit**
 
@@ -2364,6 +2411,21 @@ def test_hook_runs_isolated_within_budget(tmp_path, skills_root, script, budget)
         assert "hookSpecificOutput" in json.loads(proc.stdout)
 
 
+@pytest.mark.parametrize("script", ["session_start.py", "prompt_hint.py"])
+def test_hook_survives_broken_package(tmp_path, script):
+    fake = tmp_path / "plugin"
+    (fake / "hooks").mkdir(parents=True)
+    (fake / "sekure").mkdir()
+    (fake / "sekure" / "__init__.py").write_text("")
+    (fake / "sekure" / "hook_entry.py").write_text("import module_that_does_not_exist\n")
+    (fake / "hooks" / script).write_text((ROOT / "hooks" / script).read_text())
+    proc = subprocess.run([sys.executable, "-I", str(fake / "hooks" / script)],
+                          input="{}", capture_output=True, text=True, timeout=10)
+    assert proc.returncode == 0 and proc.stderr == ""
+    if script == "session_start.py":
+        assert "Python >= 3.11" in json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"]
+
+
 def test_hooks_json_wiring():
     data = json.loads((ROOT / "hooks" / "hooks.json").read_text())
     for event in ("SessionStart", "UserPromptSubmit"):
@@ -2476,12 +2538,20 @@ statusline = statusline_hook  # public name used by the CLI
 
 `hooks/session_start.py`:
 ```python
+import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sekure.hook_entry import session_start  # noqa: E402
+try:
+    from sekure.hook_entry import session_start
+except Exception:  # noqa: BLE001 - e.g. python3 < 3.11 has no tomllib; never break the session
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "SessionStart",
+        "additionalContext": "sekure: disabled, needs Python >= 3.11 as `python3`.",
+    }}))
+    raise SystemExit(0)
 
 raise SystemExit(session_start(sys.stdin, sys.stdout))
 ```
@@ -2493,7 +2563,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sekure.hook_entry import prompt_hint  # noqa: E402
+try:
+    from sekure.hook_entry import prompt_hint
+except Exception:  # noqa: BLE001 - session_start already reports the problem once
+    raise SystemExit(0)
 
 raise SystemExit(prompt_hint(sys.stdin, sys.stdout))
 ```
@@ -2523,7 +2596,7 @@ raise SystemExit(prompt_hint(sys.stdin, sys.stdout))
 - [ ] **Step 4: Run them and confirm they pass**
 
 Run: `PYTEST tests/test_hook_entry.py tests/test_hooks_contract.py`
-Expected: `9 passed`
+Expected: `11 passed`
 
 - [ ] **Step 5: Commit**
 
@@ -2582,7 +2655,9 @@ def test_statusline_merge_adds_when_absent(tmp_path):
     settings = tmp_path / "settings.json"
     settings.write_text(json.dumps({"model": "opus"}))
     change = installer.statusline_change(settings)
-    assert json.loads(change.after)["statusLine"] == installer.STATUSLINE and json.loads(change.after)["model"] == "opus"
+    data = json.loads(change.after)
+    assert data["statusLine"] == installer.statusline_setting() and data["model"] == "opus"
+    assert data["statusLine"]["command"].endswith('bin/sekure" statusline')
 
 
 def test_statusline_merge_respects_existing(tmp_path):
@@ -2613,10 +2688,17 @@ import subprocess
 from pathlib import Path
 from typing import Callable
 
+from . import paths
 from .doctor import ProbeResult, Tool
 from .onboard import Change, OnboardError
 
-STATUSLINE = {"type": "command", "command": "sekure statusline"}
+
+
+def statusline_setting() -> dict[str, str]:
+    # The status line runs outside the Bash tool, where the plugin's bin/ is not on PATH,
+    # so it needs an absolute path. Known limitation: re-run `sekure setup --statusline`
+    # after a plugin update moves the install directory.
+    return {"type": "command", "command": f'python3 -I "{paths.plugin_root() / "bin" / "sekure"}" statusline'}
 
 
 def install_plan(registry: dict[str, Tool], probes: dict[str, ProbeResult]) -> list[tuple[str, ...]]:
@@ -2642,7 +2724,7 @@ def statusline_change(settings: Path) -> Change | None:
         raise OnboardError(f"{settings}: invalid JSON ({exc})") from exc
     if "statusLine" in data:
         return None
-    return Change(settings, before, json.dumps({**data, "statusLine": STATUSLINE}, indent=2) + "\n")
+    return Change(settings, before, json.dumps({**data, "statusLine": statusline_setting()}, indent=2) + "\n")
 ```
 
 - [ ] **Step 4: Run it and confirm it passes**
@@ -2942,6 +3024,72 @@ Expected: all tests pass, coverage ≥80%.
 ```bash
 git add sekure/cli.py tests/test_cli.py
 git commit -m "feat: add sekure CLI"
+```
+
+---
+
+### Task 17: `bin/sekure` shim (no second install)
+
+Claude Code puts an enabled plugin's `bin/` folder on the Bash tool's PATH (official plugin security docs). So skills can run `sekure …` with no `uv tool install`. `uv tool install` stays optional for use outside Claude Code.
+
+**Files:**
+- Create: `bin/sekure` (executable), `tests/test_bin_shim.py`
+
+- [ ] **Step 1: Write the failing test**
+
+`tests/test_bin_shim.py`:
+```python
+import os
+import subprocess
+from pathlib import Path
+
+import sekure
+
+SHIM = Path(__file__).parents[1] / "bin" / "sekure"
+
+
+def test_shim_is_executable_and_runs_cli():
+    assert os.access(SHIM, os.X_OK)
+    out = subprocess.run([str(SHIM), "version"], capture_output=True, text=True, timeout=10)
+    assert out.returncode == 0 and out.stdout.strip() == sekure.__version__
+```
+
+- [ ] **Step 2: Run it and confirm it fails**
+
+Run: `PYTEST tests/test_bin_shim.py`
+Expected: FAIL (shim does not exist).
+
+- [ ] **Step 3: Implement**
+
+`bin/sekure`:
+```python
+#!/usr/bin/env -S python3 -I
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from sekure.cli import main  # noqa: E402
+
+raise SystemExit(main())
+```
+Then run: `chmod +x bin/sekure`
+
+- [ ] **Step 4: Run it and confirm it passes**
+
+Run: `PYTEST tests/test_bin_shim.py`
+Expected: `1 passed`
+
+- [ ] **Step 5: Full suite with coverage**
+
+Run: `PYTEST --cov=sekure --cov-report=term-missing --cov-fail-under=80`
+Expected: all pass, coverage ≥80%.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add bin/sekure tests/test_bin_shim.py
+git commit -m "feat: ship bin/sekure shim on the plugin PATH"
 ```
 
 ---

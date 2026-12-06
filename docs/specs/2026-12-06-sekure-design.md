@@ -45,7 +45,8 @@ It is Claude Code first, but the core is portable, so the same rules and skills 
 | D19 | Extras | Eval suite; learning loop; cost status line; version pinning; off switch. (CI/pre-commit templates for user projects: declined) |
 | D20 | Build approach | Fresh repo using superpowers' multi-agent layout, with vetted MIT/Apache pieces vendored at pinned SHAs and attributed |
 | D21 | Tooling language | Hooks and CLI in Python ≥3.11, **stdlib only**, run with `python3 -I`, for fast startup, no install step, and isolation from repo-planted modules. Config files are TOML (`tomllib`) |
-| D22 | CLI install | The `sekure` CLI is installed once with `uv tool install git+https://github.com/<owner>/sekure@<tag>`. Hooks never need the CLI: they import the package straight from the plugin directory |
+| D22 | CLI install | No second install. The plugin ships `bin/sekure`, and Claude Code puts an enabled plugin's `bin/` on the Bash tool PATH (official plugin security docs). Hooks import the package straight from the plugin directory. `uv tool install` is optional, for use outside Claude Code. The status line needs an absolute path, so re-run `sekure setup --statusline` after a plugin update |
+| D23 | Skill metadata | Sekure's `triggers` and `requires` live under the standard `metadata:` map (comma-separated strings). The Agent Skills reference validator rejects unknown top-level keys, and the standard caps `description` at 1024 chars |
 
 ---
 
@@ -257,7 +258,7 @@ rtk = true
 ### 6.8 `sekure setup` / `doctor` (one-time per machine)
 - `setup` installs pinned versions through brew, npm or uv. **Never `curl | bash`.**
 - Dependencies: `rtk`, `gitleaks`, `semgrep`, `ruff`, `osv-scanner`, `skillspector`, `agent-browser` (+ its Chromium). `context-mode` is installed only when a profile opts in.
-- Versions are pinned in `sekure/deps.toml`. Each entry records its source and license.
+- Versions live in `sekure/deps.toml`, and each entry records its source and license. npm and uv installs are pinned exactly. Homebrew cannot pin formula versions, so brew tools install the latest release and `doctor` records the version they were tested with. Security-critical tools are pinned a release behind the newest when the newest is under a week old (SkillSpector v2.13.7).
 - `doctor` writes `~/.sekure/doctor.json` (tool → version / missing). Hooks read this cache and never probe tools on the hot path.
 - A missing tool disables only the features that need it, and the status line shows it as degraded.
 - RTK and context-mode both hook Bash and have not been tested together. `doctor` detects the combination, and Phase 1 includes a compatibility test before context-mode can be enabled.
