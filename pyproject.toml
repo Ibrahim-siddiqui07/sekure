@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sekure"
+version = "0.1.0"
+description = "Agent harness: clean, secure, low-slop code, shipped fast and cheap."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = []
+
+[project.scripts]
+sekure = "sekure.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["sekure*"]
+
+[tool.setuptools.package-data]
+sekure = ["presets/*.toml", "deps.toml", "templates/*.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+pythonpath = ["."]
