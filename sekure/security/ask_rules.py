@@ -1,25 +1,15 @@
 """Ask-tier detectors: agent-config edits, extension installs, sudo. The user decides each time."""
 from __future__ import annotations
 
-import os
-import re
-
-from . import shellparse
+from . import shellparse, write_targets
 from .types import Finding
 
-_CONFIG_MENTION = re.compile(r"\.claude/(?:settings(?:\.local)?\.json|hooks/)|\.mcp\.json|\.github/workflows/|hooks/hooks\.json")
-_WRITES = re.compile(r">|(?<![\w-])(?:tee|mv|cp|install|ln|truncate)(?![\w-])|\bsed\s+(?:-\w*\s+)*-i|\bperl\s+-\w*i")
 _CONFIG_HINT = "these files run code or grant permissions; review the change before approving"
-
-
-def _parts(path: str) -> list[str]:
-    normalized = os.path.normpath(path.replace("\\", "/")).replace("\\", "/")
-    return [p for p in normalized.split("/") if p]
 
 
 def is_config_path(path: str) -> bool:
     """Agent, hook, MCP or CI configuration. Component checks only (no backtracking regex on untrusted paths)."""
-    parts = _parts(path)
+    parts = write_targets.parts(path)
     if not parts:
         return False
     last = parts[-1]
@@ -43,11 +33,8 @@ def check_bash(command: str) -> list[Finding]:
     out: list[Finding] = []
     command = shellparse.strip_heredocs(command)  # heredoc bodies are data unless they feed a shell
     pipelines = shellparse.parse(command)
-    for pipe in pipelines:
-        text = " ".join(_pipeline_words(pipe))
-        if _CONFIG_MENTION.search(text) and _WRITES.search(text):
-            out.append(Finding("ask.agent-config", "shell command writes agent, hook, MCP or CI configuration", _CONFIG_HINT))
-            break
+    if any(_writes_config(cmd) for pipe in pipelines for cmd in shellparse.pipeline_commands(pipe)):
+        out.append(Finding("ask.agent-config", "shell command writes agent, hook, MCP or CI configuration", _CONFIG_HINT))
     if any(_is_install(words) for words in shellparse.commands(command)):
         out.append(Finding("ask.extension-install", "installs an agent extension that can run code",
                            "scan it first: `skillspector scan <path> --no-llm`"))
@@ -56,13 +43,8 @@ def check_bash(command: str) -> list[Finding]:
     return out
 
 
-def _pipeline_words(pipe: shellparse.Pipeline) -> list[str]:
-    words: list[str] = []
-    for cmd in shellparse.pipeline_commands(pipe):
-        words.extend(cmd.words)
-        for op, target in cmd.redirs:
-            words.extend((op, target))
-    return words
+def _writes_config(cmd: shellparse.Command) -> bool:
+    return any(is_config_path(t) or write_targets.is_config_dir(t) for t in write_targets.targets(cmd))
 
 
 def _runs_sudo(cmd: shellparse.Command) -> bool:

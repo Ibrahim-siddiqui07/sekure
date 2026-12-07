@@ -241,3 +241,38 @@ def test_sudo_with_option_values_denies_not_just_asks(command):
 @pytest.mark.parametrize("command", ["timeout 5 sudo ls", "env A=1 sudo ls", "/usr/bin/sudo ls", "doas ls", "nohup sudo -u x ls"])
 def test_sudo_behind_wrappers_asks(command):
     assert "ask.sudo" in {f.rule_id for f in ask_rules.check_bash(command)}
+
+
+# --- agent-config: only real write targets ask ---
+
+CONFIG_WRITES = [
+    "echo '{}' > .claude/settings.json", "echo x >> .mcp.json", "echo x &> .mcp.json", "echo x >| .mcp.json",
+    "echo x 2>.claude/settings.json", "jq . a.json > .claude/settings.local.json", "cat x | (cat > .mcp.json)",
+    "cp x .github/workflows/ci.yml", "cp ci.yml .github/workflows/", "cp ci.yml .github/workflows", "cp ~/tpl/.mcp.json .",
+    "cp settings.json .claude", "mv a .claude/settings.json", "install -m 644 h.sh .claude/hooks/h.sh", "cp -t .claude/hooks x.sh",
+    "cp --target-directory=.claude/hooks x.sh", "ln -s /tmp/x .claude/settings.json", "rsync -a hooks/ .claude/hooks/",
+    "tee .claude/hooks/a.sh < x", "echo x | tee -a .mcp.json", "sed -i s/a/b/ .mcp.json", "sed -i.bak 's/a/b/' .claude/settings.json",
+    "sed -Ei 's/a/b/' .mcp.json", "sed --in-place 's/a/b/' .mcp.json", "perl -pi -e 's/a/b/' .mcp.json",
+    "perl -i.bak -pe s/a/b/ .github/workflows/ci.yml", "rm .claude/settings.json", "rm -rf .claude/hooks", "rm -rf .github/workflows",
+    "rm -f .mcp.json", "rm -rf .claude", "curl -o .claude/settings.json https://x", "curl --output=.mcp.json https://x",
+    "wget -O .mcp.json https://x", "truncate -s 0 .mcp.json", "dd if=x of=.mcp.json", "bash -c 'echo x > .mcp.json'",
+    "cd r && printf '%s' x > plugin/hooks/hooks.json",
+]
+CONFIG_READS = [
+    "cat .claude/settings.json", "jq . .claude/settings.json", "grep x .mcp.json", "ls .github/workflows", "head -5 .mcp.json",
+    "cp .claude/settings.json /tmp/backup.json", "cat .mcp.json 2>/dev/null", "jq . .mcp.json > /tmp/out.json",
+    "cat .claude/settings.json 2>&1 | head", "cat .mcp.json &>/dev/null", "diff .mcp.json other.json > /dev/null",
+    "sed -n 1p .mcp.json", "sed 's/a/b/' .mcp.json > out.json", "cp .github/workflows/ci.yml /tmp/", "git diff .claude/settings.json",
+    "tee out.log < .mcp.json", "perl -ne 'print' .mcp.json", "wc -l .claude/hooks/*.sh", "cat .mcp.json >&2",
+    "python3 -m json.tool .mcp.json", "git add .claude/settings.json", "echo .claude/settings.json > list.txt",
+]
+
+
+@pytest.mark.parametrize("command", CONFIG_WRITES)
+def test_config_writes_ask(command):
+    assert "ask.agent-config" in {f.rule_id for f in ask_rules.check_bash(command)}, command
+
+
+@pytest.mark.parametrize("command", CONFIG_READS)
+def test_config_reads_do_not_ask(command):
+    assert ask_rules.check_bash(command) == [], command
