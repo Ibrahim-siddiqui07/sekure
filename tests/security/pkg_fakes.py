@@ -64,11 +64,18 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class _QuietServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address) -> None:
+        pass  # a client that stops reading mid-body (a cap was hit) is expected
+
+
 @contextmanager
 def local_server(routes: dict[str, tuple[int, dict[str, str], list[bytes]]]) -> Iterator[tuple[str, list]]:
     """A threaded HTTP server on 127.0.0.1 (ephemeral port). Yields (base URL, list of (path, headers) seen)."""
     handler = type("Handler", (_Handler,), {"routes": routes, "seen": []})
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server = _QuietServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
