@@ -62,15 +62,19 @@ def _evaluate(tool_name: str, tool_input: Any, cwd: Path, deadline: float) -> De
     if tool_name == "Bash":
         # The package check runs only after the fast detectors found no deny, on its own network budget
         # (pkg_rules.BUDGET_S) rather than the detector deadline. Its findings pass the allow-list like any other.
+        package_asks: list[Finding] = []
         for finding in pkg_rules.check(subject, cwd):
             if allow.is_allowed(finding.rule_id, subject, entries):
                 continue
             if not finding.rule_id.startswith("ask."):
                 return Decision("deny", finding.rule_id, finding.reason, finding.hint)
-            asks.append(finding)
+            package_asks.append(finding)
+        asks = package_asks + asks  # the package finding is the specific one (`sudo npm i <young>`)
     if asks:
         first = asks[0]
-        return Decision("ask", first.rule_id, first.reason, first.hint)
+        others = list(dict.fromkeys(f.reason for f in asks[1:] if f.rule_id != first.rule_id))
+        reason = "; also ".join([first.reason, *others])
+        return Decision("ask", first.rule_id, reason, first.hint)
     return Decision("allow")
 
 

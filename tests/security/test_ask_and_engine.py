@@ -360,3 +360,19 @@ def test_home_that_is_not_the_account_home_is_refused(tmp_path, monkeypatch):
     monkeypatch.setattr("sekure.security.allow.account_home", lambda: tmp_path / "real-home")
     assert allow.load(tmp_path / "repo") == ()
     assert engine.evaluate_pre("Bash", {"command": RCE_CMD}, tmp_path / "repo").kind == "deny"
+
+
+def test_package_ask_takes_precedence_over_sudo_and_mentions_it(tmp_path, monkeypatch):
+    from sekure.security import pkg_rules
+    young = Finding("ask.pkg-young", "`fresh` was first published 3 days ago", "check it is the package you meant")
+    monkeypatch.setattr(pkg_rules, "check", lambda command, cwd: [young])
+    decision = engine.evaluate_pre("Bash", {"command": "sudo npm i -g fresh"}, tmp_path)
+    assert (decision.kind, decision.rule_id) == ("ask", "ask.pkg-young")
+    assert decision.reason == "`fresh` was first published 3 days ago; also runs a command as root"
+
+
+def test_single_ask_reason_is_unchanged(tmp_path, monkeypatch):
+    from sekure.security import pkg_rules
+    monkeypatch.setattr(pkg_rules, "check", lambda command, cwd: [])
+    decision = engine.evaluate_pre("Bash", {"command": "sudo ls"}, tmp_path)
+    assert (decision.rule_id, decision.reason) == ("ask.sudo", "runs a command as root")
