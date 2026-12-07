@@ -12,7 +12,9 @@ _SYSTEM_DIRS = {"/", "/Users", "/home"}
 _NO_NETWORK_DEV = ("null", "zero", "stdout", "stderr", "tty", "fd")
 _SENSITIVE_PATHS = re.compile(
     r"\.aws/credentials|\.config/gh/hosts\.yml|(?<![\w-])\.netrc(?![\w-])|\.ssh/id_[\w.-]+|"
-    r"(?<![\w.-])\.env(?:\.[\w.-]+)?(?![\w./-])"
+    r"(?<![\w.-])\.env(?:\.[\w.-]+)?(?![\w./-])|"
+    # a whole credential directory: ~/.ssh, ~/.ssh/, ~/.ssh/*, $HOME/.aws, .gnupg, ~/.config/gh
+    r"(?<![\w.-])\.(?:ssh|aws|gnupg|config/gh)/?\*?(?=$|[\s;|&)<>'\"`])"
 )
 _SAFE_ENV_SUFFIX = re.compile(r"\.env\.(?:example|sample|template|dist|defaults)$")
 _IDENTITY_USE = re.compile(r"(?:\s-i\s*|IdentityFile[ =]|--netrc-file[ =])\S+")
@@ -161,7 +163,7 @@ def _writes_raw_disk(command: str) -> bool:
                for cmd in shellparse.walk(shellparse.parse(command)) for op, target in cmd.redirs)
 
 
-_EXFIL_HINTS = (".aws", ".config/gh", ".netrc", ".ssh", ".env", "security")
+_EXFIL_HINTS = (".aws", ".config/gh", ".netrc", ".ssh", ".env", ".gnupg", "security")
 
 
 def _check_exfil(command: str) -> list[Finding]:
@@ -184,10 +186,27 @@ def _check_exfil(command: str) -> list[Finding]:
     return found
 
 
+_SSH_ARG_FLAGS = "BbcDEeFIiJLlmOoPpQRSWw"
+
+
+def _local_words(cmd: shellparse.Command) -> list[str]:
+    """Words naming local files. For ssh, the remote command after the host reads the remote machine, not this one."""
+    if cmd.tool != "ssh":
+        return cmd.words
+    skip = len(cmd.words) - len(cmd.argv) + 1
+    i = skip
+    while i < len(cmd.words) and cmd.words[i].startswith("-"):
+        word = cmd.words[i]
+        i += 1
+        if len(word) == 2 and word[1] in _SSH_ARG_FLAGS:
+            i += 1
+    return cmd.words[: i + 1]  # options and the host; the rest runs remotely
+
+
 def _all_words(cmds: list[shellparse.Command]) -> list[str]:
     words: list[str] = []
     for cmd in cmds:
-        words.extend(w for w in cmd.words if w != shellparse.SUB)
+        words.extend(w for w in _local_words(cmd) if w != shellparse.SUB)
         words.extend(t for _, t in cmd.redirs if t != shellparse.SUB)
     return words
 
