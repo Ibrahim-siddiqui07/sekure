@@ -1,0 +1,608 @@
+"""Find package installs in a Bash command: which tool, which package names, and how sure the parse is.
+
+Pure and linear: the shell is parsed by `shellparse` under its token budget, every word is classified once, and the
+regexes have no adjacent unbounded quantifiers. A wrong parse must never produce a false deny, so any option this
+module does not know (with its value arity) makes the request non-confident, and every spec that is not a plain
+registry name (path, URL, git, alias to something else, shell expansion) is reported as unverifiable instead.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Iterator, Mapping
+
+from . import shellparse
+
+MAX_NAMES = 16  # lookups one command may make within the 1.5 s budget
+MAX_DESCRIBED = 8  # unverifiable specs listed by name; the rest are counted
+SPEC_DISPLAY = 80
+
+
+@dataclass(frozen=True)
+class Options:
+    """One tool's command-line options, from its own help (see the comments at each table)."""
+
+    valued: frozenset[str]  # long options that take a value (`--opt v` or `--opt=v`)
+    flags: frozenset[str]  # long options that take none
+    short_valued: str = ""
+    short_flags: str = ""
+    aliases: Mapping[str, str] = field(default_factory=dict)  # short letter -> long name, for the registry checks
+    dirs: frozenset[str] = frozenset()  # options that run the tool in another directory (other config files apply)
+    unverifiable: frozenset[str] = frozenset()  # options whose value names packages we cannot check (-r, -e, -c)
+    renames: Mapping[str, str] = field(default_factory=dict)  # long shorthands recorded under their real name
+    npm_style: bool = False  # nopt rules: --no-<x> is a flag, a flag may be followed by true/false
+
+
+@dataclass(frozen=True)
+class InstallRequest:
+    ecosystem: str  # "npm" | "pypi"
+    tool: str  # npm, pnpm, yarn, bun, pip, uv, poetry
+    names: tuple[str, ...]  # registry names to look up (PyPI names normalized)
+    unverifiable: tuple[str, ...]  # specs that cannot be checked, as written (truncated)
+    doubt: str = ""  # why a 404 must not deny: unknown option, directory change, ...
+    options: tuple[tuple[str, str], ...] = ()  # (long option name, value) for the registry checks
+    assignments: tuple[tuple[str, str], ...] = ()  # VAR=value set by the command line itself
+    program: str = ""  # the command word as written (a venv's pip has its own pip.conf)
+
+    @property
+    def confident(self) -> bool:
+        return not self.doubt
+
+
+def _set(text: str) -> frozenset[str]:
+    return frozenset(text.split())
+
+
+# npm 11.19: every config key with its type, from npm's own definitions (@npmcli/config). Keys whose type is only
+# Boolean, or [null, Boolean], are flags; String/Number/Date/Array keys take a value. `browser` ([null, Boolean,
+# String]) and `color` (["always", Boolean]) take a value only sometimes, so they are left out (unknown).
+_NPM_VALUED = _set("""
+    _auth access allow-directory allow-file allow-git allow-remote allow-scripts also audit-level auth-type before ca
+    cache cache-max cache-min cafile call cert cidr cpu depth diff diff-dst-prefix diff-src-prefix diff-unified editor
+    expect-result-count expires fetch-retries fetch-retry-factor fetch-retry-maxtimeout fetch-retry-mintimeout
+    fetch-timeout git globalconfig heading https-proxy include init-author-email init-author-name init-author-url
+    init-license init-module init-type init-version init.author.email init.author.name init.author.url init.license
+    init.module init.version install-strategy key libc local-address location lockfile-version loglevel logs-dir
+    logs-max name maxsockets message min-release-age min-release-age-exclude node-gyp node-options noproxy omit only
+    orgs os otp package pack-destination packages prefix preid provenance-file proxy registry replace-registry-host
+    save-prefix sbom-format sbom-type scope scopes packages-and-scopes-permission orgs-permission password
+    token-description script-shell searchexclude searchlimit searchopts searchstaleness shell tag tag-version-prefix
+    umask user-agent userconfig viewer which workspace
+    reg enjoy-by
+""")
+_NPM_FLAGS = _set("""
+    all allow-same-version audit bin-links bypass-2fa commit-hooks dangerously-allow-all-scripts description dev
+    diff-ignore-all-space diff-name-only diff-no-prefix diff-text dry-run engine-strict force foreground-scripts
+    format-package-lock fund git-tag-version global global-style if-present ignore-scripts include-staged
+    include-workspace-root include-attestations init-private install-links json legacy-bundling legacy-peer-deps link
+    long offline omit-lockfile-registry-resolved package-lock package-lock-only parseable allow-scripts-pending
+    allow-scripts-pin prefer-dedupe prefer-offline prefer-online progress provenance read-only rebuild-bundle save
+    save-bundle save-dev save-exact save-optional save-peer save-prod packages-all shrinkwrap sign-git-commit
+    sign-git-tag strict-peer-deps strict-allow-scripts strict-ssl timing unicode update-notifier usage version versions
+    workspaces-update
+    expect-results optional production workspaces yes
+    dd ddd quiet silent verbose local porcelain readonly iwr ws desc help
+""")
+NPM = Options(
+    _NPM_VALUED, _NPM_FLAGS,
+    short_valued="cLmCw", short_flags="afglpSBDEOPynsdqvhH?",
+    aliases={"C": "prefix", "w": "workspace", "L": "location", "m": "message", "c": "call", "g": "global"},
+    dirs=_set("prefix"), renames={"reg": "registry", "enjoy-by": "before"}, npm_style=True,
+)
+
+# pnpm 11.3: `pnpm add --help` and `pnpm install --help`. Options shown without a value placeholder whose
+# meaning implies one (--global-dir, --allow-build) are ambiguous and left out.
+PNPM = Options(
+    _set("""
+        dir filter filter-prod loglevel registry store-dir virtual-store-dir modules-dir lockfile-dir hoist-pattern
+        public-hoist-pattern child-concurrency network-concurrency changed-files-ignore-pattern test-pattern
+        trust-policy trust-policy-exclude trust-policy-ignore-after save-catalog-name package-import-method reporter
+    """),
+    _set("""
+        color no-color save-exact no-save-exact save-workspace-protocol no-save-workspace-protocol aggregate-output
+        config global help ignore-scripts offline prefer-offline recursive save-catalog save-dev save-optional
+        save-peer save-prod stream use-stderr workspace workspace-root yes frozen-lockfile no-frozen-lockfile
+        verify-store-integrity no-verify-store-integrity dev fix-lockfile force ignore-pnpmfile ignore-workspace
+        lockfile-only merge-git-branch-lockfiles no-hoist no-lockfile no-optional no-runtime optimistic-repeat-install
+        prefer-frozen-lockfile prod resolution-only shamefully-hoist side-effects-cache side-effects-cache-readonly
+        strict-peer-dependencies trust-lockfile silent fail-if-no-match
+    """),
+    short_valued="CF", short_flags="eghrdopwyDPs", aliases={"C": "dir", "F": "filter"}, dirs=_set("dir"),
+)
+
+# yarn is not installed here: classic (1.22) and berry (4.x) `yarn add` options and global flags, from their docs.
+YARN = Options(
+    _set("""
+        cwd registry modules-folder cache-folder global-folder link-folder preferred-cache-folder mutex
+        network-timeout network-concurrency use-yarnrc https-proxy proxy otp mode
+    """),
+    _set("""
+        dev peer optional exact tilde caret fixed ignore-workspace-root-check audit no-audit interactive prefer-dev
+        cached verbose offline prefer-offline strict-semver json ignore-scripts har ignore-platform ignore-engines
+        ignore-optional force skip-integrity-check check-files no-bin-links flat prod production no-lockfile
+        pure-lockfile frozen-lockfile update-checksums link-duplicates no-progress non-interactive no-default-rc
+        no-node-version-check silent help version
+    """),
+    short_flags="DPOETWFCishv", dirs=_set("cwd"),
+)
+
+# bun 1.3: `bun add --help` and `bun install --help`.
+BUN = Options(
+    _set("""
+        config ca cafile cache-dir cwd backend registry concurrent-scripts network-concurrency omit linker
+        minimum-release-age cpu os filter
+    """),
+    _set("""
+        yarn production no-save save dry-run frozen-lockfile force no-cache silent quiet verbose no-progress no-summary
+        no-verify ignore-scripts trust global save-text-lockfile lockfile-only help dev optional peer exact analyze
+        only-missing
+    """),
+    short_valued="c", short_flags="ypfghdEa", aliases={"c": "config"}, dirs=_set("cwd"),
+)
+
+# pip 26.2: `pip install --help` (install options plus the general options pip accepts anywhere).
+PIP = Options(
+    _set("""
+        requirement constraint build-constraint requirements-from-script group editable target platform python-version
+        implementation abi root prefix src upgrade-strategy config-settings progress-bar root-user-action report
+        all-releases only-final no-binary only-binary index-url extra-index-url refresh-package find-links
+        uploaded-prior-to python log keyring-provider proxy retries timeout exists-action trusted-host cert
+        client-cert cache-dir use-feature use-deprecated resume-retries
+    """),
+    _set("""
+        no-deps only-deps dry-run user upgrade force-reinstall ignore-installed ignore-requires-python
+        no-build-isolation check-build-dependencies break-system-packages compile no-compile
+        no-warn-script-location no-warn-conflicts require-hashes no-require-hashes no-clean pre prefer-binary no-index
+        help debug isolated require-virtualenv verbose version quiet no-input no-proxy-env no-cache-dir
+        disable-pip-version-check no-color
+    """),
+    short_valued="rcetiCf", short_flags="UIhvVq",
+    aliases={"r": "requirement", "c": "constraint", "e": "editable", "t": "target", "i": "index-url",
+             "C": "config-settings", "f": "find-links"},
+    unverifiable=_set("requirement constraint editable"),
+)
+
+_UV_COMMON_VALUED = """
+    index default-index index-url extra-index-url find-links index-strategy keyring-provider upgrade-package
+    upgrade-group resolution prerelease prerelease-package fork-strategy exclude-newer exclude-newer-package
+    no-sources-package reinstall-package link-mode config-setting config-settings-package no-build-isolation-package
+    cache-dir refresh-package python color allow-insecure-host directory project config-file
+"""
+_UV_COMMON_FLAGS = """
+    no-index upgrade no-sources reinstall compile-bytecode no-build-isolation require-build-hashes
+    no-require-build-hashes no-cache refresh managed-python no-managed-python no-python-downloads quiet verbose
+    system-certs offline no-progress no-config help
+"""
+_UV_ALIASES = {"i": "index-url", "f": "find-links", "P": "upgrade-package", "C": "config-setting", "p": "python"}
+
+# uv 0.13: `uv --help` (global options, accepted before the subcommand).
+UV_GLOBAL = Options(
+    _set("cache-dir color allow-insecure-host directory project config-file"),
+    _set("no-cache managed-python no-managed-python no-python-downloads quiet verbose system-certs offline "
+         "no-progress no-config help version"),
+    short_flags="nqvhV", dirs=_set("directory project"),
+)
+# uv 0.13: `uv add --help`.
+UV_ADD = Options(
+    _set(_UV_COMMON_VALUED + """
+        requirements constraints marker optional group bounds rev tag branch extra package script no-install-package
+        no-build-package no-binary-package
+    """),
+    _set(_UV_COMMON_FLAGS + """
+        dev editable raw lfs no-sync locked frozen active workspace no-workspace no-install-project
+        no-install-workspace no-install-local no-build no-binary
+    """),
+    short_valued="rcmPCpif", short_flags="Unqvh",
+    aliases={**_UV_ALIASES, "r": "requirements", "c": "constraints", "m": "marker"},
+    dirs=_set("directory project"), unverifiable=_set("requirements constraints"),
+)
+# uv 0.13: `uv pip install --help`.
+UV_PIP = Options(
+    _set(_UV_COMMON_VALUED + """
+        requirements editable no-editable-package constraints overrides excludes build-constraints extra cert group
+        target prefix no-binary only-binary python-version python-platform output-format torch-backend
+    """),
+    _set(_UV_COMMON_FLAGS + """
+        no-editable all-extras no-deps require-hashes no-verify-hashes system break-system-packages
+        no-break-system-packages no-build exact strict dry-run check user
+    """),
+    short_valued="recbtPCpif", short_flags="Unqvh",
+    aliases={**_UV_ALIASES, "r": "requirements", "e": "editable", "c": "constraints", "b": "build-constraints",
+             "t": "target"},
+    dirs=_set("directory project"), unverifiable=_set("requirements editable constraints"),
+)
+
+# poetry 2.1: `poetry add --help` (the global options are listed there too, including -v|vv|vvv).
+POETRY = Options(
+    _set("group extras optional python platform markers source project directory"),
+    _set("dev editable allow-prereleases dry-run lock help quiet version ansi no-ansi no-interaction no-plugins "
+         "no-cache verbose"),
+    short_valued="GEPC", short_flags="DehqVnv",
+    aliases={"G": "group", "E": "extras", "P": "project", "C": "directory"}, dirs=_set("project directory"),
+)
+
+OPTIONS: dict[str, Options] = {
+    "npm": NPM, "pnpm": PNPM, "yarn": YARN, "bun": BUN, "pip": PIP, "uv": UV_ADD, "uv-pip": UV_PIP,
+    "uv-global": UV_GLOBAL, "poetry": POETRY,
+}
+
+_NPM_INSTALL = _set("install i in ins inst insta instal isnt isnta isntal isntall add")
+_BOOL_WORDS = frozenset({"true", "false", "null"})
+_PIP_TOOL = re.compile(r"pip(?:3(?:\.[0-9]{1,2})?)?")
+_PYTHON_TOOL = re.compile(r"python(?:3(?:\.[0-9]{1,2})?)?")
+_PYTHON_FLAGS = frozenset("bBdEhiIOPqsSuvVxR")
+_NPM_NAME = re.compile(r"(?:@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*")
+_PYPI_HEAD = re.compile(r"[A-Za-z0-9._-]+")
+_PYPI_EXTRAS = re.compile(r"[A-Za-z0-9._,\s-]*")
+_PYPI_VERSION = re.compile(r"[A-Za-z0-9<>=!~.,*+ ()_-]*")
+_SHELL = frozenset("$`\\{}\x00")  # expansions the hook cannot resolve; globs fail the name patterns instead
+_LOCAL_PREFIXES = (".", "/", "~", "file:", "link:", "workspace:", "portal:", "patch:")
+_REMOTE_PREFIXES = ("git+", "git:", "git://", "http:", "https:", "github:", "gitlab:", "bitbucket:", "gist:", "jsr:",
+                    "ssh:", "npm:", "catalog:")
+_ARCHIVES = (".tgz", ".tar.gz", ".tar", ".whl", ".zip", ".tar.bz2", ".tar.xz", ".egg")
+_VCS = ("git+", "hg+", "svn+", "bzr+")
+
+
+def normalize_pypi(name: str) -> str:
+    """PEP 503 normalized form (the simple API path)."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+# ---------- options ----------
+
+@dataclass
+class _Scan:
+    positionals: list[str] = field(default_factory=list)
+    options: list[tuple[str, str]] = field(default_factory=list)
+    unverifiable: list[str] = field(default_factory=list)
+    doubt: str = ""
+    end: int = 0
+
+    def doubt_once(self, reason: str) -> None:
+        self.doubt = self.doubt or reason
+
+
+def _record(scan: _Scan, opts: Options, name: str, value: str, written: str) -> None:
+    name = opts.renames.get(name, name)
+    scan.options.append((name, value))
+    if name in opts.dirs:
+        scan.doubt_once(f"`{written}` runs it in another directory")
+    if name in opts.unverifiable:
+        scan.unverifiable.append(f"{written} {value}".strip())
+
+
+def _long(scan: _Scan, opts: Options, args: list[str], i: int) -> int:
+    """Handle args[i] (a --long option); returns the index after it and its value."""
+    word = args[i]
+    name, eq, value = word[2:].partition("=")
+    i += 1
+    valued = name in opts.valued or (opts.npm_style and name.startswith("@") and name.endswith(":registry"))
+    flag = name in opts.flags or (opts.npm_style and name.startswith("no-") and len(name) > 3)
+    if valued:
+        if not eq and i < len(args):
+            nxt = args[i]
+            if opts.npm_style and nxt.startswith("-") and len(nxt) > 1:
+                scan.doubt_once(f"`--{name}` is followed by an option, not a value")
+            else:
+                value = nxt
+                i += 1
+        _record(scan, opts, name, value, f"--{name}")
+    elif flag:
+        _record(scan, opts, name, value, f"--{name}")
+        if opts.npm_style and not eq and i < len(args) and args[i] in _BOOL_WORDS:
+            i += 1
+    else:
+        scan.doubt_once(f"unknown option `--{name}`")
+    return i
+
+
+def _short(scan: _Scan, opts: Options, args: list[str], i: int) -> int:
+    cluster = args[i][1:]
+    i += 1
+    if opts.npm_style:
+        key, eq, value = cluster.partition("=")
+        if len(key) > 1 and (key in opts.valued or key in opts.flags):  # npm's multi-letter shorthands (-ddd, -reg)
+            return i - 1 + _long(scan, opts, ["--" + cluster] + args[i:i + 1], 0)
+        if eq and len(key) == 1:
+            cluster = key
+            if key in opts.short_valued:
+                _record(scan, opts, opts.aliases.get(key, key), value, f"-{key}")
+                return i
+    for pos, letter in enumerate(cluster):
+        if letter in opts.short_valued:
+            rest = cluster[pos + 1:]
+            if rest and opts.npm_style:
+                scan.doubt_once(f"`-{cluster}` mixes a value option into a group")
+                return i
+            if not rest and i < len(args):
+                rest = args[i]
+                i += 1
+            _record(scan, opts, opts.aliases.get(letter, letter), rest, f"-{letter}")
+            return i
+        if letter in opts.short_flags:
+            _record(scan, opts, opts.aliases.get(letter, letter), "", f"-{letter}")
+            continue
+        scan.doubt_once(f"unknown option `-{letter}`")
+        return i
+    return i
+
+
+def _scan(args: list[str], opts: Options, scan: _Scan | None = None, stop: int | None = None) -> _Scan:
+    """Options and positionals in order. With `stop`, returns after that many positionals (`end` = next index)."""
+    scan = scan or _Scan()
+    i, found = 0, 0
+    while i < len(args):
+        word = args[i]
+        if word == "--":
+            if stop is None:
+                scan.positionals.extend(args[i + 1:])
+                i = len(args)
+            break
+        if word.startswith("--"):
+            i = _long(scan, opts, args, i)
+        elif word.startswith("-") and len(word) > 1:
+            i = _short(scan, opts, args, i)
+        else:
+            scan.positionals.append(word)
+            i += 1
+            found += 1
+            if stop is not None and found >= stop:
+                break
+    scan.end = i
+    return scan
+
+
+# ---------- specs ----------
+
+def _display(spec: str) -> str:
+    text = spec.replace(shellparse.SUB, "$(…)")
+    return text if len(text) <= SPEC_DISPLAY else text[:SPEC_DISPLAY - 1] + "…"
+
+
+def npm_name(spec: str) -> str | None:
+    """The registry name a spec installs, or None when it is not a plain registry name (path, URL, git, ...)."""
+    if not spec or len(spec) > 512 or any(c in _SHELL for c in spec) or spec.startswith(_LOCAL_PREFIXES):
+        return None
+    lower = spec.lower()
+    if lower.startswith(_REMOTE_PREFIXES) or lower.endswith(_ARCHIVES):
+        return None
+    at = spec.find("@", 1) if spec.startswith("@") else spec.find("@")
+    name, version = (spec[:at], spec[at + 1:]) if at > 0 else (spec, "")
+    if version.startswith("npm:"):  # alias: x@npm:real[@range] installs `real`
+        real = version[4:]
+        return npm_name(real) if not real.startswith("npm:") else None
+    if ":" in version or "/" in version or "#" in version:
+        return None
+    if len(name) > 214 or not _NPM_NAME.fullmatch(name):
+        return None
+    return name
+
+
+def pypi_name(spec: str) -> str | None:
+    """The normalized PyPI name of a PEP 508 requirement, or None for URLs, VCS, paths and archives."""
+    if not spec or len(spec) > 512 or any(c in _SHELL for c in spec):
+        return None
+    lower = spec.lower()
+    if "://" in spec or lower.startswith(_VCS) or "/" in spec or "\\" in spec or spec.startswith((".", "~", "@")) \
+            or lower.endswith(_ARCHIVES):
+        return None
+    head = _PYPI_HEAD.match(spec)
+    if not head:
+        return None
+    name = head.group()
+    if not (name[0].isalnum() and name[-1].isalnum() and name.isascii()):
+        return None
+    rest = spec[head.end():].lstrip()
+    if rest.startswith("["):
+        close = rest.find("]")
+        if close < 0 or not _PYPI_EXTRAS.fullmatch(rest[1:close]):
+            return None
+        rest = rest[close + 1:].lstrip()
+    rest = rest.partition(";")[0].strip()
+    if rest and (rest[0] not in "<>=!~(" or not _PYPI_VERSION.fullmatch(rest)):
+        return None
+    return normalize_pypi(name)
+
+
+def poetry_name(spec: str) -> str | None:
+    """Poetry adds `name@constraint` (`requests@^2.31`, `black@latest`) on top of PEP 508."""
+    name, at, version = spec.partition("@")
+    if at and name:
+        if "/" in version or ":" in version or not version or any(c in _SHELL for c in version):
+            return None
+        return pypi_name(name)
+    return pypi_name(spec)
+
+
+def _classify(ecosystem: str, tool: str, specs: list[str]) -> tuple[list[str], list[str]]:
+    names: list[str] = []
+    bad: list[str] = []
+    resolve = npm_name if ecosystem == "npm" else poetry_name if tool == "poetry" else pypi_name
+    previous_ok = False
+    for spec in specs:
+        if ecosystem == "pypi" and spec.startswith("@") and previous_ok:
+            bad.append(names.pop())  # `name @ url`, split by the shell: the name is a direct reference too
+        name = resolve(spec)
+        previous_ok = name is not None
+        if name is None:
+            bad.append(spec)
+        else:
+            names.append(name)
+    return names, bad
+
+
+# ---------- tools ----------
+
+def _npm_family(tool: str, args: list[str]) -> tuple[_Scan, list[str]] | None:
+    opts = {"npm": NPM, "pnpm": PNPM, "yarn": YARN, "bun": BUN}[tool]
+    scan = _scan(args, opts, stop=1)
+    if not scan.positionals:
+        return None
+    sub = scan.positionals[0]
+    rest = args[scan.end:]
+    if tool == "yarn" and sub in ("global", "workspace"):
+        need = 1 if sub == "global" else 2  # yarn global add x / yarn workspace <name> add x
+        _scan(rest, opts, scan, stop=need)
+        if len(scan.positionals) < need + 1 or scan.positionals[-1] != "add":
+            return None
+        rest = rest[scan.end:]
+    elif not (tool == "npm" and sub in _NPM_INSTALL or tool == "pnpm" and sub in ("add", "install", "i")
+              or tool == "yarn" and sub == "add" or tool == "bun" and sub in ("add", "a", "install", "i")):
+        return None
+    head = len(scan.positionals)
+    _scan(rest, opts, scan)
+    return scan, scan.positionals[head:]
+
+
+def _python_pip_args(args: list[str]) -> list[str] | None:
+    """The arguments after `python -m pip`, or None when this python runs something else."""
+    i = 0
+    while i < len(args):
+        word = args[i]
+        if not word.startswith("-") or len(word) < 2 or word.startswith("--"):
+            return None
+        letters = word[1:]
+        for pos, letter in enumerate(letters):
+            if letter == "m":
+                module = letters[pos + 1:] or (args[i + 1] if i + 1 < len(args) else "")
+                start = i + 1 if letters[pos + 1:] else i + 2
+                return args[start:] if module == "pip" else None
+            if letter in "WX":
+                i += 0 if letters[pos + 1:] else 1
+                break
+            if letter not in _PYTHON_FLAGS:
+                return None
+        i += 1
+    return None
+
+
+def _pip(args: list[str], opts: Options, scan: _Scan | None = None) -> tuple[_Scan, list[str]] | None:
+    scan = _scan(args, opts, scan, stop=1)
+    if scan.positionals[-1:] != ["install"]:
+        return None
+    head = len(scan.positionals)
+    _scan(args[scan.end:], opts, scan)
+    return scan, scan.positionals[head:]
+
+
+def _uv(args: list[str]) -> tuple[_Scan, list[str]] | None:
+    scan = _scan(args, UV_GLOBAL, stop=1)
+    if scan.positionals == ["add"]:
+        _scan(args[scan.end:], UV_ADD, scan)
+        return scan, scan.positionals[1:]
+    if scan.positionals == ["pip"]:
+        return _pip(args[scan.end:], UV_PIP, scan)
+    return None
+
+
+def _poetry(args: list[str]) -> tuple[_Scan, list[str]] | None:
+    scan = _scan(args, POETRY, stop=1)
+    if scan.positionals != ["add"]:
+        return None
+    _scan(args[scan.end:], POETRY, scan)
+    return scan, scan.positionals[1:]
+
+
+def _request(argv: list[str]) -> InstallRequest | None:
+    tool = shellparse.name(argv)
+    args = argv[1:]
+    found: tuple[_Scan, list[str]] | None = None
+    ecosystem = "pypi"
+    if tool in ("npm", "pnpm", "yarn", "bun"):
+        ecosystem, found = "npm", _npm_family(tool, args)
+    elif _PIP_TOOL.fullmatch(tool):
+        tool, found = "pip", _pip(args, PIP)
+    elif _PYTHON_TOOL.fullmatch(tool):
+        pip_args = _python_pip_args(args)
+        tool, found = "pip", (_pip(pip_args, PIP) if pip_args is not None else None)
+    elif tool == "uv":
+        found = _uv(args)
+    elif tool == "poetry":
+        found = _poetry(args)
+    if found is None:
+        return None
+    scan, specs = found
+    names, bad = _classify(ecosystem, tool, specs)
+    unverifiable = scan.unverifiable + bad
+    if not names and not unverifiable:
+        return None  # a bare install: no new name
+    return InstallRequest(ecosystem, tool, tuple(dict.fromkeys(names)), tuple(unverifiable), scan.doubt,
+                          tuple(scan.options), program=argv[0])
+
+
+# ---------- commands ----------
+
+def _commands(text: str, depth: int, seen: set[str]) -> Iterator[shellparse.Command]:
+    """Every simple command, including groups, substitutions and strings run as shell code (`sh -c`, eval)."""
+    for cmd in shellparse.walk(shellparse.parse(text)):
+        yield cmd
+        if depth < shellparse.MAX_DEPTH:
+            for script in shellparse.scripts(cmd):
+                if script not in seen:
+                    seen.add(script)
+                    yield from _commands(script, depth + 1, seen)
+
+
+def _assignments(cmd: shellparse.Command) -> Iterator[tuple[str, str]]:
+    prefix = cmd.words[: len(cmd.words) - len(cmd.argv)]
+    words = list(prefix)
+    if cmd.tool in ("export", "declare", "typeset"):
+        words.extend(cmd.argv[1:])
+    for word in words:
+        if shellparse.is_assignment(word):
+            key, _, value = word.partition("=")
+            yield key, value
+
+
+def _capped(requests: list[InstallRequest]) -> list[InstallRequest]:
+    """At most MAX_NAMES distinct lookups per command; specs past the descriptions are counted."""
+    seen: set[tuple[str, str]] = set()
+    out = []
+    for req in requests:
+        names, extra = [], 0
+        for name in req.names:
+            key = (req.ecosystem, name)
+            if key in seen or len(seen) < MAX_NAMES:
+                seen.add(key)
+                names.append(name)
+            else:
+                extra += 1
+        bad = [_display(s) for s in req.unverifiable[:MAX_DESCRIBED]]
+        if len(req.unverifiable) > MAX_DESCRIBED:
+            bad.append(f"{len(req.unverifiable) - MAX_DESCRIBED} more specs")
+        if extra:
+            bad.append(f"{extra} more packages (too many to check in budget)")
+        out.append(InstallRequest(req.ecosystem, req.tool, tuple(names), tuple(bad), req.doubt, req.options,
+                                  req.assignments, req.program))
+    return out
+
+
+def _parse(command: str) -> list[InstallRequest]:
+    text = shellparse.strip_heredocs(command)  # heredoc bodies are data unless they feed a shell
+    cmds = list(_commands(text, 0, set()))
+    found: list[InstallRequest] = []
+    for cmd in cmds:
+        argv = cmd.argv
+        if argv and argv[0] != shellparse.SUB:
+            request = _request(argv)
+            if request is not None:
+                found.append(request)
+    if not found:
+        return []
+    assignments = tuple(pair for cmd in cmds for pair in _assignments(cmd))
+    moves = any(cmd.tool in ("cd", "pushd") for cmd in cmds)
+    out = []
+    for req in found:
+        doubt = req.doubt or ("the command changes directory first" if moves else "")
+        out.append(InstallRequest(req.ecosystem, req.tool, req.names, req.unverifiable, doubt, req.options,
+                                  assignments, req.program))
+    return _capped(out)
+
+
+def parse(command: str) -> list[InstallRequest]:
+    """One request per install command that names packages (bare lockfile installs produce none)."""
+    with shellparse.bounded() as budget:
+        found = _parse(command)
+    if budget.skipped:
+        raise shellparse.TooComplex("part of the command was too large to check")
+    return found

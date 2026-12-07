@@ -1,0 +1,115 @@
+"""pkg_parse: which install commands name which packages, and when the parse is confident enough to deny."""
+import pytest
+
+from sekure.security import pkg_parse, shellparse
+
+from .corpus_pkg import CASES, NO_REQUEST, VALUED_OPTION_PREFIXES
+
+
+def summary(requests):
+    return [(r.ecosystem, r.tool, r.names, len(r.unverifiable), r.confident) for r in requests]
+
+
+@pytest.mark.parametrize("command", NO_REQUEST)
+def test_no_request(command):
+    assert pkg_parse.parse(command) == []
+
+
+@pytest.mark.parametrize("command,expected", CASES)
+def test_corpus(command, expected):
+    assert summary(pkg_parse.parse(command)) == expected
+
+
+def valued_options():
+    for key, prefix in VALUED_OPTION_PREFIXES.items():
+        table = pkg_parse.OPTIONS[key]
+        for opt in sorted(table.valued):
+            yield key, prefix, f"--{opt}"
+        for short in sorted(table.short_valued):
+            yield key, prefix, f"-{short}"
+
+
+@pytest.mark.parametrize("key,prefix,option", list(valued_options()))
+def test_value_of_a_valued_option_is_never_a_package(key, prefix, option):
+    requests = pkg_parse.parse(f"{prefix} {option} ghostval realpkg")
+    assert requests, f"{key} {option}"
+    names = [n for r in requests for n in r.names]
+    assert "ghostval" not in names and names in (["realpkg"], []), (key, option, names)
+
+
+@pytest.mark.parametrize("key", sorted(pkg_parse.OPTIONS))
+def test_option_tables_do_not_overlap(key):
+    table = pkg_parse.OPTIONS[key]
+    assert not table.valued & table.flags, key
+    assert not set(table.short_valued) & set(table.short_flags), key
+
+
+@pytest.mark.parametrize("key,prefix", sorted(VALUED_OPTION_PREFIXES.items()))
+def test_every_flag_keeps_the_parse_confident(key, prefix):
+    table = pkg_parse.OPTIONS[key]
+    for flag in sorted(table.flags):
+        (request,) = pkg_parse.parse(f"{prefix} --{flag} realpkg")
+        assert request.names == ("realpkg",) and request.confident, (key, flag)
+
+
+def test_reason_for_doubt_names_the_option():
+    (request,) = pkg_parse.parse("npm i --frobnicate foo")
+    assert "--frobnicate" in request.doubt
+    (request,) = pkg_parse.parse("cd web && npm i foo")
+    assert "directory" in request.doubt
+
+
+def test_options_and_assignments_are_kept_for_registry_checks():
+    (request,) = pkg_parse.parse("npm_config_registry=https://x npm i --registry https://y --@acme:registry=https://z foo")
+    assert ("npm_config_registry", "https://x") in request.assignments
+    assert ("registry", "https://y") in request.options and ("@acme:registry", "https://z") in request.options
+    assert request.names == ("foo",) and request.confident
+
+
+def test_exported_variables_apply_to_later_installs():
+    (request,) = pkg_parse.parse("export PIP_INDEX_URL=https://x; pip install foo")
+    assert ("PIP_INDEX_URL", "https://x") in request.assignments
+
+
+def test_short_aliases_are_recorded_under_long_names():
+    (request,) = pkg_parse.parse("pip install -i https://x -f /wheels foo")
+    assert ("index-url", "https://x") in request.options and ("find-links", "/wheels") in request.options
+
+
+def test_unverifiable_specs_are_described():
+    (request,) = pkg_parse.parse("pip install -r requirements.txt ./x $(cat y)")
+    assert request.unverifiable == ("-r requirements.txt", "./x", "$(…)")
+
+
+def test_more_than_sixteen_names_are_unverifiable():
+    names = [f"pkg{i}" for i in range(20)]
+    (request,) = pkg_parse.parse("npm i " + " ".join(names))
+    assert request.names == tuple(names[:16])
+    assert request.unverifiable == ("4 more packages (too many to check in budget)",)
+
+
+def test_name_cap_counts_distinct_names_across_commands():
+    first = " ".join(f"a{i}" for i in range(10))
+    second = " ".join(f"b{i}" for i in range(10))
+    requests = pkg_parse.parse(f"npm i {first} a0 && pip install {second}")
+    assert sum(len(r.names) for r in requests) == 16  # a0 twice is one name
+    assert requests[1].unverifiable == ("4 more packages (too many to check in budget)",)
+
+
+def test_unverifiable_specs_are_capped():
+    (request,) = pkg_parse.parse("npm i " + " ".join(f"./d{i}" for i in range(300)))
+    assert len(request.unverifiable) <= 9 and request.unverifiable[-1].startswith("292 more")
+
+
+def test_long_unverifiable_spec_is_truncated():
+    (request,) = pkg_parse.parse("pip install https://example.com/" + "x" * 500)
+    assert len(request.unverifiable[0]) <= 81
+
+
+def test_pypi_normalization():
+    assert pkg_parse.normalize_pypi("Foo__Bar.baz-Qux") == "foo-bar-baz-qux"
+
+
+def test_token_overflow_raises_too_complex():
+    with pytest.raises(shellparse.TooComplex):
+        pkg_parse.parse("npm i foo; " + "a;" * 9000)

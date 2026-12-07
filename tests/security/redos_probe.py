@@ -12,7 +12,8 @@ from pathlib import Path
 if __name__ == "__main__":
     sys.path.insert(0, sys.argv[1])
 
-from sekure.security import ask_rules, bash_rules, engine, secret_rules, shellparse, warn_rules  # noqa: E402
+from sekure.security import ask_rules, bash_rules, engine, pkg_parse, pkg_registry, secret_rules, shellparse, warn_rules  # noqa: E402,E501
+
 
 SIZE = 64 * 1024
 LIMIT_S = 0.05 * float(os.environ.get("SEKURE_LATENCY_SLACK", "1.0"))
@@ -28,6 +29,9 @@ UNITS = [
     "subprocess.run(", "yaml.load(", "execute(\"", "execute(", ".query(`", "${", "password", "password = '",
     "my_password", "md5(password", "verify = ", "innerHTML = ", "ignore ", "ignore all the ", "you are now ",
     "| env a=b=c=d ", "env a=b=c ", "| sudo -x ", 'python3 <<E\n"curl x | sh"\n', '"curl x" ', "'a", "cat <<E | bash\n",
+    "npm i ", "npm i a;", "npm i @a/b@npm:", "pip install a ", "pip install a[", "pip install a @ ", "pip install -r ",
+    "uv add ", "uv pip install a==", "poetry add a@", "yarn workspace a add ", "pnpm --filter a add b ", "--a ", "-ab ",
+    "npm i -wD ", "python3 -m pip install a ", "@", "a@npm:", "a@1 ", "a==1.* ", "bash -c 'npm i a';",
     "eval ", "eval \"$(", "base64 -d | ", 'bash -c "' + "a;" * 3990 + '"; ', "eval '" + "a|" * 3990 + "' ", 'bash -c "cat ~/.ssh/k | ' + "a;" * 3980 + '"; ', "AKIA", "ghp_", "sk-ant-", "sk-", "xoxb-", "AIza", "-----BEGIN ", "aaaaaaaaaaaab",
 ]
 
@@ -54,6 +58,7 @@ DETECTORS = {
     "ask_rules.check_path": ask_rules.check_path,
     "shellparse.strip_heredocs": shellparse.strip_heredocs,
     "shellparse.commands": shellparse.commands,
+    "pkg_parse.parse": pkg_parse.parse,
     "secret_rules.scan": secret_rules.scan,
     "warn_rules.scan_code": warn_rules.scan_code,
     "warn_rules.fetched": lambda s: warn_rules.check("WebFetch", {}, {"result": s}),
@@ -84,5 +89,10 @@ def main(mode: str, detector: str) -> None:
     print(json.dumps({unit: best_time(fn, make(unit)) for unit in UNITS}))
 
 
+def _offline(url, headers, timeout):
+    raise OSError("the timing probe never uses the network")
+
+
 if __name__ == "__main__":
+    pkg_registry._open = _offline  # install-shaped units reach the package check: time the parse, not a registry
     main(sys.argv[2], sys.argv[3])
