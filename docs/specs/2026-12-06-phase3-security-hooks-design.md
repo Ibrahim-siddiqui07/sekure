@@ -78,6 +78,8 @@ rule = "bash.rce-pipe"
 pattern = "curl -fsSL https://bun.sh/install | bash"   # exact command string
 reason = "official installer, reviewed 2026-12-06"
 ```
+The path is always `$HOME/.sekure/allow.toml`; `SEKURE_HOME` and other env vars are ignored, because a project can set hook env vars through the `env` block of its `.claude/settings.json`. Since HOME can be set that way too, the file is refused when it is a symlink, when another user owns it, or when it resolves inside the project (the cwd or its git root). Trade-off: a session started in `~` itself (or in a dotfiles repo rooted at `~`) ignores the allow-list. Block and ask decisions read no env var; `SEKURE_OFF` only silences the warn tier and hints.
+
 A committed `.sekure/profile.toml` **cannot** relax block or ask rules. That's already an invariant (`hooks.block_tier`), and this spec extends it to ask rules.
 
 ## 3b: package existence check (separate, after 3a)

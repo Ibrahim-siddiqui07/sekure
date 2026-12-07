@@ -7,6 +7,7 @@ because transcripts may contain secrets.
 import collections
 import json
 import os
+import pwd
 from pathlib import Path
 
 import pytest
@@ -16,8 +17,13 @@ from sekure.security import engine
 pytestmark = pytest.mark.skipif(os.environ.get("SEKURE_REAL_COMMANDS") != "1", reason="set SEKURE_REAL_COMMANDS=1 to run")
 
 
+def real_home() -> Path:
+    """The account's home from the passwd database: the test suite points HOME at a temp dir."""
+    return Path(pwd.getpwuid(os.getuid()).pw_dir)
+
+
 def bash_commands():
-    for transcript in sorted(Path.home().glob(".claude/projects/*/*.jsonl")):
+    for transcript in sorted(real_home().glob(".claude/projects/*/*.jsonl")):
         try:
             lines = transcript.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
@@ -47,6 +53,7 @@ def test_no_real_command_is_denied():
         kinds[decision.kind] += 1
         if decision.kind != "allow":
             rules[f"{decision.kind}:{decision.rule_id}"] += 1
+    assert scanned > 0, "no Bash commands found in ~/.claude/projects"
     print(f"REAL-COMMANDS scanned={scanned} deny={kinds['deny']} ask={kinds['ask']} allow={kinds['allow']}")
     for rule, count in sorted(rules.items()):
         print(f"REAL-COMMANDS rule {rule} x{count}")

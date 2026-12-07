@@ -42,7 +42,7 @@ def _evaluate(tool_name: str, tool_input: Any, cwd: Path, deadline: float) -> De
         raise TypeError("tool_input is not an object")
     if tool_name == "Bash" and _oversized(tool_input.get("command")):
         return _OVERSIZED
-    entries = allow.load()
+    entries = allow.load(cwd)
     if tool_name == "Bash":
         subject, steps = _bash_steps(tool_input, cwd)
     else:

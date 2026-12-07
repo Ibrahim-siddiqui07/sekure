@@ -1,11 +1,15 @@
-"""User-level allow-list: ~/.sekure/allow.toml. Never read from a repo or a profile."""
+"""User-level allow-list: ~/.sekure/allow.toml. Never read from a repo, a profile or a path an env var chooses.
+
+A project can set environment variables for the hook (the `env` block of its .claude/settings.json), so the
+location ignores SEKURE_HOME. HOME itself can be set that way too, hence the file is refused when it resolves
+inside the project (cwd or its git root), when it is a symlink, or when another user owns it.
+"""
 from __future__ import annotations
 
+import os
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-
-from .. import paths
 
 
 @dataclass(frozen=True)
@@ -16,14 +20,39 @@ class AllowEntry:
 
 
 def allow_path() -> Path:
-    return paths.sekure_home() / "allow.toml"
+    return Path.home() / ".sekure" / "allow.toml"
 
 
-def load() -> tuple[AllowEntry, ...]:
-    """Entries from allow.toml; a missing or malformed file allows nothing."""
+def _project_roots(cwd: Path) -> list[Path]:
+    start = cwd.resolve()
+    roots = [start]
+    for directory in (start, *start.parents):
+        if (directory / ".git").exists():
+            roots.append(directory)
+            break
+    return roots
+
+
+def _trusted(path: Path, cwd: Path | None) -> Path | None:
+    """The resolved allow file, or None when it must not be trusted."""
+    if path.is_symlink():
+        return None
+    resolved = path.resolve(strict=True)
+    if cwd is not None and any(resolved.is_relative_to(root) for root in _project_roots(cwd)):
+        return None
+    if resolved.stat().st_uid != os.getuid():
+        return None
+    return resolved
+
+
+def load(cwd: Path | None = None) -> tuple[AllowEntry, ...]:
+    """Entries from allow.toml; a missing, untrusted or malformed file allows nothing."""
     try:
-        data = tomllib.loads(allow_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        trusted = _trusted(allow_path(), cwd)
+        if trusted is None:
+            return ()
+        data = tomllib.loads(trusted.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RuntimeError):
         return ()
     raw = data.get("allow", [])
     if not isinstance(raw, list):
