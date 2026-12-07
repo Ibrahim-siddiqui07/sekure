@@ -4,6 +4,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 TIER_WEIGHTS = {"A": 1.0, "B": 0.5}
+# Every signal and its tier. A: high precision. B: judgment, or an unvalidated heuristic.
+SIGNAL_TIERS = {
+    "error-handling": "A", "unused-code": "A", "undefined-name": "A", "stub": "A", "debug-output": "A",
+    "chat-residue": "A",
+    "unused-argument": "B", "commented-out-code": "B", "footgun": "B", "too-many-params": "B", "complexity": "B",
+    "narrating-comment": "B",
+}
 
 
 @dataclass(frozen=True, order=True)

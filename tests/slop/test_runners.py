@@ -137,3 +137,9 @@ def test_real_ruff_integration(tmp_path):
     assert got == [(1, "F401"), (4, "ARG001"), (6, "F841"), (7, "BLE001"), (7, "S110"), (9, "T201"),
                    (12, "ARG001"), (12, "B006"), (15, "E722")]
     assert not (root / ".ruff_cache").exists()
+
+
+def test_rule_tiers_match_the_signal_table():
+    from sekure.slop.model import SIGNAL_TIERS
+    for signal, tier in runners.RUFF_RULES.values():
+        assert SIGNAL_TIERS[signal] == tier, signal
