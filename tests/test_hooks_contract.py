@@ -312,9 +312,10 @@ def test_hooks_json_security_wiring():
     pre_entry, post_entry = data["hooks"]["PreToolUse"][0], data["hooks"]["PostToolUse"][0]
     assert pre_entry["matcher"] == "Bash|Edit|Write|MultiEdit|NotebookEdit"
     assert post_entry["matcher"] == "Edit|Write|MultiEdit|WebFetch"
-    for entry, script in ((pre_entry, "pre_tool.py"), (post_entry, "post_tool.py")):
+    # PreToolUse has 3 s since 3b: 1.5 s of registry lookups plus interpreter start and the fast detectors.
+    for entry, script, timeout in ((pre_entry, "pre_tool.py", 3), (post_entry, "post_tool.py", 2)):
         hook = entry["hooks"][0]
-        assert hook["timeout"] == 2 and script in hook["command"] and "python3 -I" in hook["command"]
+        assert hook["timeout"] == timeout and script in hook["command"] and "python3 -I" in hook["command"]
         assert "onFailure" not in hook
 
 
@@ -356,3 +357,69 @@ def test_pre_tool_latency_on_60kb_bash_command(tmp_path, command):
     print(f"LATENCY pre_tool 60KB bash {elapsed:.3f}s (budget 0.25s)")
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout[:300]
     assert elapsed < 0.25 * SLACK, f"pre_tool took {elapsed:.3f}s"
+
+
+# ---- Phase 3b: package check through the real hook ----
+
+def run_pre_offline(tmp_path, command, proxy_port):
+    """The real pre_tool hook with every registry request sent to a local proxy (never the internet). tmp_path/home
+    stands in for the passwd home and system config is ignored, so nothing of the developer's setup leaks in."""
+    (tmp_path / "repo").mkdir(exist_ok=True)
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    launcher = (
+        f"import runpy, sys; from pathlib import Path; sys.path.insert(0, {str(ROOT)!r}); "
+        f"import sekure.security.allow as a; a.account_home = lambda: Path({str(home)!r}); "
+        "import sekure.security.registry_config as rc; rc.SYSTEM_NPMRC = rc.SYSTEM_PIP = rc.SYSTEM_UV = (); "
+        f"runpy.run_path({str(ROOT / 'hooks' / 'pre_tool.py')!r}, run_name='__main__')"
+    )
+    proxy = f"http://127.0.0.1:{proxy_port}"
+    env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "SEKURE_HOME": str(tmp_path / "sekure-home"),
+           "HTTPS_PROXY": proxy, "https_proxy": proxy, "HTTP_PROXY": proxy, "http_proxy": proxy,
+           "NO_PROXY": "", "no_proxy": ""}
+    payload = {"cwd": str(tmp_path / "repo"), "tool_name": "Bash", "tool_input": {"command": command}}
+    start = time.perf_counter()
+    proc = subprocess.run([sys.executable, "-I", "-c", launcher], input=json.dumps(payload),
+                          capture_output=True, text=True, env=env, timeout=10)
+    return proc, time.perf_counter() - start
+
+
+def test_pre_hung_registry_asks_within_the_hook_timeout(tmp_path):
+    from tests.security.pkg_fakes import silent_server
+    with silent_server() as port:
+        proc, elapsed = run_pre_offline(tmp_path, "npm install some-pkg", port)
+    out = verdict(proc)
+    print(f"LATENCY pre_tool hung registry {elapsed:.3f}s (budget 2.2s)")
+    assert out["permissionDecision"] == "ask" and "ask.pkg-unverified" in out["permissionDecisionReason"]
+    assert "did not answer within 1.5 s" in out["permissionDecisionReason"]
+    assert elapsed < 2.2 * SLACK, f"pre_tool took {elapsed:.3f}s"
+
+
+def test_pre_unreachable_registry_asks_fast(tmp_path):
+    from tests.security.pkg_fakes import closed_port
+    proc, elapsed = run_pre_offline(tmp_path, "pip install some-pkg", closed_port())
+    out = verdict(proc)
+    assert out["permissionDecision"] == "ask" and "ask.pkg-unverified" in out["permissionDecisionReason"]
+    assert elapsed < 1.0 * SLACK, f"pre_tool took {elapsed:.3f}s"
+
+
+def test_pre_non_install_command_is_unaffected_by_the_proxy(tmp_path):
+    from tests.security.pkg_fakes import silent_server
+    with silent_server() as port:
+        run_pre_offline(tmp_path, "git status", port)  # warm the bytecode cache
+        proc, elapsed = min((run_pre_offline(tmp_path, "git status && npm run build", port)
+                             for _ in range(TIMING_RUNS)), key=lambda r: r[1])
+    assert proc.returncode == 0 and proc.stdout == "" and proc.stderr == ""
+    assert elapsed < 0.25 * SLACK, f"pre_tool took {elapsed:.3f}s"
+
+
+def test_pre_huge_repetitive_install_command_stays_in_budget(tmp_path):
+    from tests.security.pkg_fakes import silent_server
+    exports = "export " + " ".join(f"a{i}=" for i in range(5000))
+    command = f"sh -c '{exports}'; sh -c '" + "npm i ghostz;" * 2000 + "'"
+    with silent_server() as port:
+        proc, elapsed = run_pre_offline(tmp_path, command, port)
+    out = verdict(proc)
+    print(f"LATENCY pre_tool 5000 exports + 2000 installs {elapsed:.3f}s (budget 2.2s)")
+    assert out["permissionDecision"] == "ask"
+    assert elapsed < 2.2 * SLACK, f"pre_tool took {elapsed:.3f}s"

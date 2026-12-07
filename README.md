@@ -75,7 +75,7 @@ sekure skills disable penetration-testing-with-strix
 
 ## Security hooks
 
-Sekure installs a PreToolUse hook (Bash, Edit, Write, MultiEdit, NotebookEdit) and a PostToolUse hook (Edit, Write, MultiEdit, WebFetch). Both are local and make no network calls.
+Sekure installs a PreToolUse hook (Bash, Edit, Write, MultiEdit, NotebookEdit) and a PostToolUse hook (Edit, Write, MultiEdit, WebFetch). Both are local; the only network calls are the package-existence lookups described below.
 
 | Tier | What | Hook output | `sekure off` / profile |
 |---|---|---|---|
@@ -98,11 +98,13 @@ reason = "official installer, reviewed 2026-12-06"
 
 For file-edit rules (`ask.agent-config`, `secret.*`), `pattern` is the exact file path. Only the rule id named in the entry is relaxed.
 
-Package-existence checks (3b) are not part of this release.
+### Package-existence check
+
+A Bash command that installs named packages (`npm`/`pnpm`/`yarn`/`bun` add or install, `pip install`, `uv add`, `uv pip install`, `poetry add`, `pipx install`, `uv tool install`, also behind runners such as `uv run` or `npx`) is checked against the public registry (registry.npmjs.org, pypi.org) before it runs, so a hallucinated package name can't be installed by mistake or squatted later. It is **denied** (`pkg.missing`) only when the registry answers a definite 404, the command parsed with no unknown options, no custom registry or index applies to that name (command flags, env vars, `.npmrc`/`.yarnrc`/`bunfig.toml`, `pip.conf`, `uv.toml`, `pyproject.toml`), no local workspace could provide it, and, for a scoped npm name, no npmjs login is configured (private packages also answer 404). It **asks** when the package was first published less than 14 days ago (`ask.pkg-young`) and when it can't be checked (`ask.pkg-unverified`): the registry didn't answer within 1.5 s, TLS failed, or the install names a requirements file, a path, a URL or a git source. Bare lockfile installs (`npm install`, `uv sync`) aren't checked. Results are cached in `~/.sekure/pkgcache.json` (established packages for 7 days, new or missing names for 1 hour). To install a name the check denies, for example an internal package on a registry Sekure can't see, add the exact command with `rule = "pkg.missing"` to `~/.sekure/allow.toml`.
 
 ## Status
 
-Phases 1 (foundation), 2 (migration) and 3a (no-network security hooks) are in. Later phases: package-existence checks (3b) → deterministic slop scanner → automatic 4by1 triggers and model routing → vault learning loop and integrations registry. The design is in [`docs/specs/`](docs/specs/), and the research behind every choice, with sources, is in [`docs/research/`](docs/research/).
+Phases 1 (foundation), 2 (migration), 3a (no-network security hooks) and 3b (package-existence check) are in. Later phases: deterministic slop scanner → automatic 4by1 triggers and model routing → vault learning loop and integrations registry. The design is in [`docs/specs/`](docs/specs/), and the research behind every choice, with sources, is in [`docs/research/`](docs/research/).
 
 Known limitations: the live routing eval is a single run of 32 held-out prompts, so expect some variance. `research` routes least reliably (1 of 3). Details are in `docs/research/research-claude-code-facts.md`.
 

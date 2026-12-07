@@ -391,15 +391,17 @@ class _Wrapper(NamedTuple):
     arg_flags: str = ""  # short options that take a value (-u root, or glued -uroot)
     arg_longs: frozenset[str] = frozenset()  # long options that take a separate value (--user root)
     positional: int = 0  # leading operands before the command (timeout DURATION)
+    chdir: frozenset[str] = frozenset()  # options that run the command in another directory (-C, --chdir)
 
 
 # Commands that run another command. `eval a b` runs `a b`: treating it as a wrapper finds the command
 # without re-parsing plain words.
 _WRAPPERS: dict[str, _Wrapper] = {
     "sudo": _Wrapper("ugChprtUDRT", frozenset({"--user", "--group", "--close-from", "--host", "--prompt", "--role",
-                                               "--type", "--other-user", "--chdir", "--chroot", "--command-timeout"})),
+                                               "--type", "--other-user", "--chdir", "--chroot", "--command-timeout"}),
+                     chdir=frozenset({"-D", "--chdir", "-R", "--chroot"})),
     "doas": _Wrapper("uC"),
-    "env": _Wrapper("uCPS", frozenset({"--unset", "--chdir", "--split-string"})),
+    "env": _Wrapper("uCPS", frozenset({"--unset", "--chdir", "--split-string"}), chdir=frozenset({"-C", "--chdir"})),
     "timeout": _Wrapper("sk", frozenset({"--signal", "--kill-after"}), positional=1),
     "nice": _Wrapper("n", frozenset({"--adjustment"})),
     "nohup": _Wrapper(),
@@ -407,27 +409,34 @@ _WRAPPERS: dict[str, _Wrapper] = {
     "builtin": _Wrapper(),
     "exec": _Wrapper("a"),
     "time": _Wrapper("fo", frozenset({"--format", "--output"})),
-    "xargs": _Wrapper("InPLdsEa", frozenset({"--max-args", "--max-procs", "--max-lines", "--delimiter", "--max-chars",
-                                             "--eof", "--arg-file", "--replace"})),
+    # BSD xargs (macOS `man xargs`): -E -I -J -L -n -P -R -S -s take a value. GNU findutils adds -a -d and the long
+    # forms; GNU's --eof, --replace and --max-lines take an optional `=value` only, so they never take the next word.
+    "xargs": _Wrapper("adEIJLnPRSs", frozenset({"--max-args", "--max-procs", "--delimiter", "--max-chars",
+                                                "--arg-file", "--process-slot-var"})),
     "stdbuf": _Wrapper("ioe", frozenset({"--input", "--output", "--error"})),
     "eval": _Wrapper(),
 }
 _SYNTAX = re.compile(r"[\s|&;()<>$`'\"\\]")
 
 
-def _skip_options(words: list[str], i: int, spec: _Wrapper) -> int:
-    """Index after the wrapper's options (and their values) and leading operands."""
+def _skip_options(words: list[str], i: int, spec: _Wrapper, used: list[str] | None = None) -> int:
+    """Index after the wrapper's options (and their values) and leading operands. `used` collects the options
+    seen (`--long`, or `-x` for each short letter)."""
     while i < len(words):
         word = words[i]
         if word == "--":
             i += 1
             break
         if word.startswith("--"):
+            if used is not None:
+                used.append(word.partition("=")[0])
             i += 2 if "=" not in word and word in spec.arg_longs else 1
             continue
         if word.startswith("-") and len(word) > 1:
             i += 1
             for pos, flag in enumerate(word[1:], start=2):
+                if used is not None:
+                    used.append("-" + flag)
                 if flag in spec.arg_flags:
                     i += pos == len(word)  # the value is the next word unless it is glued on (-uroot)
                     break
@@ -451,6 +460,33 @@ def wrapper_prefix(words: list[str]) -> int:
         else:
             break
     return i
+
+
+def _wrapper_chain(words: list[str]) -> Iterator[tuple[str, list[str]]]:
+    """(wrapper name, options it was given) for each leading wrapper (`sudo -u x env -C d npm i`)."""
+    i = 0
+    while i < len(words):
+        word = words[i]
+        wrapper = word.rpartition("/")[2].lower()
+        spec = _WRAPPERS.get(wrapper)
+        if is_assignment(word):
+            i += 1
+        elif spec is not None:
+            used: list[str] = []
+            i = _skip_options(words, i + 1, spec, used)
+            yield wrapper, used
+        else:
+            return
+
+
+def wrapper_changes_directory(words: list[str]) -> bool:
+    """A leading wrapper runs the command elsewhere (`env -C dir`, `sudo -D dir`, `sudo --chdir=dir`)."""
+    return any(_WRAPPERS[name].chdir.intersection(used) for name, used in _wrapper_chain(words))
+
+
+def wrapped_by(words: list[str], wrapper: str) -> bool:
+    """`wrapper` is among the leading wrappers (`cat list | sudo xargs npm i`)."""
+    return any(name == wrapper for name, _ in _wrapper_chain(words))
 
 
 def strip_wrappers(words: list[str]) -> list[str]:

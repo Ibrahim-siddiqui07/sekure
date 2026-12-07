@@ -13,7 +13,7 @@ from .redos_probe import DETECTORS, LIMIT_S, SIZE, adversarial
 
 ROOT = Path(__file__).parents[2]
 PROBE = Path(__file__).with_name("redos_probe.py")
-PARSING = ["bash_rules.check", "ask_rules.check_bash", "shellparse.commands"]
+PARSING = ["bash_rules.check", "ask_rules.check_bash", "shellparse.commands", "pkg_parse.parse"]
 
 
 def measure(mode: str, detector: str) -> dict[str, float]:

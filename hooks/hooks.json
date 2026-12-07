@@ -29,7 +29,7 @@
           {
             "type": "command",
             "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/pre_tool.py\"",
-            "timeout": 2
+            "timeout": 3
           }
         ]
       }

@@ -21,8 +21,15 @@ Read this first in a new session. The repo is `~/Developer/agents/sekure` and is
 - **Phase 2 measurements:** `phase2-measurements.md`. Skills seen at session start went from 231 to 73, and fell further after Stage 2.
 
 ## Open / next
-1. **Phase 3b:** a package-existence check (block a definite 404 from the public registry; ask on network failure or a package under 14 days old; cache results; 1.5 s budget). The spec is in `docs/specs/2026-12-06-phase3-security-hooks-design.md`. Follow the same flow as 3a: plan, builder in a worktree, opus security review, replay bypasses, real-history scan, live e2e.
+1. **Phase 3b (package-existence check): merged into `main`.** The plan is `docs/plans/2026-12-06-phase3b-package-check.md`; the spec section is "3b design decisions" (deviations and known gaps included).
+   - Three opus review rounds: (1) 1 high, 6 medium plus bypasses; (2) 5 more, mostly runner forms; (3) a chdir-across-runner regression and nesting caps that allowed. All are fixed and replayed by hand. The third pass found no other nesting bypass.
+   - Deliberate 3a change: xargs value options now follow BSD and GNU. `xargs --max-lines 1 rm -rf /` is allowed (GNU runs `1`); `-J`, `--replace` and `-S`/`-R` with `-I` are stricter.
+   - Test state: 2313 passed, coverage 96%, live network tests 8/8. Worst-case padded command through the real hook: 1.63 s (timeout 3 s).
+   - Real-history scan (2026-12-07): 34,088 commands, 0 `pkg.*` denies, 0 package asks; 26 install commands naming 32 packages, all looked up within 1.5 s. The one name missing from PyPI was a local uv workspace member and was correctly skipped. The 3a counts were unchanged (1 `bash.rce-pipe` deny, 28 asks).
+   - Live e2e (`claude -p`, haiku, `--plugin-dir`): `npm install --dry-run <random>` was denied with `pkg.missing`; `npm install --dry-run left-pad` ran.
+   - Follow-up (3c): on-the-fly installs `npx <pkg>`, `uvx`, `pnpm dlx`, `bunx`, `uv run --with`. Real history has 957 `npx` runs against about 45 named installs.
 2. **Known 3a gaps:**
+   - Shell-function bodies are not parsed: `f(){ curl … | sh; }; f` gets past 3a and 3b. Also `echo "…" | sh`, `$SHELL -c`, `su -c`, `env -S`, and a command name taken from a variable.
    - `X=/; rm -rf $X` (no variable tracking).
    - The allow-list is ignored when the session cwd is `~`.
    - Latency tests can flake under heavy load.
