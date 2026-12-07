@@ -3,7 +3,7 @@ import pytest
 
 from sekure.security import pkg_parse, shellparse
 
-from .corpus_pkg import CASES, NO_REQUEST, VALUED_OPTION_PREFIXES
+from .corpus_pkg import CASES, FLAGS_THAT_ADD_DOUBT, NO_REQUEST, RUNNER_PREFIXES, VALUED_OPTION_PREFIXES
 
 
 def summary(requests):
@@ -34,7 +34,11 @@ def test_value_of_a_valued_option_is_never_a_package(key, prefix, option):
     requests = pkg_parse.parse(f"{prefix} {option} ghostval realpkg")
     assert requests, f"{key} {option}"
     names = [n for r in requests for n in r.names]
-    assert "ghostval" not in names and names in (["realpkg"], []), (key, option, names)
+    table = pkg_parse.OPTIONS[key]
+    if option.lstrip("-") in table.specs or table.aliases.get(option.lstrip("-")) in table.specs:
+        assert names == ["realpkg", "ghostval"], (key, option, names)  # the value is a package too
+    else:
+        assert "ghostval" not in names and names in (["realpkg"], []), (key, option, names)
 
 
 @pytest.mark.parametrize("key", sorted(pkg_parse.OPTIONS))
@@ -48,8 +52,35 @@ def test_option_tables_do_not_overlap(key):
 def test_every_flag_keeps_the_parse_confident(key, prefix):
     table = pkg_parse.OPTIONS[key]
     for flag in sorted(table.flags):
+        if (key, flag) in FLAGS_THAT_ADD_DOUBT:
+            continue
         (request,) = pkg_parse.parse(f"{prefix} --{flag} realpkg")
         assert request.names == ("realpkg",) and request.confident, (key, flag)
+
+
+def runner_options():
+    for key, prefix in RUNNER_PREFIXES.items():
+        table = pkg_parse.OPTIONS[key]
+        for opt in sorted(table.valued):
+            yield key, prefix, f"--{opt}", True
+        for short in sorted(table.short_valued):
+            yield key, prefix, f"-{short}", True
+        for opt in sorted(table.flags):
+            yield key, prefix, f"--{opt}", False
+
+
+@pytest.mark.parametrize("key,prefix,option,valued", list(runner_options()))
+def test_runner_options_end_before_the_command(key, prefix, option, valued):
+    value = " ghostval" if valued else ""
+    requests = pkg_parse.parse(f"{prefix} {option}{value} pip install realpkg")
+    if option in ("--call", "-c") and key == "npm-exec" or option == "--shell-mode":
+        return  # the value is a shell string, or the words are one; doubt is all we can say
+    (request,) = requests
+    assert request.names == ("realpkg",), (key, option)
+    table = pkg_parse.OPTIONS[key]
+    name = table.aliases.get(option.lstrip("-"), option.lstrip("-"))
+    expect_doubt = name in table.dirs or name in table.opaque or (key, name) in FLAGS_THAT_ADD_DOUBT
+    assert request.confident is not expect_doubt, (key, option, request.doubt)
 
 
 def test_reason_for_doubt_names_the_option():

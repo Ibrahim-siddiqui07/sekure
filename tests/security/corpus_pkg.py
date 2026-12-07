@@ -14,6 +14,11 @@ NO_REQUEST = [
     "npm help install", "pip install", "pip3 install --upgrade", "yarn global list", "yarn workspace app run add",
     "npm --version", "pnpm --filter app build", "$NPM install foo", "python3 -m venv .venv",
     "pip install --group dev", "pip install -foo", "npm install --save-dev", "uv pip install", "poetry --version",
+    # runners around a non-install, install-ci-test (takes no names), tool commands that are not installs
+    "npm cit", "npm install-ci-test", "npm sit", "uv run pytest", "poetry run pytest -x", "pnpm exec eslint .",
+    "npm exec -- eslint .", "npx --no -- eslint", "corepack enable", "corepack use pnpm@9", "pipenv run python x.py",
+    "uv tool run foo", "uv tool list", "pipx run foo", "pipx list", "xargs npm run build", "uv run", "corepack",
+    "uv tool install", "pipx install",
 ]
 
 # (command, [(ecosystem, tool, names, unverifiable count, confident), ...])
@@ -23,6 +28,55 @@ CASES = [
     ("npm i lodash express", [("npm", "npm", ("lodash", "express"), 0, True)]),
     ("npm add react@18.2.0", [("npm", "npm", ("react",), 0, True)]),
     ("npm isntall foo", [("npm", "npm", ("foo",), 0, True)]),
+    ("npm it foo", [("npm", "npm", ("foo",), 0, True)]),
+    ("npm install-test foo", [("npm", "npm", ("foo",), 0, True)]),
+    # bun add --analyze: the arguments are source files whose imports get installed
+    ("bun add --analyze src/index.ts", [("npm", "bun", (), 1, True)]),
+    ("bun add -a index.ts lodash", [("npm", "bun", (), 1, True)]),
+    # names fed by xargs cannot be seen
+    ("cat list | xargs npm install", [("npm", "npm", (), 1, True)]),
+    ("xargs -n1 pip install < reqs.txt", [("pypi", "pip", (), 1, True)]),
+    ("echo foo | xargs npm i bar", [("npm", "npm", ("bar",), 1, True)]),
+    ("echo foo | sudo xargs -0 npm i", [("npm", "npm", (), 1, True)]),
+    # runners: the command they run is parsed as usual; options they do not know make it non-confident
+    ("uv run npm i foo", [("npm", "npm", ("foo",), 0, True)]),
+    ("uv run --with x -- pip install foo", [("pypi", "pip", ("foo",), 0, True)]),
+    ("uv run --frozen -m pip install foo", [("pypi", "pip", ("foo",), 0, True)]),
+    ("uv run --directory d pip install foo", [("pypi", "pip", ("foo",), 0, False)]),
+    ("uv --project p run pip install foo", [("pypi", "pip", ("foo",), 0, False)]),
+    ("uv run --frobnicate pip install foo", [("pypi", "pip", ("foo",), 0, False)]),
+    ("poetry run pip install foo", [("pypi", "pip", ("foo",), 0, True)]),
+    ("poetry run python -m pip install foo", [("pypi", "pip", ("foo",), 0, True)]),
+    ("poetry run -C d pip install foo", [("pypi", "pip", ("foo",), 0, False)]),
+    ("npm exec -- npm i foo", [("npm", "npm", ("foo",), 0, True)]),
+    ("npm exec --yes -- pnpm add foo", [("npm", "pnpm", ("foo",), 0, True)]),
+    ("npm exec --package=x -- npm i foo", [("npm", "npm", ("foo",), 0, False)]),
+    ("npm exec -w app -- npm i foo", [("npm", "npm", ("foo",), 0, False)]),
+    ("npx --no -- npm i foo", [("npm", "npm", ("foo",), 0, True)]),
+    ("npx -y yarn add foo", [("npm", "yarn", ("foo",), 0, True)]),
+    ("npx -p x npm i foo", [("npm", "npm", ("foo",), 0, False)]),
+    ("pnpm exec npm i foo", [("npm", "npm", ("foo",), 0, True)]),
+    ("pnpm exec -C d npm i foo", [("npm", "npm", ("foo",), 0, False)]),
+    ("pnpm -r exec pip install foo", [("pypi", "pip", ("foo",), 0, False)]),
+    ("pnpm exec --frob npm i foo", [("npm", "npm", ("foo",), 0, False)]),
+    ("corepack pnpm add foo", [("npm", "pnpm", ("foo",), 0, True)]),
+    ("corepack yarn@1.22.22 add foo", [("npm", "yarn", ("foo",), 0, True)]),
+    ("pipenv run pip install foo", [("pypi", "pip", ("foo",), 0, True)]),
+    ("pipenv --python 3.12 run --system pip install foo", [("pypi", "pip", ("foo",), 0, True)]),
+    ("pipenv run --frob pip install foo", [("pypi", "pip", ("foo",), 0, False)]),
+    ("uv run poetry run npx --no -- npm i foo", [("npm", "npm", ("foo",), 0, True)]),
+    # pipx install and uv tool install (PyPI)
+    ("pipx install foo", [("pypi", "pipx", ("foo",), 0, True)]),
+    ("pipx install foo Bar_Baz", [("pypi", "pipx", ("foo", "bar-baz"), 0, True)]),
+    ("pipx install --preinstall bar --python 3.12 foo", [("pypi", "pipx", ("foo", "bar"), 0, True)]),
+    ("pipx install -e .", [("pypi", "pipx", (), 1, True)]),
+    ("pipx install --pip-args='--index-url https://x' foo", [("pypi", "pipx", ("foo",), 0, False)]),
+    ("pipx install --frob foo", [("pypi", "pipx", ("foo",), 0, False)]),
+    ("uv tool install foo", [("pypi", "uv", ("foo",), 0, True)]),
+    ("uv tool install --with bar -w baz,qux foo", [("pypi", "uv", ("foo", "bar", "baz", "qux"), 0, True)]),
+    ("uv tool install --with-requirements r.txt foo", [("pypi", "uv", ("foo",), 1, True)]),
+    ("uv tool install -e ./tool", [("pypi", "uv", (), 1, True)]),
+    ("uv tool install --frob foo", [("pypi", "uv", ("foo",), 0, False)]),
     ("npm insta foo", [("npm", "npm", ("foo",), 0, True)]),
     ("npm in foo@latest", [("npm", "npm", ("foo",), 0, True)]),
     ("npm i @types/node", [("npm", "npm", ("@types/node",), 0, True)]),
@@ -195,5 +249,11 @@ CASES = [
 # `<tool> <sub> --opt GHOSTVAL pkg`: the value of every value-taking option is never looked up as a package.
 VALUED_OPTION_PREFIXES = {
     "npm": "npm install", "pnpm": "pnpm add", "yarn": "yarn add", "bun": "bun add", "pip": "pip install",
-    "uv": "uv add", "uv-pip": "uv pip install", "poetry": "poetry add",
+    "uv": "uv add", "uv-pip": "uv pip install", "poetry": "poetry add", "uv-tool": "uv tool install",
+    "pipx": "pipx install",
 }
+# The command a runner runs follows its options: `<runner> <option> [value] pip install realpkg`.
+RUNNER_PREFIXES = {"uv-run": "uv run", "npm-exec": "npm exec", "pnpm-exec": "pnpm exec", "pipenv": "pipenv run"}
+FLAGS_THAT_ADD_DOUBT = {("bun", "analyze"), ("pnpm-exec", "shell-mode"), ("pnpm-exec", "recursive"),
+                        ("pnpm-exec", "workspace-root"), ("npm-exec", "workspaces"),
+                        ("npm-exec", "include-workspace-root")}

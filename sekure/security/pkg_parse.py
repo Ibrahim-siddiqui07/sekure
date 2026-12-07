@@ -31,6 +31,8 @@ class Options:
     unverifiable: frozenset[str] = frozenset()  # options whose value names packages we cannot check (-r, -e, -c)
     renames: Mapping[str, str] = field(default_factory=dict)  # long shorthands recorded under their real name
     npm_style: bool = False  # nopt rules: --no-<x> is a flag, a flag may be followed by true/false
+    specs: frozenset[str] = frozenset()  # options whose value is another package to check (`uv tool install --with`)
+    opaque: frozenset[str] = frozenset()  # options that change what runs in ways we cannot see (`--pip-args`)
 
 
 @dataclass(frozen=True)
@@ -137,7 +139,7 @@ BUN = Options(
         no-verify ignore-scripts trust global save-text-lockfile lockfile-only help dev optional peer exact analyze
         only-missing
     """),
-    short_valued="c", short_flags="ypfghdEa", aliases={"c": "config"}, dirs=_set("cwd"),
+    short_valued="c", short_flags="ypfghdEa", aliases={"c": "config", "a": "analyze"}, dirs=_set("cwd"),
 )
 
 # pip 26.2: `pip install --help` (install options plus the general options pip accepts anywhere).
@@ -221,12 +223,81 @@ POETRY = Options(
     aliases={"G": "group", "E": "extras", "P": "project", "C": "directory"}, dirs=_set("project directory"),
 )
 
+# uv 0.13: `uv tool install --help`.
+UV_TOOL = Options(
+    _set(_UV_COMMON_VALUED + """
+        with with-requirements with-editable with-executables-from constraints overrides excludes build-constraints
+        python-platform torch-backend no-build-package no-binary-package
+    """),
+    _set(_UV_COMMON_FLAGS + "editable force lfs no-build no-binary"),
+    short_valued="wcbPCpif", short_flags="eUnqvh",
+    aliases={**_UV_ALIASES, "w": "with", "c": "constraints", "b": "build-constraints", "e": "editable"},
+    dirs=_set("directory project"), unverifiable=_set("with-requirements with-editable"),
+    specs=_set("with with-executables-from"),
+)
+
+# pipx 1.19: `pipx install --help`.
+PIPX = Options(
+    _set("include-resources-from upgrade-strategy suffix python fetch-python preinstall app lock index-url pip-args "
+         "cooldown backend output"),
+    _set("help quiet verbose skip-maintenance global include-deps force upgrade fetch-missing-python "
+         "system-site-packages editable"),
+    short_valued="i", short_flags="hqvfUe", aliases={"i": "index-url", "e": "editable"},
+    unverifiable=_set("lock"), specs=_set("preinstall"), opaque=_set("pip-args"),
+)
+
+# ----- runners: the command they run is parsed as usual -----
+
+# uv 0.13: `uv run --help`.
+UV_RUN = Options(
+    _set(_UV_COMMON_VALUED + """
+        extra no-extra group no-group only-group no-editable-package env-file with with-editable with-requirements
+        package python-platform no-build-package no-binary-package
+    """),
+    _set(_UV_COMMON_FLAGS + """
+        all-extras no-dev only-dev no-default-groups all-groups module no-editable exact no-env-file isolated active
+        no-sync locked frozen script gui-script all-packages no-project no-build no-binary
+    """),
+    short_valued="wPCpif", short_flags="msUnqvh",
+    aliases={**_UV_ALIASES, "w": "with", "m": "module", "s": "script"},
+    dirs=_set("directory project"),
+)
+
+# npm 11: `npm exec --help` (npx takes the same options).
+NPM_EXEC = Options(
+    _set("package call workspace allow-scripts"),
+    _set("yes no workspaces include-workspace-root strict-allow-scripts dangerously-allow-all-scripts"),
+    short_valued="cwp", short_flags="y", aliases={"c": "call", "w": "workspace", "p": "package", "y": "yes"},
+    dirs=_set("workspace workspaces include-workspace-root"), opaque=_set("package call"), npm_style=True,
+)
+
+# pnpm 11: `pnpm help exec` (accepted before `exec` too: `pnpm -r exec`).
+PNPM_EXEC = Options(
+    _set("dir loglevel resume-from filter filter-prod changed-files-ignore-pattern test-pattern"),
+    _set("color no-color aggregate-output help no-reporter-hide-prefix parallel recursive report-summary shell-mode "
+         "stream use-stderr workspace-root yes fail-if-no-match"),
+    short_valued="CF", short_flags="hrcwy",
+    aliases={"C": "dir", "F": "filter", "r": "recursive", "c": "shell-mode", "w": "workspace-root"},
+    dirs=_set("dir recursive workspace-root filter filter-prod"), opaque=_set("shell-mode"),
+)
+
+# pipenv 2026.12: `pipenv --help` and `pipenv run --help`.
+PIPENV = Options(
+    _set("pypi-mirror python"),
+    _set("help version where venv py envs rm bare man support verbose quiet clear site-packages no-site-packages "
+         "system"),
+    short_flags="hvq",
+)
+
 OPTIONS: dict[str, Options] = {
     "npm": NPM, "pnpm": PNPM, "yarn": YARN, "bun": BUN, "pip": PIP, "uv": UV_ADD, "uv-pip": UV_PIP,
-    "uv-global": UV_GLOBAL, "poetry": POETRY,
+    "uv-global": UV_GLOBAL, "poetry": POETRY, "uv-tool": UV_TOOL, "pipx": PIPX, "uv-run": UV_RUN,
+    "npm-exec": NPM_EXEC, "pnpm-exec": PNPM_EXEC, "pipenv": PIPENV,
 }
 
-_NPM_INSTALL = _set("install i in ins inst insta instal isnt isnta isntal isntall add")
+# npm 11 `lib/utils/cmd-list.js`: install and install-test with their aliases (ci and install-ci-test take no names).
+_NPM_INSTALL = _set("install i in ins inst insta instal isnt isnta isntal isntall add install-test it")
+_RUNNER_DEPTH = 4  # `uv run poetry run npx npm i x`
 _BOOL_WORDS = frozenset({"true", "false", "null"})
 _PIP_TOOL = re.compile(r"pip(?:3(?:\.[0-9]{1,2})?)?")
 _PYTHON_TOOL = re.compile(r"python(?:3(?:\.[0-9]{1,2})?)?")
@@ -269,6 +340,8 @@ def _record(scan: _Scan, opts: Options, name: str, value: str, written: str) -> 
         scan.doubt_once(f"`{written}` runs it in another directory")
     if name in opts.unverifiable:
         scan.unverifiable.append(f"{written} {value}".strip())
+    if name in opts.opaque:
+        scan.doubt_once(f"`{written}` changes what runs in a way that cannot be checked")
 
 
 def _long(scan: _Scan, opts: Options, args: list[str], i: int) -> int:
@@ -451,7 +524,11 @@ def _npm_family(tool: str, args: list[str]) -> tuple[_Scan, list[str]] | None:
         return None
     head = len(scan.positionals)
     _scan(rest, opts, scan)
-    return scan, scan.positionals[head:]
+    specs = scan.positionals[head:]
+    if tool == "bun" and specs and any(name == "analyze" for name, _ in scan.options):
+        scan.unverifiable.append(" ".join(["--analyze", *specs]))  # source files whose imports get installed
+        specs = []
+    return scan, specs
 
 
 def _python_pip_args(args: list[str]) -> list[str] | None:
@@ -492,7 +569,26 @@ def _uv(args: list[str]) -> tuple[_Scan, list[str]] | None:
         return scan, scan.positionals[1:]
     if scan.positionals == ["pip"]:
         return _pip(args[scan.end:], UV_PIP, scan)
+    if scan.positionals == ["tool"]:
+        rest = args[scan.end:]
+        _scan(rest, UV_TOOL, scan, stop=1)
+        if scan.positionals == ["tool", "install"]:
+            _scan(rest[scan.end:], UV_TOOL, scan)
+            return scan, scan.positionals[2:] + _spec_values(scan, UV_TOOL)
     return None
+
+
+def _spec_values(scan: _Scan, opts: Options) -> list[str]:
+    """Packages named by option values (`--with a,b`, `--preinstall x`)."""
+    return [part for name, value in scan.options if name in opts.specs for part in value.split(",") if part]
+
+
+def _pipx(args: list[str]) -> tuple[_Scan, list[str]] | None:
+    scan = _scan(args, PIPX, stop=1)
+    if scan.positionals != ["install"]:
+        return None
+    _scan(args[scan.end:], PIPX, scan)
+    return scan, scan.positionals[1:] + _spec_values(scan, PIPX)
 
 
 def _poetry(args: list[str]) -> tuple[_Scan, list[str]] | None:
@@ -503,7 +599,65 @@ def _poetry(args: list[str]) -> tuple[_Scan, list[str]] | None:
     return scan, scan.positionals[1:]
 
 
-def _request(argv: list[str]) -> InstallRequest | None:
+def _after(args: list[str], opts: Options, scan: _Scan) -> list[str]:
+    """The command a runner runs: its options (scanned into `scan`) end at the first word or at `--`."""
+    head = len(scan.positionals)
+    _scan(args, opts, scan, stop=1)
+    return args[scan.end - 1:] if len(scan.positionals) > head else args[scan.end + 1:]
+
+
+_RUNNER_VERB = {"uv": ("run", UV_GLOBAL, UV_RUN), "poetry": ("run", POETRY, POETRY),
+                "pipenv": ("run", PIPENV, PIPENV), "npm": ("exec", NPM, NPM_EXEC),
+                "pnpm": ("exec", PNPM_EXEC, PNPM_EXEC)}
+_COREPACK_TOOL = re.compile(r"(npm|pnpm|yarn)(?:@[^/\s]*)?")
+
+
+def _runner(argv: list[str]) -> tuple[list[str], str] | None:
+    """(the command run, doubt) when argv is a runner (`uv run`, `npx --no --`, `corepack pnpm`), else None."""
+    tool, args, scan = shellparse.name(argv), argv[1:], _Scan()
+    if tool in _RUNNER_VERB:
+        verb, outer, inner = _RUNNER_VERB[tool]
+        _scan(args, outer, scan, stop=1)
+        if scan.positionals != [verb]:
+            return None
+        command = _after(args[scan.end:], inner, scan)
+        if tool == "uv" and command:
+            if any(name == "module" for name, _ in scan.options):
+                command = ["python", "-m", *command]
+            if "/" not in command[0]:
+                command = [".venv/bin/" + command[0], *command[1:]]  # uv runs the project venv's tools
+    elif tool == "npx":
+        command = _after(args, NPM_EXEC, scan)
+    elif tool == "corepack" and args and _COREPACK_TOOL.fullmatch(args[0]):
+        command = [_COREPACK_TOOL.fullmatch(args[0]).group(1), *args[1:]]
+    else:
+        return None
+    if shellparse.wrapper_changes_directory(command):
+        scan.doubt_once("a wrapper runs it in another directory")
+    stripped = shellparse.strip_wrappers(command)
+    if any(shellparse.is_assignment(word) for word in command[: len(command) - len(stripped)]):
+        scan.doubt_once("the runner sets environment variables first")
+    return stripped, scan.doubt
+
+
+def _request(argv: list[str], fed: bool = False) -> InstallRequest | None:
+    """The install in argv, looking through runners. `fed`: xargs appends names we cannot see."""
+    doubt = ""
+    for _ in range(_RUNNER_DEPTH):
+        unwrapped = _runner(argv)
+        if unwrapped is None:
+            break
+        argv, why = unwrapped
+        doubt = doubt or why
+        if not argv:
+            return None
+    request = _install(argv, fed)
+    if request is not None and doubt and not request.doubt:
+        request = replace(request, doubt=doubt)
+    return request
+
+
+def _install(argv: list[str], fed: bool) -> InstallRequest | None:
     tool = shellparse.name(argv)
     args = argv[1:]
     found: tuple[_Scan, list[str]] | None = None
@@ -519,11 +673,13 @@ def _request(argv: list[str]) -> InstallRequest | None:
         found = _uv(args)
     elif tool == "poetry":
         found = _poetry(args)
+    elif tool == "pipx":
+        found = _pipx(args)
     if found is None:
         return None
     scan, specs = found
     names, bad = _classify(ecosystem, tool, specs)
-    unverifiable = scan.unverifiable + bad
+    unverifiable = scan.unverifiable + bad + (["(names from xargs)"] if fed else [])
     if not names and not unverifiable:
         return None  # a bare install: no new name
     return InstallRequest(ecosystem, tool, tuple(dict.fromkeys(names)), tuple(unverifiable), scan.doubt,
@@ -604,7 +760,7 @@ def _parse(command: str) -> list[InstallRequest]:
     for cmd in cmds:
         argv = cmd.argv
         if argv and argv[0] != shellparse.SUB:
-            request = _request(argv)
+            request = _request(argv, fed=shellparse.wrapped_by(cmd.words, "xargs"))
             if request is not None and not request.doubt and shellparse.wrapper_changes_directory(cmd.words):
                 request = replace(request, doubt="a wrapper runs it in another directory")
             if request is not None:

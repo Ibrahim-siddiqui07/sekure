@@ -460,24 +460,31 @@ def wrapper_prefix(words: list[str]) -> int:
     return i
 
 
-def wrapper_changes_directory(words: list[str]) -> bool:
-    """A leading wrapper runs the command elsewhere (`env -C dir`, `sudo -D dir`, `sudo --chdir=dir`)."""
-    if not words or ("=" not in words[0] and words[0].rpartition("/")[2].lower() not in _WRAPPERS):
-        return False
+def _wrapper_chain(words: list[str]) -> Iterator[tuple[str, list[str]]]:
+    """(wrapper name, options it was given) for each leading wrapper (`sudo -u x env -C d npm i`)."""
     i = 0
     while i < len(words):
         word = words[i]
-        spec = _WRAPPERS.get(word.rpartition("/")[2].lower())
+        wrapper = word.rpartition("/")[2].lower()
+        spec = _WRAPPERS.get(wrapper)
         if is_assignment(word):
             i += 1
         elif spec is not None:
             used: list[str] = []
             i = _skip_options(words, i + 1, spec, used)
-            if spec.chdir.intersection(used):
-                return True
+            yield wrapper, used
         else:
-            break
-    return False
+            return
+
+
+def wrapper_changes_directory(words: list[str]) -> bool:
+    """A leading wrapper runs the command elsewhere (`env -C dir`, `sudo -D dir`, `sudo --chdir=dir`)."""
+    return any(_WRAPPERS[name].chdir.intersection(used) for name, used in _wrapper_chain(words))
+
+
+def wrapped_by(words: list[str], wrapper: str) -> bool:
+    """`wrapper` is among the leading wrappers (`cat list | sudo xargs npm i`)."""
+    return any(name == wrapper for name, _ in _wrapper_chain(words))
 
 
 def strip_wrappers(words: list[str]) -> list[str]:
