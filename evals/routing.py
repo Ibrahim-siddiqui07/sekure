@@ -93,10 +93,12 @@ def make_fixture(directory: Path, hint: bool) -> Path:
     return directory
 
 
-def claude_runner(prompt: str, cwd: Path, model: str, raw_dir: Path | None = None) -> list[str]:
-    # --setting-sources project: the user's own enabled plugins stay out; only this plugin loads.
+def claude_runner(prompt: str, cwd: Path, model: str, raw_dir: Path | None = None, real_settings: bool = False) -> list[str]:
+    # By default --setting-sources project keeps the user's own plugins out; real_settings measures
+    # routing in the user's actual environment, where other plugins compete for the same requests.
+    isolation = [] if real_settings else ["--setting-sources", "project"]
     proc = subprocess.run(
-        ["claude", "-p", prompt, "--plugin-dir", str(ROOT), "--setting-sources", "project",
+        ["claude", "-p", prompt, "--plugin-dir", str(ROOT), *isolation,
          "--output-format", "stream-json", "--verbose", "--permission-mode", "plan", "--model", model],
         capture_output=True, text=True, timeout=LIVE_TIMEOUT_S, check=False, cwd=cwd, stdin=subprocess.DEVNULL,
     )
@@ -128,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--hint", choices=["on", "off"], default="on", help="live: per-prompt keyword hint")
     parser.add_argument("--jobs", type=int, default=4, help="live: parallel sessions")
     parser.add_argument("--fixture", type=Path, help="live: directory to create the fixture repo in")
+    parser.add_argument("--real-settings", action="store_true", help="live: load the user's own settings and plugins")
     parser.add_argument("--skills", default="", help="live: only cases whose expected skill is in this comma list")
     args = parser.parse_args(argv)
     cases = load_cases(args.dataset)
@@ -143,7 +146,7 @@ def main(argv: list[str] | None = None) -> int:
     selected = [c for c in cases if not wanted or c["skill"] in wanted]
     selected = selected[: args.limit] if args.limit else selected
     raw_dir = args.fixture.parent / f"{args.fixture.name}-raw"
-    result = score_live(selected, lambda prompt: claude_runner(prompt, fixture, args.model, raw_dir), jobs=args.jobs)
+    result = score_live(selected, lambda prompt: claude_runner(prompt, fixture, args.model, raw_dir, args.real_settings), jobs=args.jobs)
     print(json.dumps({"model": args.model, "hint": args.hint, **result}, indent=2))
     return 0
 
