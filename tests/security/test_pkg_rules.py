@@ -276,3 +276,12 @@ def test_a_config_failure_never_becomes_a_deny(project, registry, monkeypatch, m
     monkeypatch.setattr(registry_config.Registries, method, boom)
     registry.routes[NPM + "@a%2fghost"] = MISSING
     assert "pkg.missing" not in ids(check("npm i @a/ghost", project))
+
+
+def test_cache_written_behind_a_proxy_is_not_used_without_it(project, registry):
+    proxy = {"HTTPS_PROXY": "http://127.0.0.1:9"}
+    pkg_cache.Cache(project, NOW.timestamp(), proxy).put({("npm", "left-pad"): Lookup("missing")})
+    registry.routes[NPM + "left-pad"] = OLD
+    assert check("npm i left-pad", project) == []
+    assert registry.calls == [NPM + "left-pad"]
+    assert ids(check("npm i left-pad", project, proxy)) == ["pkg.missing"]

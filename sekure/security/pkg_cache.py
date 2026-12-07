@@ -7,10 +7,12 @@ through the confidence and login checks), every entry is validated on load, and 
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from datetime import datetime
 from pathlib import Path
+from typing import Mapping
 
 from .. import fsutil
 from . import allow
@@ -20,10 +22,18 @@ MAX_BYTES = 1024 * 1024
 MAX_ENTRIES = 2000
 TTL = {"old": 7 * 86400.0, "young": 3600.0, "missing": 3600.0}  # age only grows; new names may appear any minute
 _FUTURE_SLACK = 60.0
+# Settings that change what answers a lookup (a proxy or CA bundle can serve anything). Entries made under them
+# live in their own namespace, so one project's proxy cannot poison what another project reads.
+NETWORK_ENV = ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR",
+               "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
 
 
-def _key(key: tuple[str, str]) -> str:
-    return f"{key[0]}:{key[1]}"
+def namespace(env: Mapping[str, str]) -> str:
+    """'' when none of NETWORK_ENV is set, else a short hash of their values."""
+    values = [f"{key}={env.get(key) or ''}" for key in NETWORK_ENV]
+    if not any(env.get(key) for key in NETWORK_ENV):
+        return ""
+    return hashlib.sha256("\0".join(values).encode("utf-8", "surrogateescape")).hexdigest()[:12]
 
 
 def _valid(entry: object, now: float) -> bool:
@@ -43,9 +53,10 @@ def _valid(entry: object, now: float) -> bool:
 
 
 class Cache:
-    def __init__(self, cwd: Path, now: float) -> None:
+    def __init__(self, cwd: Path, now: float, env: Mapping[str, str] | None = None) -> None:
         self.cwd = Path(cwd)
         self.now = now
+        self.space = namespace(env or {})
         self.entries: dict[str, dict] = {}
         self.path = self._location(create=False)
         if self.path is not None:
@@ -80,15 +91,19 @@ class Cache:
         return {k: v for k, v in data["entries"].items()
                 if isinstance(k, str) and len(k) < 300 and _valid(v, self.now)}
 
+    def _key(self, key: tuple[str, str]) -> str:
+        plain = f"{key[0]}:{key[1]}"
+        return f"{self.space}|{plain}" if self.space else plain
+
     def get(self, key: tuple[str, str]) -> Lookup | None:
-        entry = self.entries.get(_key(key))
+        entry = self.entries.get(self._key(key))
         if entry is None or self.now - entry["at"] > TTL[entry["state"]]:
             return None
         return Lookup(entry["state"], created=entry.get("created", ""))
 
     def put(self, results: dict[tuple[str, str], Lookup]) -> None:
         """Store what the registries said; never raises (a cache that cannot be written is just slower)."""
-        fresh = {_key(k): {"state": v.state, "at": self.now, "created": v.created}
+        fresh = {self._key(k): {"state": v.state, "at": self.now, "created": v.created}
                  for k, v in results.items() if v.state in TTL}
         if not fresh:
             return

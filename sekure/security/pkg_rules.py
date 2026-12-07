@@ -82,7 +82,7 @@ def check(command: str, cwd: Path, env: Mapping[str, str] | None = None, budget_
             if not _asked(view.custom, request, name):
                 targets.setdefault((request.ecosystem, name), []).append(request)
     if targets:
-        cache = pkg_cache.Cache(cwd, now.timestamp())
+        cache = pkg_cache.Cache(cwd, now.timestamp(), env)
         results = {key: cache.get(key) for key in targets}
         pending = [key for key, found in results.items() if found is None]
         if pending:

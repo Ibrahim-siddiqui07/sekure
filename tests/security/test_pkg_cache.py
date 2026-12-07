@@ -161,3 +161,28 @@ def test_fifo_cache_file_does_not_block(project):
     (Path.home() / ".sekure").mkdir()
     os.mkfifo(cache_file())
     assert fetch(project, ("npm", "x")) is None
+
+
+# ---------- namespaced by the network path (proxy, CA bundle) ----------
+
+@pytest.mark.parametrize("var", pkg_cache.NETWORK_ENV)
+def test_entries_are_namespaced_by_proxy_and_ca_settings(project, var):
+    other = {var: "http://127.0.0.1:9"}
+    pkg_cache.Cache(project, T0, other).put({("npm", "left-pad"): Lookup("old", created="2016-03-14T21:10:30Z")})
+    assert fetch(project, ("npm", "left-pad")) is None  # a project's proxy cannot poison the plain namespace
+    assert pkg_cache.Cache(project, T0, other).get(("npm", "left-pad")).state == "old"
+    assert pkg_cache.Cache(project, T0, {var: "http://127.0.0.1:10"}).get(("npm", "left-pad")) is None
+
+
+def test_no_network_settings_means_the_plain_namespace(project):
+    pkg_cache.Cache(project, T0, {"PATH": "/bin", "HTTPS_PROXY": ""}).put({("npm", "a"): Lookup("missing")})
+    assert "npm:a" in json.loads(cache_file().read_text())["entries"]
+    store(project, {("npm", "b"): Lookup("missing")})
+    assert fetch(project, ("npm", "b")).state == "missing"
+
+
+def test_namespaced_key_format(project):
+    pkg_cache.Cache(project, T0, {"SSL_CERT_FILE": "/x.pem"}).put({("pypi", "a"): Lookup("missing")})
+    (key,) = json.loads(cache_file().read_text())["entries"]
+    space, _, rest = key.partition("|")
+    assert rest == "pypi:a" and len(space) == 12 and all(c in "0123456789abcdef" for c in space)
