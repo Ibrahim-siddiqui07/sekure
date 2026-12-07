@@ -391,15 +391,17 @@ class _Wrapper(NamedTuple):
     arg_flags: str = ""  # short options that take a value (-u root, or glued -uroot)
     arg_longs: frozenset[str] = frozenset()  # long options that take a separate value (--user root)
     positional: int = 0  # leading operands before the command (timeout DURATION)
+    chdir: frozenset[str] = frozenset()  # options that run the command in another directory (-C, --chdir)
 
 
 # Commands that run another command. `eval a b` runs `a b`: treating it as a wrapper finds the command
 # without re-parsing plain words.
 _WRAPPERS: dict[str, _Wrapper] = {
     "sudo": _Wrapper("ugChprtUDRT", frozenset({"--user", "--group", "--close-from", "--host", "--prompt", "--role",
-                                               "--type", "--other-user", "--chdir", "--chroot", "--command-timeout"})),
+                                               "--type", "--other-user", "--chdir", "--chroot", "--command-timeout"}),
+                     chdir=frozenset({"-D", "--chdir", "-R", "--chroot"})),
     "doas": _Wrapper("uC"),
-    "env": _Wrapper("uCPS", frozenset({"--unset", "--chdir", "--split-string"})),
+    "env": _Wrapper("uCPS", frozenset({"--unset", "--chdir", "--split-string"}), chdir=frozenset({"-C", "--chdir"})),
     "timeout": _Wrapper("sk", frozenset({"--signal", "--kill-after"}), positional=1),
     "nice": _Wrapper("n", frozenset({"--adjustment"})),
     "nohup": _Wrapper(),
@@ -415,19 +417,24 @@ _WRAPPERS: dict[str, _Wrapper] = {
 _SYNTAX = re.compile(r"[\s|&;()<>$`'\"\\]")
 
 
-def _skip_options(words: list[str], i: int, spec: _Wrapper) -> int:
-    """Index after the wrapper's options (and their values) and leading operands."""
+def _skip_options(words: list[str], i: int, spec: _Wrapper, used: list[str] | None = None) -> int:
+    """Index after the wrapper's options (and their values) and leading operands. `used` collects the options
+    seen (`--long`, or `-x` for each short letter)."""
     while i < len(words):
         word = words[i]
         if word == "--":
             i += 1
             break
         if word.startswith("--"):
+            if used is not None:
+                used.append(word.partition("=")[0])
             i += 2 if "=" not in word and word in spec.arg_longs else 1
             continue
         if word.startswith("-") and len(word) > 1:
             i += 1
             for pos, flag in enumerate(word[1:], start=2):
+                if used is not None:
+                    used.append("-" + flag)
                 if flag in spec.arg_flags:
                     i += pos == len(word)  # the value is the next word unless it is glued on (-uroot)
                     break
@@ -451,6 +458,26 @@ def wrapper_prefix(words: list[str]) -> int:
         else:
             break
     return i
+
+
+def wrapper_changes_directory(words: list[str]) -> bool:
+    """A leading wrapper runs the command elsewhere (`env -C dir`, `sudo -D dir`, `sudo --chdir=dir`)."""
+    if not words or ("=" not in words[0] and words[0].rpartition("/")[2].lower() not in _WRAPPERS):
+        return False
+    i = 0
+    while i < len(words):
+        word = words[i]
+        spec = _WRAPPERS.get(word.rpartition("/")[2].lower())
+        if is_assignment(word):
+            i += 1
+        elif spec is not None:
+            used: list[str] = []
+            i = _skip_options(words, i + 1, spec, used)
+            if spec.chdir.intersection(used):
+                return True
+        else:
+            break
+    return False
 
 
 def strip_wrappers(words: list[str]) -> list[str]:

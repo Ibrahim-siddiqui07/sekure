@@ -113,3 +113,17 @@ def test_pypi_normalization():
 def test_token_overflow_raises_too_complex():
     with pytest.raises(shellparse.TooComplex):
         pkg_parse.parse("npm i foo; " + "a;" * 9000)
+
+
+@pytest.mark.parametrize("command,expected", [
+    ("env -C d npm i x", True), ("env --chdir=d npm i x", True), ("sudo -D d ls", True), ("sudo --chdir d ls", True),
+    ("env -iC d ls", True), ("sudo -u root env -C d ls", True), ("env -u HOME ls", False), ("sudo -u root ls", False),
+    ("nice -n 5 ls", False), ("ls -C", False), ("timeout 5 env -C d ls", True),
+])
+def test_shellparse_reports_wrappers_that_change_directory(command, expected):
+    assert shellparse.wrapper_changes_directory(command.split()) is expected
+
+
+def test_wrapper_directory_change_is_the_doubt():
+    (request,) = pkg_parse.parse("env -C sub npm i foo")
+    assert "another directory" in request.doubt

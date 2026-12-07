@@ -8,7 +8,7 @@ registry name (path, URL, git, alias to something else, shell expansion) is repo
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Iterator, Mapping
 
 from . import shellparse
@@ -585,6 +585,8 @@ def _parse(command: str) -> list[InstallRequest]:
         argv = cmd.argv
         if argv and argv[0] != shellparse.SUB:
             request = _request(argv)
+            if request is not None and not request.doubt and shellparse.wrapper_changes_directory(cmd.words):
+                request = replace(request, doubt="a wrapper runs it in another directory")
             if request is not None:
                 found.append(request)
     if not found:
