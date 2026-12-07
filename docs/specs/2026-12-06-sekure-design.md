@@ -318,6 +318,18 @@ Tools: gitleaks (per edit), semgrep CE + bandit (single file), osv-scanner (depe
 - **Calibration protocol:** benchmark percentiles in the style of Alves et al. 2010, expert-labelled files, and monotonicity and size-invariance tests.
 - **Semantic slop goes to the agent review step:** reinvented helpers, semantic duplication, wrong-layer logic.
 
+#### Phase 4 v1 build decisions (2026-12-07)
+- **`sekure slop [paths…] [--diff BASE] [--json]`** is a thin orchestrator: it runs existing linters plus a small stdlib comment scanner, then scores. It does not reimplement linters.
+- **Increment 1 (Python):** `ruff check --isolated --select … --output-format json -- <paths>`. `--isolated` stops a repo's ruff config from silencing rules; `--` stops a path from becoming an option. Rules: error handling `BLE001 S110 E722 SIM105` (A); unused `F401 F841` (A), `ARG` (B); undefined names `F821` (A); stubs `PIE790` (A); commented-out code `ERA001` (B); debug output `T201` (A); footguns `B006 F403` (B); structure `PLR0913` (B) and `C901` (B, **cyclomatic**: ruff has no cognitive-complexity rule).
+- **Comment scanner (stdlib, Python and TS/JS):** elision and chat residue ("rest of the code unchanged", "Here's the updated…", "as an AI") is tier A; narrating comments (a comment whose words mostly restate the next statement's identifiers) are tier B. The narrating heuristic is unvalidated, which is why it is tier B.
+- **Increment 2 (TS/JS):** Biome, pinned in `deps.toml`, run with a Sekure-owned config via `--config-path` so a repo's `biome.json` cannot change the rules. Verified on the pinned version before parsing its JSON reporter.
+- **Missing tool → "not measured"** for its signals, never 0. Overall grade only from what ran, with the coverage listed.
+- **Score:** weighted findings per KLOC of logical lines (non-blank, non-comment). Tier A weight 1, tier B 0.5. Bands as `skills/slop` already publishes: A ≤2, B ≤5, C ≤10, D ≤20, E >20. Labelled **uncalibrated**. KLOC has a floor of 0.2 (200 lines) so a tiny file or diff cannot jump to E on one finding.
+- **`--diff BASE`:** findings only on changed lines (`git diff -U0 BASE`) plus untracked files (`git ls-files --others --exclude-standard`) counted as fully changed. Normalized by changed logical lines, same floor. This is the mode agents use after an edit.
+- **Excluded paths:** `.git`, `node_modules`, `.venv`/`venv`, `dist`, `build`, `__pycache__`, generated and minified files (`*.min.js`), lockfiles, anything git ignores.
+- **Tests:** determinism, monotonicity (one more finding never improves the grade), size invariance (a file concatenated with itself keeps its density), "not measured" when ruff is missing, and diff mode with untracked files.
+- **Deferred:** the benchmark calibration study, knip/vulture/jscpd, the 0–100 scale, and a PostToolUse slop warning.
+
 ### Phase 5: 4by1
 - **Seats:** Critic, Advocate and Independent are forked and blind to each other. The Judge (Opus) checks their claims against code and tests and returns a verdict with a confidence level.
 - **Hook-enforceable triggers:** irreversible commands, edits in critical paths, dependency or architecture-file changes.
