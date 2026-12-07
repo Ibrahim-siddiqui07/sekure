@@ -158,7 +158,7 @@ Each description follows the formula **"Use when <natural phrasings>. Not for <n
 | `verify` | done?, ship it, before claiming complete | inline (run the proving checks) | review |
 | `review` | review this, PR, diff | inline; forked on Opus for critical areas | done |
 | `security` | auth, input, secrets, secure? | inline; delegates to scanners when present (Phase 3) | review |
-| `slop` | slop score, clean up, deslop | inline; scanner arrives in Phase 4 (rubric-only until then, labelled as such) | review |
+| `slop` | slop score, clean up, deslop | inline; runs `sekure slop` (Phase 4), then a rubric review for semantic slop | review |
 | `perf` | slow, optimize, latency | measure → native fix → (opt-in) fast-anything | verify |
 | `browser` | test the page, check UI, screenshot | agent-browser CLI | verify |
 | `research` | research X, find out, compare | forked to scout (Haiku) | caller |
@@ -329,6 +329,18 @@ Tools: gitleaks (per edit), semgrep CE + bandit (single file), osv-scanner (depe
 - **Excluded paths:** `.git`, `node_modules`, `.venv`/`venv`, `dist`, `build`, `__pycache__`, generated and minified files (`*.min.js`), lockfiles, anything git ignores.
 - **Tests:** determinism, monotonicity (one more finding never improves the grade), size invariance (a file concatenated with itself keeps its density), "not measured" when ruff is missing, and diff mode with untracked files.
 - **Deferred:** the benchmark calibration study, knip/vulture/jscpd, the 0–100 scale, and a PostToolUse slop warning.
+- **As built (2026-12-07), deviations and additions:**
+  - **`SIM105` dropped.** It suggests a rewrite, fires on narrow intentional `except KeyError: pass`, and on a broad handler it double-counts `S110`.
+  - **One finding per (file, line, signal)**, at the highest tier: `except Exception: pass` is one error-handling finding, not two (`BLE001` + `S110`).
+  - **ruff flags:** `--no-cache` is required (otherwise ruff writes `.ruff_cache/` into the repo). `C901` threshold 15 via `--config 'lint.mccabe.max-complexity = 15'`, which works with `--isolated` (ruff's default is 10).
+  - **Context suppressions** (first dry run: 73 of 76 `ARG` findings were pytest fixtures; 41 `T201` were CLI output): `ARG` is not counted in test files; `T201`/`noConsole` are not counted in test files or scripts (a shebang or a `__main__` guard). Inline `noqa`/`biome-ignore` comments are honoured.
+  - **Biome 2.6.10, verified:** `--config-path` alone does not stop a nested `root: false` `biome.json` from changing rules when cwd is the repo. Biome therefore runs from a temp directory holding only Sekure's config (`sekure/slop/biome.json`, `"preset": "none"` since `recommended` is deprecated), on absolute paths; then neither the root nor a nested repo config applies. The `json` reporter is marked experimental, so the runner parses `--reporter=rdjson` (Reviewdog format, 1-based lines). Parse and file errors (`parse`, `fs/cantRead`) are ignored.
+  - **Biome mapping:** `noUselessCatch`, empty catch (`noEmptyBlockStatements`, kept only on a `catch` line because empty functions are often deliberate no-ops) → error-handling A; `noUnusedVariables`, `noUnusedImports` → unused-code A (an unused catch binding on the empty-catch line is dropped as a double count); `noUnusedFunctionParameters` → unused-argument B; `noConsole` → debug-output A; `noExcessiveCognitiveComplexity` (15) → complexity B; `noExplicitAny` → new signal type-escape B; `noShadow`, `noShadowRestrictedNames` → new signal shadowing B; `noVar`, `noDoubleEquals` → footgun B.
+  - **Narrating heuristic:** a one-line comment (not part of a comment block) with 2–6 content words, every one of which appears in the vocabulary of the statement it labels (identifiers split on case and `_`, plus words implied by its shape: `+= 1` → increment, `for` → loop). Comments with a reason word (because, must, avoid, todo…), pragmas, URLs or code characters are skipped.
+  - **Coverage:** a signal counts as measured when any tool for it ran; a missing tool is listed as not measured. With no Python files ruff is not needed (not "not measured"); likewise Biome.
+  - **Extra excludes:** `*.d.ts`, `*_pb2.py`, a `@generated`/`DO NOT EDIT` header, files over 1 MB, and JS with a line over 1,000 characters in its first five lines (minified). Symlinks are never followed.
+  - **`--fail-under GRADE`** exits 1 when the grade is worse; otherwise `sekure slop` exits 0 (2 on a usage error such as an invalid BASE).
+  - **v1 limitation:** `C901`, `PLR0913` and cognitive complexity anchor on the function's first line, so in `--diff` mode an edit inside a function body does not surface them.
 
 ### Phase 5: 4by1
 - **Seats:** Critic, Advocate and Independent are forked and blind to each other. The Judge (Opus) checks their claims against code and tests and returns a verdict with a confidence level.

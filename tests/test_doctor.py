@@ -44,7 +44,8 @@ def test_npm_and_uv_installs_are_pinned():
     for tool in doctor.load_registry().values():
         for step in tool.install:
             if step[0] in ("npm", "uv"):
-                assert any("==" in arg or ("@" in arg and not arg.startswith("@")) for arg in step[2:]), step
+                # `name@1.2.3` or a scoped `@scope/name@1.2.3`; a bare `@scope/name` is unpinned.
+                assert any("==" in arg or "@" in arg.lstrip("@") for arg in step[2:]), step
 
 
 def test_missing_tools_helper():
