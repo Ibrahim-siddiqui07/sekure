@@ -253,6 +253,12 @@ class Registries:
             yield "bunfig", home / ".bunfig.toml"
         for config in self._config_dirs(env):
             yield "bunfig", config / ".bunfig.toml"
+        # pnpm's global config (npmrc syntax): registry settings in `rc`, logins in `auth.ini`
+        pnpm_dirs = [config / "pnpm" for config in self._config_dirs(env)]
+        pnpm_dirs += [home / "Library" / "Preferences" / "pnpm" for home in self._homes()]
+        for directory in pnpm_dirs:
+            yield "npmrc", directory / "rc"
+            yield "npmrc", directory / "auth.ini"
         for key in ("npm_config_userconfig", "npm_config_globalconfig"):
             if env.get(key):
                 yield "npmrc", self._user_path(env[key])

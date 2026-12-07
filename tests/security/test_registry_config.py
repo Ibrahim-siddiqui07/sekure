@@ -500,3 +500,35 @@ def test_engine_never_check_errors_on_config(project, monkeypatch):
     (project / "pyproject.toml").write_text(BIGINT)
     decision = engine.evaluate_pre("Bash", {"command": "pip install ghost"}, project)
     assert decision.kind == "allow"  # custom: skipped, never a check-error deny
+
+
+PNPM_DIRS = [("Library/Preferences/pnpm", {}), (".config/pnpm", {}), ("xdg/pnpm", {"XDG_CONFIG_HOME": "XDG"})]
+
+
+@pytest.mark.parametrize("sub,env", PNPM_DIRS)
+@pytest.mark.parametrize("command", ["pnpm add foo", "npm i foo"])
+def test_pnpm_global_rc_sets_the_registry(project, sub, env, command):
+    env = {k: str(Path.home() / "xdg") for k in env}
+    directory = Path.home() / sub
+    directory.mkdir(parents=True)
+    assert not custom(command, project, env)
+    (directory / "rc").write_text(f"registry={PRIVATE}\n")
+    assert custom(command, project, env)
+
+
+@pytest.mark.parametrize("sub,env", PNPM_DIRS)
+def test_pnpm_auth_ini_counts_as_an_npm_login(project, sub, env):
+    env = {k: str(Path.home() / "xdg") for k in env}
+    directory = Path.home() / sub
+    directory.mkdir(parents=True)
+    assert not registry_config.npm_auth_configured(project, env)
+    (directory / "auth.ini").write_text("//registry.npmjs.org/:_authToken=abc\n")
+    assert registry_config.npm_auth_configured(project, env)
+
+
+def test_pnpm_scoped_registry_in_rc(project):
+    directory = Path.home() / ".config" / "pnpm"
+    directory.mkdir(parents=True)
+    (directory / "rc").write_text(f"@corp:registry={PRIVATE}\n")
+    assert custom("pnpm add @corp/x", project)
+    assert not custom("pnpm add other", project)
