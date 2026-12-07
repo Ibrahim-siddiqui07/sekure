@@ -1,4 +1,6 @@
 """pkg_parse: which install commands name which packages, and when the parse is confident enough to deny."""
+import shlex
+
 import pytest
 
 from sekure.security import pkg_parse, shellparse
@@ -199,3 +201,20 @@ def test_repeated_names_are_deduplicated_before_the_cap():
 def test_runner_options_are_kept_for_registry_checks():
     (request,) = pkg_parse.parse("npm --registry https://r.example exec -- npm i foo")
     assert ("registry", "https://r.example") in request.options
+
+
+CHDIR_WRAPPERS = ["env -C sub", "env --chdir=sub", "env --chdir sub", "sudo -D sub", "sudo --chdir=sub",
+                  "sudo -u bob env -C sub"]
+RUNNERS = ["npx --", "npx -y", "npm exec --", "npm x --", "pnpm exec", "corepack", "uv run", "uv run --",
+           "poetry run", "pipenv run", "uv run npx --no --"]
+
+
+@pytest.mark.parametrize("runner", RUNNERS + ["npx -c", "npm exec --call", "pnpm exec --shell-mode", "uv run bash -c"])
+@pytest.mark.parametrize("wrapper", CHDIR_WRAPPERS)
+def test_a_directory_change_before_a_runner_carries_across(wrapper, runner):
+    install = '"npm i internal-b"' if runner.endswith(("-c", "--call", "--shell-mode")) else "npm i internal-b"
+    (request,) = pkg_parse.parse(f"{wrapper} {runner} {install}")
+    assert request.names == ("internal-b",) and not request.confident, request
+    (plain,) = pkg_parse.parse(f"{runner} {install}")
+    assert plain.confident or runner.startswith("pipenv"), plain
+

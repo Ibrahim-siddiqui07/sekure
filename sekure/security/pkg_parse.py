@@ -728,7 +728,8 @@ def _commands(text: str, depth: int, seen: _Seen, via: _Via = _DIRECT,
         if ran is None:
             continue
         command, code, scan = ran
-        inner = _Via(via.doubt or scan.doubt, via.options + tuple(scan.options),
+        moved = "a wrapper runs it in another directory" if shellparse.wrapper_changes_directory(cmd.words) else ""
+        inner = _Via(via.doubt or scan.doubt or moved, via.options + tuple(scan.options),
                      via.assignments + _prefix_assignments(cmd), via.fed or shellparse.wrapped_by(cmd.words, "xargs"))
         if code is not None:
             if depth < shellparse.MAX_DEPTH:

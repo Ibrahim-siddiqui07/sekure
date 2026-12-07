@@ -299,3 +299,14 @@ def test_uv_env_file_makes_uv_run_installs_custom(project, registry):
     assert check("uv run pip install ghost", project, {"UV_ENV_FILE": ".env"}) == []
     assert check("UV_ENV_FILE=.env uv run pip install ghost", project) == []
     assert ids(check("pip install ghost", project, {"UV_ENV_FILE": ".env"})) == ["pkg.missing"]
+
+
+@pytest.mark.parametrize("command", ["env -C sub npx -- npm i internal-b", "env -C sub uv run npm i internal-b",
+                                     "sudo -D sub npm exec -- npm i internal-b",
+                                     "env -C sub corepack pnpm add internal-b"])
+def test_runner_in_another_directory_asks_on_a_404(project, registry, command):
+    (project / "sub").mkdir()
+    (project / "sub" / ".npmrc").write_text("registry=https://npm.corp.example/\n")
+    registry.routes[NPM + "internal-b"] = MISSING
+    assert "pkg.missing" not in ids(check(command, project))
+
