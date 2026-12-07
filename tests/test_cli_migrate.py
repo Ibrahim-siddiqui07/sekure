@@ -10,7 +10,7 @@ from tests.migrate_fixtures import CFG, make_home, snapshot
 def fake(tmp_path, monkeypatch):
     home = make_home(tmp_path)
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(migrate, "load_config", lambda: CFG)
+    monkeypatch.setattr(migrate, "load_config", lambda stage="1": CFG)
     return home
 
 

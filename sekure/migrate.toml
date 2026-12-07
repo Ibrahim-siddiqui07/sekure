@@ -9,3 +9,9 @@ library_skills = ["api-security-testing", "application-security-testing", "ci-se
                   "find-security-vulnerabilities-in-code", "fix-security-vulnerabilities-with-strix",
                   "managed-pentesting-with-strix", "owasp-top-10-testing", "penetration-testing-with-strix",
                   "web-app-penetration-testing"]
+
+[stage2]
+# Decided 2026-12-06 from measurements (docs/research/phase2-measurements.md):
+# superpowers fired 0 times in 32 real sessions (Sekure's `plan` skill now covers its planning workflow);
+# context-mode appends its rules into project CLAUDE.md files without asking.
+disable_plugins = ["superpowers", "context-mode"]

@@ -143,13 +143,13 @@ def _backups_root() -> Path:
     return paths.sekure_home() / "backups"
 
 
-def cmd_migrate_plan(_: argparse.Namespace) -> int:
-    print(migrate.render_plan(migrate.build_plan(Path.home(), migrate.load_config())))
+def cmd_migrate_plan(args: argparse.Namespace) -> int:
+    print(migrate.render_plan(migrate.build_plan(Path.home(), migrate.load_config(args.stage))))
     return 0
 
 
 def cmd_migrate_apply(args: argparse.Namespace) -> int:
-    plan = migrate.build_plan(Path.home(), migrate.load_config())
+    plan = migrate.build_plan(Path.home(), migrate.load_config(args.stage))
     backup_id = migrate.apply_plan(plan, Path.home(), _backups_root(), args.plan_hash)
     print(f"applied; backup {backup_id}")
     print(f"undo with: sekure migrate restore {backup_id}")
@@ -189,9 +189,12 @@ def cmd_skills_disable(args: argparse.Namespace) -> int:
 def _add_migrate(sub: argparse._SubParsersAction) -> None:
     migrate_p = sub.add_parser("migrate", help="staged, reversible move off overlapping plugins")
     actions = migrate_p.add_subparsers(dest="migrate_cmd", required=True)
-    actions.add_parser("plan", help="show every change (read-only)").set_defaults(fn=cmd_migrate_plan)
+    plan_p = actions.add_parser("plan", help="show every change (read-only)")
+    plan_p.add_argument("--stage", default="1", help="migration stage from migrate.toml (default 1)")
+    plan_p.set_defaults(fn=cmd_migrate_plan)
     apply_p = actions.add_parser("apply", help="back up, then apply the plan")
     apply_p.add_argument("--plan-hash", required=True, help="hash printed by `sekure migrate plan`")
+    apply_p.add_argument("--stage", default="1", help="must match the stage that was planned")
     apply_p.set_defaults(fn=cmd_migrate_apply)
     restore_p = actions.add_parser("restore", help="undo an apply from its backup")
     restore_p.add_argument("id")

@@ -30,9 +30,12 @@ class Plan:
     cfg: dict | None = field(default=None, compare=False, repr=False)
 
 
-def load_config() -> dict:
-    text = (paths.package_dir() / "migrate.toml").read_text(encoding="utf-8")
-    return tomllib.loads(text)["stage1"]
+def load_config(stage: str = "1") -> dict:
+    data = tomllib.loads((paths.package_dir() / "migrate.toml").read_text(encoding="utf-8"))
+    key = f"stage{stage}"
+    if key not in data:
+        raise MigrateError(f"unknown stage '{stage}' (available: {', '.join(sorted(data))})")
+    return data[key]
 
 
 def claude_dir() -> Path:
@@ -121,13 +124,14 @@ def build_plan(home: Path, cfg: dict) -> Plan:
     disable = set(cfg["disable_plugins"])
     moves: list[tuple[Path, str]] = []
     rules_tokens = 0
-    rules = claude / cfg["archive_rules_dir"]
-    if rules.is_symlink():
+    rules_dir = cfg.get("archive_rules_dir")
+    rules = claude / rules_dir if rules_dir else None
+    if rules is not None and rules.is_symlink():
         raise MigrateError(f"{rules} is a symlink; refusing to archive it")
-    if rules.is_dir():
+    if rules is not None and rules.is_dir():
         moves.append((rules, "rules"))
         rules_tokens = _rules_tokens(rules)
-    for name in cfg["library_skills"]:
+    for name in cfg.get("library_skills", []):
         entry = claude / "skills" / name
         if entry.is_symlink() or entry.exists():
             moves.append((entry, f"library/{name}"))
