@@ -21,8 +21,14 @@ Read this first in a new session. The repo is `~/Developer/agents/sekure` and is
 - **Phase 2 measurements:** `phase2-measurements.md`. Skills seen at session start went from 231 to 73, and fell further after Stage 2.
 
 ## Open / next
-1. **Phase 3b:** a package-existence check (block a definite 404 from the public registry; ask on network failure or a package under 14 days old; cache results; 1.5 s budget). The spec is in `docs/specs/2026-12-06-phase3-security-hooks-design.md`. Follow the same flow as 3a: plan, builder in a worktree, opus security review, replay bypasses, real-history scan, live e2e.
+1. **Phase 3b (package-existence check): built and reviewed, NOT merged.** Branch `feat/phase3b-package-check`, worktree `~/Developer/agents/sekure-3b`. The plan is `docs/plans/2026-12-06-phase3b-package-check.md`; the spec section is "3b design decisions" (deviations and known gaps included).
+   - Two opus review rounds. The first found 1 high, 6 medium and bypasses; the second found 5 more. All are fixed and replayed by hand.
+   - Test state: 2216 passed, coverage 96%, live network tests 8/8. Worst-case padded command through the real hook: 1.63 s (timeout 3 s).
+   - A third, scoped review of the round-2 diff (runner recursion, xargs table) was requested; check its result before merging.
+   - **Merge gates (user):** (a) the real-history scan, `SEKURE_REAL_COMMANDS=1 uv run --no-project --with pytest python -m pytest tests/security/test_real_commands.py -s` in the worktree. Subagents were denied reading transcripts, so the user runs it or explicitly waives it. Any `deny:pkg.missing` count above 0 must be triaged; `pkg.missing` is counted, not asserted. (b) The live `claude -p` e2e (planted `npm install <random>` is denied, `npm install left-pad` runs), which needs cost approval.
+   - Follow-up (3c): on-the-fly installs `npx <pkg>`, `uvx`, `pnpm dlx`, `bunx`, `uv run --with`. Real history has 957 `npx` runs against about 45 named installs.
 2. **Known 3a gaps:**
+   - Shell-function bodies are not parsed: `f(){ curl … | sh; }; f` gets past 3a and 3b. Also `echo "…" | sh`, `$SHELL -c`, `su -c`, `env -S`, and a command name taken from a variable.
    - `X=/; rm -rf $X` (no variable tracking).
    - The allow-list is ignored when the session cwd is `~`.
    - Latency tests can flake under heavy load.
