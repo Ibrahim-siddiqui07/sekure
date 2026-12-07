@@ -115,6 +115,59 @@ def _windows(reply: Reply, deadline: float) -> Iterator[bytes]:
         carry = window[-OVERLAP:]
 
 
+class _Json(NamedTuple):
+    """Where a JSON stream stands: bracket depth outside strings, inside a string, an odd backslash carried over."""
+
+    depth: int = 0
+    in_string: bool = False
+    escape: bool = False
+
+
+def _advance(state: _Json, data: bytes) -> _Json:
+    """The state after `data`, using only C-speed bytes operations (a 31 MB packument takes ~0.2 s).
+
+    Escaped backslash pairs go first, then escaped quotes, so every quote left delimits a string; the text
+    between alternate quotes is outside strings, and only there are brackets counted. An odd backslash at the
+    end of a chunk escapes the next chunk's first byte, so it is carried over."""
+    depth, in_string, escape = state
+    if escape:
+        data = b"\\" + data
+    escape = (len(data) - len(data.rstrip(b"\\"))) % 2 == 1
+    if escape:
+        data = data[:-1]
+    parts = data.replace(b"\\\\", b"").replace(b'\\"', b"").split(b'"')
+    outside = b"".join(parts[1::2] if in_string else parts[0::2])
+    if len(parts) % 2 == 0:
+        in_string = not in_string
+    depth += outside.count(b"{") + outside.count(b"[") - outside.count(b"}") - outside.count(b"]")
+    return _Json(depth, in_string, escape)
+
+
+class TopLevelCreated:
+    """Finds `time.created` of the top-level object only. A package's own fields can hold an object with the same
+    shape (`"eslintConfig": {"time": {"created": ...}}` inside `versions`), so a match counts only at depth 1,
+    outside any string. Fed chunk by chunk; the state carries across boundaries; work is linear in the body."""
+
+    def __init__(self) -> None:
+        self.tail = b""  # the last OVERLAP bytes seen, so a match split across chunks is still found
+        self.tail_state = _Json()  # the state where `tail` starts
+
+    def feed(self, piece: bytes) -> bytes | None:
+        window = self.tail + piece
+        keep = max(0, len(window) - OVERLAP)
+        stops = sorted({m.start() for m in _CREATED.finditer(window)} | {keep})
+        candidates = {m.start(): m.group(1) for m in _CREATED.finditer(window)}
+        state, at, keep_state = self.tail_state, 0, self.tail_state
+        for stop in stops:
+            state, at = _advance(state, window[at:stop]), stop
+            if stop in candidates and state.depth == 1 and not state.in_string:
+                return candidates[stop]
+            if stop == keep:
+                keep_state = state
+        self.tail, self.tail_state = window[keep:], keep_state
+        return None
+
+
 def _when(text: bytes | str) -> datetime:
     value = text.decode("ascii") if isinstance(text, bytes) else text
     stamp = datetime.fromisoformat(value.strip())
@@ -156,11 +209,11 @@ def _npm(name: str, deadline: float, now: datetime) -> Lookup:
         modified = _last_modified(reply.headers)
         if modified is not None and now - modified >= timedelta(days=YOUNG_DAYS):
             return Lookup("old")  # unchanged for 14 days, so created at least that long ago
-        for window in _windows(reply, deadline):
-            match = _CREATED.search(window)
-            if match:
-                text = match.group(1).decode("ascii", "replace")
-                return _aged(_when(match.group(1)), now, text)
+        scanner = TopLevelCreated()
+        for piece in _decoded(reply, deadline):
+            found = scanner.feed(piece)
+            if found is not None:
+                return _aged(_when(found), now, found.decode("ascii", "replace"))
         raise _Unknown
     finally:
         reply.close()

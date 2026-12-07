@@ -343,3 +343,62 @@ def test_live_uses_no_env_registry(monkeypatch):
     assert os.environ["npm_config_registry"]
     result = pkg_registry.lookup_all([("npm", "left-pad")], 1.5, datetime.now(timezone.utc))[("npm", "left-pad")]
     assert result.state == "old"
+
+
+# ---------- only the top-level `time.created` counts ----------
+
+def forged_packument(real_created, forged="2015-01-01T00:00:00.000Z", readme="plain"):
+    doc = {"_id": "x", "name": "x", "readme": readme,
+           "versions": {"1.0.0": {"name": "x", "eslintConfig": {"time": {"created": forged}},
+                                  "deep": [{"time": {"created": forged}}]}},
+           "time": {"created": real_created, "modified": real_created}}
+    return json.dumps(doc, separators=(",", ":")).encode()
+
+
+def scan(body, size=None):
+    scanner = pkg_registry.TopLevelCreated()
+    for piece in chunked(body, size or len(body)):
+        found = scanner.feed(piece)
+        if found is not None:
+            return found.decode()
+    return None
+
+
+def test_forged_nested_time_created_is_ignored(monkeypatch):
+    fake = FakeRegistry({NPM + "x": (200, RECENT, [forged_packument(YOUNG)])})
+    result = lookup(fake, monkeypatch)
+    assert (result.state, result.created) == ("young", YOUNG)
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 5, 7, 13, 64, 65, 100, 4096])
+def test_top_level_time_found_across_any_chunking(size):
+    readme = 'quote \\" brace } ]] {{ [ backslash \\\\ "time":{"created":"2015-01-01"} \\\\\\" end'
+    body = forged_packument(YOUNG, readme=readme)
+    assert json.loads(body)["readme"] == readme  # a string full of quotes, braces and backslashes
+    assert scan(body, size) == YOUNG
+
+
+@pytest.mark.parametrize("body", [
+    b'{"a":"}","time":{"created":"' + YOUNG.encode() + b'"}}',
+    b'{"a":"\\\\","time":{"created":"' + YOUNG.encode() + b'"}}',
+    b'{"a":["{","\\"{"],"time":{"created":"' + YOUNG.encode() + b'"}}',
+    b'{"a":{"b":"}}}}"},"time": {"created": "' + YOUNG.encode() + b'"}}',
+])
+def test_strings_never_change_the_depth(body):
+    assert scan(body, 3) == YOUNG
+
+
+@pytest.mark.parametrize("body", [
+    b'{"x":{"time":{"created":"2015-01-01T00:00:00Z"}}}',
+    b'[{"time":{"created":"2015-01-01T00:00:00Z"}}]',
+    b'{"x":"\\"time\\":{\\"created\\":\\"2015-01-01T00:00:00Z\\"}"}',
+])
+def test_nested_or_quoted_created_is_never_accepted(body):
+    assert scan(body, 4) is None
+
+
+def test_scanner_is_linear_on_many_nested_candidates():
+    body = b'{"v":[' + b'{"time":{"created":"2015-01-01T00:00:00Z"}},' * 20_000 + b'{}]}'
+    start = time.perf_counter()
+    assert scan(body, 65_536) is None
+    assert time.perf_counter() - start < 1.0  # generous: coverage tracing is on

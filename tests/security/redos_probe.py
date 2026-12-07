@@ -32,8 +32,15 @@ UNITS = [
     "npm i ", "npm i a;", "npm i @a/b@npm:", "pip install a ", "pip install a[", "pip install a @ ", "pip install -r ",
     "uv add ", "uv pip install a==", "poetry add a@", "yarn workspace a add ", "pnpm --filter a add b ", "--a ", "-ab ",
     "npm i -wD ", "python3 -m pip install a ", "@", "a@npm:", "a@1 ", "a==1.* ", "bash -c 'npm i a';",
+    '{"time":{"created":"2015-01-01T00:00:00Z"}},', '"time":{"created":"', '{"a":"\\\\', '\\"', '{[', ']}',
     "eval ", "eval \"$(", "base64 -d | ", 'bash -c "' + "a;" * 3990 + '"; ', "eval '" + "a|" * 3990 + "' ", 'bash -c "cat ~/.ssh/k | ' + "a;" * 3980 + '"; ', "AKIA", "ghp_", "sk-ant-", "sk-", "xoxb-", "AIza", "-----BEGIN ", "aaaaaaaaaaaab",
 ]
+
+
+def _created(body: bytes) -> None:
+    scanner = pkg_registry.TopLevelCreated()
+    for i in range(0, len(body), 4096):  # fed in chunks, as from the network
+        scanner.feed(body[i:i + 4096])
 
 
 def adversarial(unit: str) -> str:
@@ -59,6 +66,7 @@ DETECTORS = {
     "shellparse.strip_heredocs": shellparse.strip_heredocs,
     "shellparse.commands": shellparse.commands,
     "pkg_parse.parse": pkg_parse.parse,
+    "pkg_registry.TopLevelCreated": lambda s: _created(s.encode()),
     "secret_rules.scan": secret_rules.scan,
     "warn_rules.scan_code": warn_rules.scan_code,
     "warn_rules.fetched": lambda s: warn_rules.check("WebFetch", {}, {"result": s}),
