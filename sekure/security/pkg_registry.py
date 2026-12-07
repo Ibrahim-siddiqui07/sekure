@@ -16,11 +16,11 @@ import time
 import urllib.error
 import urllib.request
 import zlib
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Iterator, Mapping, NamedTuple
 
 from .. import __version__
+from .types import Lookup
 
 NPM = "https://registry.npmjs.org/"
 PYPI = "https://pypi.org/simple/"
@@ -40,13 +40,6 @@ class Reply(NamedTuple):
     headers: Mapping[str, str]  # lower-case names
     read: Callable[[int], bytes]
     close: Callable[[], None]
-
-
-@dataclass(frozen=True)
-class Lookup:
-    state: str  # "old" | "young" | "missing" | "error"
-    reason: str = ""
-    created: str = ""
 
 
 class _Unknown(Exception):

@@ -40,8 +40,10 @@ def _project_roots(cwd: Path) -> list[Path]:
     return roots
 
 
-def _trusted(path: Path, cwd: Path | None) -> Path | None:
-    """The resolved allow file, or None when it must not be trusted."""
+def trusted(path: Path, cwd: Path | None) -> Path | None:
+    """`path` resolved, or None when it must not be trusted: HOME is not the account's home, the path is a
+    symlink, another user owns it, or it resolves inside the project. Used for every per-user sekure file
+    (allow-list, package cache). Raises OSError when the path does not exist."""
     if path.is_symlink() or Path.home().resolve() != account_home().resolve():
         return None  # HOME was moved (a repo's env block can set it): only the account's own home is trusted
     resolved = path.resolve(strict=True)
@@ -55,10 +57,10 @@ def _trusted(path: Path, cwd: Path | None) -> Path | None:
 def load(cwd: Path | None = None) -> tuple[AllowEntry, ...]:
     """Entries from allow.toml; a missing, untrusted or malformed file allows nothing."""
     try:
-        trusted = _trusted(allow_path(), cwd)
-        if trusted is None:
+        found = trusted(allow_path(), cwd)
+        if found is None:
             return ()
-        data = tomllib.loads(trusted.read_text(encoding="utf-8"))
+        data = tomllib.loads(found.read_text(encoding="utf-8"))
     except (OSError, KeyError, ValueError, RuntimeError):
         return ()
     raw = data.get("allow", [])

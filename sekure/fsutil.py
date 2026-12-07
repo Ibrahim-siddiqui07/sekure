@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path
 
 
@@ -56,3 +57,21 @@ def safe_write(path: Path, text: str, root: Path) -> None:
         except OSError:
             pass
         raise
+
+
+def read_capped(path: Path, limit: int) -> bytes | None:
+    """The file's bytes; None when it does not exist. Raises ValueError when it is not a regular file (a FIFO
+    would block the hook) or is larger than `limit`, and OSError when it cannot be read."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(f"{path} is not a regular file")
+        data = os.read(fd, limit + 1)
+    finally:
+        os.close(fd)
+    if len(data) > limit:
+        raise ValueError(f"{path} is larger than {limit} bytes")
+    return data

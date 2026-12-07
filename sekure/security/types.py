@@ -36,3 +36,12 @@ class Warning:
 
     def render(self, label: str) -> str:
         return f"{label}:{self.line} {self.rule_id}: {self.text}"
+
+
+@dataclass(frozen=True)
+class Lookup:
+    """What a public registry says about one package name."""
+
+    state: str  # "old" | "young" | "missing" | "error"
+    reason: str = ""
+    created: str = ""

@@ -11,11 +11,11 @@ from __future__ import annotations
 import configparser
 import json
 import os
-import stat
 import tomllib
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from .. import fsutil
 from . import allow
 from .pkg_parse import InstallRequest, normalize_pypi
 
@@ -44,21 +44,11 @@ UNREADABLE = _Unreadable()
 def _read(path: Path) -> str | None | _Unreadable:
     """File text; None when absent; UNREADABLE when it is not a regular file, too big, or undecodable."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)  # a FIFO planted as .npmrc must not block the hook
-    except FileNotFoundError:
-        return None
-    except OSError:
+        data = fsutil.read_capped(path, MAX_CONFIG_BYTES)
+    except (OSError, ValueError):
         return UNREADABLE if os.path.lexists(path) else None
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return UNREADABLE
-        data = os.read(fd, MAX_CONFIG_BYTES + 1)
-    except OSError:
-        return UNREADABLE
-    finally:
-        os.close(fd)
-    if len(data) > MAX_CONFIG_BYTES:
-        return UNREADABLE
+    if data is None:
+        return None
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError:
