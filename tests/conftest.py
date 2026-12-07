@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -50,3 +51,27 @@ def skills_root(tmp_path: Path) -> Path:
     for name, (desc, triggers, requires) in SKILLS.items():
         make_skill(root, name, desc, triggers, requires)
     return root
+
+
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    if item.get_closest_marker("network") and os.environ.get("SEKURE_LIVE_NET") != "1":
+        pytest.skip("live registry test: set SEKURE_LIVE_NET=1 to run")
+
+
+@pytest.fixture(autouse=True)
+def no_network(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
+    """Package lookups never reach a real registry from tests. The opener runs in daemon threads, where an
+    exception never reaches pytest, so calls are recorded and checked at teardown. Tests marked `network`
+    (live, opt-in) or `real_opener` (local HTTP server, real-history scan) keep the real opener."""
+    if request.node.get_closest_marker("network") or request.node.get_closest_marker("real_opener"):
+        yield []
+        return
+    calls: list[str] = []
+
+    def refuse(url: str, *_args: object, **_kwargs: object) -> None:
+        calls.append(url)
+        raise AssertionError("network in tests")
+
+    monkeypatch.setattr("sekure.security.pkg_registry._open", refuse)
+    yield calls
+    assert not calls, f"network in tests: {calls}"

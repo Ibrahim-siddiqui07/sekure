@@ -24,3 +24,7 @@ sekure = ["presets/*.toml", "deps.toml", "migrate.toml", "templates/*.md"]
 testpaths = ["tests"]
 addopts = "-q"
 pythonpath = ["."]
+markers = [
+    "network: talks to the live npm and PyPI registries (opt-in: SEKURE_LIVE_NET=1)",
+    "real_opener: uses the real urllib opener (local HTTP server or the opt-in real-history scan)",
+]
