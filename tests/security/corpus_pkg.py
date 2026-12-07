@@ -95,6 +95,11 @@ CASES = [
     ("uv run env -C d npm i foo", [("npm", "npm", ("foo",), 0, False)]),
     ('pipenv run bash -c "pip install fakepkg"', [("pypi", "pip", ("fakepkg",), 0, False)]),
     ("cat l | xargs uv run npm i", [("npm", "npm", (), 1, True)]),
+    # a versioned tool under npx / npm exec
+    ("npx npm@10 install fakepkg", [("npm", "npm", ("fakepkg",), 0, True)]),
+    ("npx pnpm@9 add fakepkg", [("npm", "pnpm", ("fakepkg",), 0, True)]),
+    ("npm exec npm@latest -- i fakepkg", [("npm", "npm", ("fakepkg",), 0, True)]),
+    ("npx -y yarn@1.22.22 add fakepkg", [("npm", "yarn", ("fakepkg",), 0, True)]),
     # pipx install and uv tool install (PyPI)
     ("pipx install foo", [("pypi", "pipx", ("foo",), 0, True)]),
     ("pipx install foo Bar_Baz", [("pypi", "pipx", ("foo", "bar-baz"), 0, True)]),

@@ -626,6 +626,9 @@ UV_RUN_MARK = ("runner", "uv run")  # recorded on installs run by `uv run`, whic
 _COREPACK_TOOL = re.compile(r"(npm|pnpm|yarn)(?:@[^/\s]*)?")
 
 
+_VERSIONED = re.compile(r"((?:@[^/@\s]+/)?[^@/\s]+)@[^/\s]*")  # npm@10, @scope/tool@latest
+
+
 def _runner(argv: list[str]) -> tuple[list[str], str | None, _Scan] | None:
     """(the command run, or the shell string run instead, and the runner's own scan) when argv is a runner
     (`uv run`, `npx --no --`, `npm exec -c '...'`, `corepack pnpm`), else None."""
@@ -657,6 +660,11 @@ def _runner(argv: list[str]) -> tuple[list[str], str | None, _Scan] | None:
         calls = [value for name, value in scan.options if name == "call"]
         if calls:
             code, command = calls[-1], []
+        elif command:
+            if _VERSIONED.fullmatch(command[0]):
+                command = [_VERSIONED.fullmatch(command[0]).group(1), *command[1:]]  # `npx npm@10 i x` runs npm
+            if not dashed and "--" in command:  # nopt drops the first `--` (`npm exec npm@latest -- i x`)
+                command.remove("--")
     return command, code, scan
 
 
