@@ -258,3 +258,12 @@ def test_non_install_commands_do_not_load_network_modules():
     )
     proc = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=30)
     assert proc.stdout.strip() == "[]", proc.stdout + proc.stderr
+
+
+@pytest.mark.network
+def test_live_engine_denies_a_random_name_and_allows_real_packages(project):
+    import uuid
+    ghost = "sekure-ghost-" + uuid.uuid4().hex[:12]
+    assert pre(f"npm install {ghost}", project).rule_id == "pkg.missing"
+    assert pre(f"pip install {ghost}", project).rule_id == "pkg.missing"
+    assert pre("npm install left-pad @types/node && pip install requests", project).kind == "allow"
