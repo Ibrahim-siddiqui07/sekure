@@ -218,3 +218,29 @@ def test_a_directory_change_before_a_runner_carries_across(wrapper, runner):
     (plain,) = pkg_parse.parse(f"{runner} {install}")
     assert plain.confident or runner.startswith("pipenv"), plain
 
+
+def nested(levels, innermost, runner="npx -c"):
+    command = innermost
+    for _ in range(levels):
+        command = f"{runner} {shlex.quote(command)}"
+    return command
+
+
+def test_runner_hops_past_the_cap_ask():
+    deep = "npx " * (pkg_parse._RUNNER_DEPTH + 1) + "npm i fakepkg"
+    (request,) = pkg_parse.parse(deep)
+    assert request.names == () and request.unverifiable == ("too deeply nested to check",)
+    (request,) = pkg_parse.parse("npx " * pkg_parse._RUNNER_DEPTH + "npm i fakepkg")
+    assert request.names == ("fakepkg",)
+
+
+def test_runner_code_strings_past_the_depth_cap_ask():
+    (request,) = pkg_parse.parse(nested(shellparse.MAX_DEPTH + 1, "npm i fakepkg"))
+    assert request.unverifiable == ("too deeply nested to check",)
+    (request,) = pkg_parse.parse(nested(shellparse.MAX_DEPTH, "npm i fakepkg"))
+    assert request.names == ("fakepkg",)
+    shells = nested(shellparse.MAX_DEPTH, nested(1, "npm i fakepkg"), runner="sh -c")
+    (request,) = pkg_parse.parse(shells)
+    assert request.unverifiable == ("too deeply nested to check",)
+    (request,) = pkg_parse.parse(nested(shellparse.MAX_DEPTH, "uv run npx -c 'pip install fakepkg'", runner="sh -c"))
+    assert (request.ecosystem, request.unverifiable) == ("npm", ("too deeply nested to check",))

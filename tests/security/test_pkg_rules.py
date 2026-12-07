@@ -310,3 +310,7 @@ def test_runner_in_another_directory_asks_on_a_404(project, registry, command):
     registry.routes[NPM + "internal-b"] = MISSING
     assert "pkg.missing" not in ids(check(command, project))
 
+
+def test_too_deeply_nested_runner_asks(project, registry):
+    (finding,) = check("npx " * 5 + "npm i fakepkg", project)
+    assert finding.rule_id == "ask.pkg-unverified" and "too deeply nested to check" in finding.reason

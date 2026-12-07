@@ -707,9 +707,13 @@ class _Via:
     options: tuple[tuple[str, str], ...] = ()
     assignments: tuple[tuple[str, str], ...] = ()
     fed: bool = False
+    capped: str = ""  # the ecosystem of a runner left unexpanded at a nesting cap (the command is the runner)
 
 
 _DIRECT = _Via()
+_RUNNER_ECOSYSTEM = {"npm": "npm", "npx": "npm", "pnpm": "npm", "corepack": "npm", "uv": "pypi", "poetry": "pypi",
+                     "pipenv": "pypi"}
+TOO_DEEP = "too deeply nested to check"
 _Seen = set[tuple[str, _Via]]
 
 
@@ -724,16 +728,19 @@ def _commands(text: str, depth: int, seen: _Seen, via: _Via = _DIRECT,
             for script in shellparse.scripts(cmd):
                 yield from _script(script, depth + 1, seen, via, hops)
         argv = cmd.argv
-        ran = _runner(argv) if argv and argv[0] != shellparse.SUB and hops < _RUNNER_DEPTH else None
+        ran = _runner(argv) if argv and argv[0] != shellparse.SUB else None
         if ran is None:
             continue
         command, code, scan = ran
+        if hops >= _RUNNER_DEPTH or (code is not None and depth >= shellparse.MAX_DEPTH):
+            # left unexpanded: an install could hide in there, so it asks rather than passing unseen
+            yield cmd, replace(via, capped=_RUNNER_ECOSYSTEM[shellparse.name(argv)])
+            continue
         moved = "a wrapper runs it in another directory" if shellparse.wrapper_changes_directory(cmd.words) else ""
         inner = _Via(via.doubt or scan.doubt or moved, via.options + tuple(scan.options),
                      via.assignments + _prefix_assignments(cmd), via.fed or shellparse.wrapped_by(cmd.words, "xargs"))
         if code is not None:
-            if depth < shellparse.MAX_DEPTH:
-                yield from _script(code, depth + 1, seen, inner, hops + 1)
+            yield from _script(code, depth + 1, seen, inner, hops + 1)
         elif command:
             yield from _script(shlex.join(command), depth, seen, inner, hops + 1)
 
@@ -806,6 +813,9 @@ def _parse(command: str) -> list[InstallRequest]:
     for cmd, via in pairs:
         argv = cmd.argv
         if not argv or argv[0] == shellparse.SUB:
+            continue
+        if via.capped:
+            found[InstallRequest(via.capped, shellparse.name(argv), (), (TOO_DEEP,), program=argv[0])] = None
             continue
         request = _install(argv, via.fed or shellparse.wrapped_by(cmd.words, "xargs"))
         if request is None:
