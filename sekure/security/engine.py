@@ -5,13 +5,18 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import allow, ask_rules, bash_rules, secret_rules, warn_rules
+from . import allow, ask_rules, bash_rules, secret_rules, shellparse, warn_rules
 from .secret_rules import MAX_SCAN_BYTES
 from .types import Decision, Finding, Warning
 
 DEADLINE_S = 0.25
+MAX_COMMAND_BYTES = 64 * 1024
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 CHECK_ERROR = "sekure.check-error"
+
+
+_OVERSIZED = Decision("ask", "sekure.oversized", "command too large to check",
+                      "split it into smaller commands or review it by hand")
 
 
 class _Deadline(Exception):
@@ -24,6 +29,8 @@ def evaluate_pre(tool_name: str, tool_input: Any, cwd: Path, deadline_s: float =
         return _evaluate(tool_name, tool_input, cwd, time.monotonic() + deadline_s)
     except _Deadline:
         return Decision("ask", "sekure.deadline", "security checks ran out of time", "confirm this action manually")
+    except shellparse.TooComplex:
+        return _OVERSIZED
     except Exception as exc:  # noqa: BLE001 - a broken detector must not silently allow
         return Decision("deny", CHECK_ERROR, f"security check failed ({type(exc).__name__})", "rerun the action or report it")
 
@@ -33,6 +40,8 @@ def _evaluate(tool_name: str, tool_input: Any, cwd: Path, deadline: float) -> De
         return Decision("allow")
     if not isinstance(tool_input, dict):
         raise TypeError("tool_input is not an object")
+    if tool_name == "Bash" and _oversized(tool_input.get("command")):
+        return _OVERSIZED
     entries = allow.load()
     if tool_name == "Bash":
         subject, steps = _bash_steps(tool_input, cwd)
@@ -54,6 +63,15 @@ def _evaluate(tool_name: str, tool_input: Any, cwd: Path, deadline: float) -> De
         first = asks[0]
         return Decision("ask", first.rule_id, first.reason, first.hint)
     return Decision("allow")
+
+
+def _oversized(command: Any) -> bool:
+    """Checked before any regex runs: padding must not buy time past the hook timeout."""
+    if not isinstance(command, str) or len(command) <= MAX_COMMAND_BYTES // 4:
+        return False
+    if len(command) > MAX_COMMAND_BYTES or len(command.encode("utf-8", "surrogatepass")) > MAX_COMMAND_BYTES:
+        return True
+    return shellparse.too_complex(command)
 
 
 def _past(deadline: float) -> bool:

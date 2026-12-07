@@ -225,3 +225,9 @@ def test_slow_step_with_ask_then_deny_findings_denies(monkeypatch):
     monkeypatch.setattr("sekure.security.bash_rules.check", _slow(found))
     decision = engine.evaluate_pre("Bash", {"command": "ls"}, CWD, deadline_s=0.05)
     assert (decision.kind, decision.rule_id) == ("deny", "bash.destructive-rm")
+
+
+def test_heredoc_body_is_not_scanned_for_config_writes():
+    body = "python3 - <<'EOF'\n# don't touch .claude/settings.json > here\nprint(1)\nEOF"
+    assert ask_rules.check_bash(body) == []
+    assert ask_rules.check_bash("cat > .mcp.json <<'EOF'\n{}\nEOF")[0].rule_id == "ask.agent-config"

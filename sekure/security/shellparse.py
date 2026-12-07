@@ -1,21 +1,442 @@
-"""Small quote-aware shell splitter. Heuristic by design: it finds command words, not shell semantics."""
+"""Quote-aware shell lexer and parser. Heuristic by design: it finds commands and their words, not full shell semantics.
+
+Linear time on any input: word runs are taken with one compiled regex, every token is visited once, nesting is
+capped (MAX_NEST) and strings re-parsed as code (`sh -c`, `eval`, "$(..)") are capped too (MAX_DEPTH).
+"""
 from __future__ import annotations
 
+import codecs
+import os
 import re
-import shlex
+from functools import cached_property, lru_cache
+from typing import Iterator, NamedTuple
 
-_SEPARATORS = {";", "\n", "&"}
-_WRAPPERS = {"sudo", "env", "command", "nice", "time", "nohup", "exec", "builtin", "xargs", "doas"}
-_SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
-_SUBST = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
-MAX_DEPTH = 3
+MAX_DEPTH = 3  # strings re-parsed as code
+MAX_NEST = 12  # nested groups and substitutions within one parse
+MAX_TOKENS = 8_000  # real history peaks near 1.2k; beyond this a command is too complex to check in budget
+SUB = "\x00"  # placeholder word where a $(..), `..`, <(..) or >(..) stood
+
+SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+_KEYWORDS = frozenset({"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "case", "esac",
+                       "!", "time", "function", "select"})
+_PIPES = frozenset({"|", "|&"})
+_SEPARATORS = frozenset({";", "&&", "||", "&", "\n", ";;"})
+_OPENERS = frozenset({"$(", "<(", ">(", "`", "("})
+_OPS3 = frozenset({"<<<", "<<-", "&>>"})
+_OPS2 = frozenset({"<<", ">>", "&&", "||", "|&", ";;", "<(", ">(", "&>", ">&", ">|", "<&", "<>"})
+_RUN = re.compile(r"(?:[^\s'\"\\$`|&;()<>]|\$(?![('\"]))+")
+_ESCAPES = re.compile(r"(?:\\[^\n])+")
+_DQ_RUN = re.compile(r'[^"\\]+')
+_ANSI = re.compile(r"(?:[^'\\]|\\.)*", re.S)
+_HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)([A-Za-z_]\w{0,63})\1")
 
 
-_HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")
+class Token(NamedTuple):
+    text: str
+    op: bool
+    live: bool = False  # a word holding a double-quoted $(..) or `..` that the shell would run
+    quoted: bool = False
+
+
+class Sub(NamedTuple):
+    kind: str  # "$(", "`", "<(", ">(" or "(" (an argument group such as `iex (iwr x)`)
+    pipelines: list[list["Command"]]
+
+
+_NONE: tuple = ()
+
+
+class Command:
+    """One simple command (or group). Lists other than `words` stay a shared empty tuple until used."""
+
+    def __init__(self) -> None:
+        self.words: list[str] = []
+        self.redirs: list[tuple[str, str]] | tuple = _NONE  # (operator, target word or SUB)
+        self.subs: list[Sub] | tuple = _NONE  # every substitution in this command, arguments and redirect targets
+        self.live: list[str] | tuple = _NONE  # words with a live substitution inside double quotes
+        self.body: list[list[Command]] | None = None  # ( .. ) or { ..; }
+
+    def empty(self) -> bool:
+        return not (self.words or self.redirs or self.subs or self.body)
+
+    def add_redir(self, op: str, target: str) -> None:
+        if self.redirs:
+            self.redirs.append((op, target))  # type: ignore[union-attr]
+        else:
+            self.redirs = [(op, target)]
+
+    def add_sub(self, sub: Sub) -> None:
+        if self.subs:
+            self.subs.append(sub)  # type: ignore[union-attr]
+        else:
+            self.subs = [sub]
+
+    def add_live(self, word: str) -> None:
+        if self.live:
+            self.live.append(word)  # type: ignore[union-attr]
+        else:
+            self.live = [word]
+
+    @cached_property
+    def argv(self) -> list[str]:
+        """Words with leading wrappers (sudo, env, ...) stripped. Computed once per parsed command."""
+        return strip_wrappers(self.words)
+
+    @cached_property
+    def tool(self) -> str:
+        return name(self.argv)
+
+    @cached_property
+    def evals(self) -> bool:
+        """`eval` appears among the wrappers: the remaining words are shell code."""
+        return any(w.rpartition("/")[2] == "eval" for w in self.words[: len(self.words) - len(self.argv)])
+
+
+class TooComplex(ValueError):
+    """More tokens than the hook can check within its time budget; the engine asks instead."""
+
+
+_OPERATOR_CHARS = "|&;()<>`\n"
+
+
+def token_estimate(text: str) -> int:
+    """Upper-bound-ish token count at C speed, so the limit is enforced before any Python-level loop."""
+    return len(text.split()) + sum(text.count(c) for c in _OPERATOR_CHARS)
+
+
+def too_complex(text: str) -> bool:
+    return len(text) > MAX_TOKENS and token_estimate(text) > MAX_TOKENS
+
+
+Pipeline = list[Command]
+
+
+# ---------- lexer ----------
+
+def _ansi_c(body: str) -> str:
+    try:
+        return codecs.decode(body.encode("latin-1", "backslashreplace"), "unicode_escape")
+    except (UnicodeError, ValueError):
+        return body
+
+
+def _double_quoted(text: str, i: int) -> tuple[int, str, bool]:
+    parts: list[str] = []
+    live = False
+    n = len(text)
+    while i < n:
+        match = _DQ_RUN.match(text, i)
+        if match:
+            chunk = match.group()
+            parts.append(chunk)
+            live = live or "$(" in chunk or "`" in chunk
+            i = match.end()
+            continue
+        if text[i] == '"':
+            return i + 1, "".join(parts), live
+        nxt = text[i + 1:i + 2]
+        if nxt in ("$", "`", '"', "\\"):
+            parts.append(nxt)
+            i += 2
+        elif nxt == "\n":
+            i += 2
+        else:
+            parts.append("\\")
+            i += 1
+    return n, "".join(parts), live
+
+
+def _operator(text: str, i: int) -> str:
+    ch = text[i]
+    if ch == "$":
+        return "$("
+    if ch == "`":
+        return "`"
+    if text[i:i + 3] in _OPS3:
+        return text[i:i + 3]
+    if text[i:i + 2] in _OPS2:
+        return text[i:i + 2]
+    return ch
+
+
+@lru_cache(maxsize=64)
+def lex(text: str) -> tuple[Token, ...]:
+    toks: list[Token] = []
+    parts: list[str] = []
+    quoted = live = False
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch in " \t\r\n":
+            if parts or quoted:
+                toks.append(Token("".join(parts), False, live, quoted))
+                parts, quoted, live = [], False, False
+            if ch == "\n":
+                toks.append(Token("\n", True))
+            i += 1
+        elif ch == "#" and not parts and not quoted:
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+        elif ch == "\\":
+            match = _ESCAPES.match(text, i)
+            if match:
+                parts.append(match.group()[1::2])  # every escaped character, taken literally
+                quoted = True
+                i = match.end()
+            else:
+                i += 2  # a line continuation (or a trailing backslash)
+        elif ch == "'":
+            j = text.find("'", i + 1)
+            j = n if j < 0 else j
+            parts.append(text[i + 1:j])
+            quoted = True
+            i = j + 1
+        elif ch == '"':
+            i, piece, has_live = _double_quoted(text, i + 1)
+            parts.append(piece)
+            quoted = True
+            live = live or has_live
+        elif ch == "$" and text.startswith("'", i + 1):
+            match = _ANSI.match(text, i + 2)
+            parts.append(_ansi_c(match.group()))
+            quoted = True
+            i = match.end() + 1
+        elif ch in "|&;()<>`" or (ch == "$" and text.startswith("(", i + 1)):
+            op = _operator(text, i)
+            i += len(op)
+            word = "".join(parts)
+            if op[0] in "<>" and word.isdigit() and not quoted:
+                op = word + op  # an fd prefix such as 2> or 1>&
+            elif parts or quoted:
+                toks.append(Token(word, False, live, quoted))
+            parts, quoted, live = [], False, False
+            toks.append(Token(op, True))
+        else:
+            match = _RUN.match(text, i)
+            if match:
+                parts.append(match.group())
+                i = match.end()
+            else:
+                parts.append(ch)
+                i += 1
+    if parts or quoted:
+        toks.append(Token("".join(parts), False, live, quoted))
+    return tuple(toks)
+
+
+# ---------- parser ----------
+
+class _Parser:
+    def __init__(self, toks: tuple[Token, ...]) -> None:
+        self.toks = toks
+        self.i = 0
+
+    def parse(self, closer: str | None, depth: int) -> list[Pipeline]:
+        pipelines: list[Pipeline] = []
+        pipe: Pipeline = []
+        cmd = Command()
+        pending: str | None = None
+        toks, n = self.toks, len(self.toks)
+        while self.i < n:
+            tok = toks[self.i]
+            if tok.op:
+                if tok.text == closer:
+                    break
+                self.i += 1
+                text = tok.text
+                if text in _PIPES or text in _SEPARATORS:
+                    pending = None
+                    if not cmd.empty():
+                        pipe.append(cmd)
+                    cmd = Command()
+                    if text in _SEPARATORS and pipe:
+                        pipelines.append(pipe)
+                        pipe = []
+                elif text in _OPENERS:
+                    if depth >= MAX_NEST:
+                        continue
+                    inner = self.parse("`" if text == "`" else ")", depth + 1)
+                    self.i += 1  # the closer (or the end)
+                    if text == "(" and cmd.empty() and pending is None:
+                        cmd.body = inner
+                    elif pending is not None:
+                        cmd.add_redir(pending, SUB)
+                        cmd.add_sub(Sub(text, inner))
+                        pending = None
+                    else:
+                        cmd.add_sub(Sub(text, inner))
+                        cmd.words.append(SUB)
+                elif text not in (")", "`"):
+                    pending = text  # a redirect operator; its target is the next word
+                continue
+            self.i += 1
+            if pending is not None:
+                cmd.add_redir(pending, tok.text)
+                pending = None
+                continue
+            if not cmd.words and cmd.body is None and not tok.quoted:
+                if tok.text == "}" and closer == "}":
+                    self.i -= 1
+                    break
+                if tok.text == "{" and depth < MAX_NEST:
+                    cmd.body = self.parse("}", depth + 1)
+                    self.i += 1
+                    continue
+                if tok.text in _KEYWORDS:
+                    continue
+            cmd.words.append(tok.text)
+            if tok.live:
+                cmd.add_live(tok.text)
+        if not cmd.empty():
+            pipe.append(cmd)
+        if pipe:
+            pipelines.append(pipe)
+        return pipelines
+
+
+@lru_cache(maxsize=64)
+def _parse_cached(text: str) -> tuple[tuple[Command, ...], ...]:
+    if too_complex(text):
+        raise TooComplex(f"more than {MAX_TOKENS} tokens")
+    return tuple(tuple(p) for p in _Parser(lex(text)).parse(None, 0))
+
+
+def parse(text: str) -> list[Pipeline]:
+    """Pipelines (commands joined by |) in order. Separators ; && || & and newlines end a pipeline."""
+    return [list(p) for p in _parse_cached(text)]
+
+
+def clear_cache() -> None:
+    lex.cache_clear()
+    _parse_cached.cache_clear()
+    words_text.cache_clear()
+
+
+def walk(pipelines: list[Pipeline] | tuple) -> Iterator[Command]:
+    """Every command at every nesting level: groups, $(..), `..`, <(..)."""
+    for pipe in pipelines:
+        for cmd in pipe:
+            yield cmd
+            if cmd.body:
+                yield from walk(cmd.body)
+            for sub in cmd.subs:
+                yield from walk(sub.pipelines)
+
+
+# ---------- words ----------
+
+def name(words: list[str]) -> str:
+    """Lower-cased basename of the command word (macOS file systems are case-insensitive)."""
+    return words[0].rpartition("/")[2].lower() if words else ""
+
+
+def is_assignment(word: str) -> bool:
+    head, eq, _ = word.partition("=")
+    return bool(eq) and head.isidentifier()
+
+
+# `eval a b` runs `a b`: treating it as a wrapper finds the command without re-parsing plain words.
+_WRAPPERS = frozenset({"sudo", "env", "command", "nice", "time", "nohup", "exec", "builtin", "xargs", "doas", "eval"})
+_SYNTAX = re.compile(r"[\s|&;()<>$`'\"\\]")
+
+
+def wrapper_prefix(words: list[str]) -> int:
+    """Index of the first word after leading wrappers (sudo, env, ...), their flags and VAR=x assignments."""
+    if not words or ("=" not in words[0] and words[0].rpartition("/")[2].lower() not in _WRAPPERS):
+        return 0
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if is_assignment(word):
+            i += 1
+        elif word.rpartition("/")[2].lower() in _WRAPPERS:
+            i += 1
+            while i < len(words) and (words[i].startswith("-") or is_assignment(words[i])):
+                i += 1
+        else:
+            break
+    return i
+
+
+def strip_wrappers(words: list[str]) -> list[str]:
+    return words[wrapper_prefix(words):]
+
+
+def _short_flags(word: str) -> str:
+    return word[1:] if word.startswith("-") and not word.startswith("--") else ""
+
+
+def code_arg(words: list[str]) -> str | None:
+    """The code string of `sh -c CODE` (also -ec, -lc, ...), or None."""
+    for i, word in enumerate(words[1:], start=1):
+        if "c" in _short_flags(word):
+            return words[i + 1] if i + 1 < len(words) else None
+        if not word.startswith(("-", "+")):
+            return None
+    return None
+
+
+def scripts(cmd: Command) -> list[str]:
+    """Strings this command runs as shell code: `sh -c`, `eval`, here-strings to a shell, live "$(..)" words."""
+    found = list(cmd.live)
+    words, tool = cmd.argv, cmd.tool
+    if tool in SHELLS:
+        code = code_arg(words)
+        if code is not None and code != SUB:
+            found.append(code)
+        found.extend(target for op, target in cmd.redirs if op == "<<<" and target != SUB)
+    if cmd.evals and any(_SYNTAX.search(w) for w in words if w != SUB):
+        found.append(" ".join(w for w in words if w != SUB))  # eval re-splits its arguments as shell code
+    return found
+
+
+def commands(command: str, depth: int = 0) -> list[list[str]]:
+    """Every simple command's words (wrappers stripped), including $(..), backticks, groups and `sh -c '..'`."""
+    found: list[list[str]] = []
+    for cmd in walk(parse(command)):
+        words = [w for w in cmd.argv if w != SUB] if SUB in cmd.argv else cmd.argv
+        if words:
+            found.append(words)
+        if depth < MAX_DEPTH:
+            for script in scripts(cmd):
+                found.extend(commands(script, depth + 1))
+    return found
+
+
+def pipeline_commands(pipe: Pipeline, depth: int = 0) -> Iterator[Command]:
+    """Every command in one pipeline, including nested ones and those inside `sh -c` / eval strings."""
+    for cmd in walk([pipe]):
+        yield cmd
+        if depth < MAX_DEPTH:
+            for script in scripts(cmd):
+                for inner in parse(script):
+                    yield from pipeline_commands(inner, depth + 1)
+
+
+@lru_cache(maxsize=64)
+def words_text(command: str) -> str:
+    """Every word after quote removal, lower-cased and space-joined: a cheap prefilter that quoting cannot evade."""
+    return " ".join(t.text for t in lex(command) if not t.op).lower()
+
+
+def plain_text(command: str) -> str:
+    """Tokens joined by spaces with quoted words blanked: shell structure without string contents."""
+    return " ".join('""' if t.quoted else t.text for t in lex(command))
+
+
+# ---------- heredocs ----------
+
+def _feeds_code(line: str) -> bool:
+    for pipe in parse(line):
+        if pipe and pipe[0].tool in SHELLS:
+            return True
+    return False
 
 
 def strip_heredocs(command: str) -> str:
     """Drop heredoc bodies (data, e.g. a script being written) unless the heredoc feeds a shell."""
+    if "<<" not in command:
+        return command
     lines = command.split("\n")
     out: list[str] = []
     i = 0
@@ -24,126 +445,10 @@ def strip_heredocs(command: str) -> str:
         out.append(line)
         i += 1
         match = _HEREDOC.search(line)
-        if not match:
-            continue
-        end = i
-        while end < len(lines) and lines[end].strip() != match.group(2):
-            end += 1
-        prefix = strip_wrappers(tokens(line[: match.start()]))
-        if not (prefix and prefix[0] in _SHELLS):
-            i = min(end + 1, len(lines))
-    return "\n".join(out)
-
-
-def blank_quoted(text: str) -> str:
-    """Replace the contents of quoted strings with spaces (same length), keeping the quotes."""
-    out: list[str] = []
-    quote = ""
-    escaped = False
-    for ch in text:
-        if escaped:
-            out.append(" " if quote else ch)
-            escaped = False
-        elif ch == "\\" and quote != "'":
-            out.append(" " if quote else ch)
-            escaped = True
-        elif quote:
-            if ch == quote:
-                quote = ""
-                out.append(ch)
-            else:
-                out.append(" ")
-        elif ch in "'\"":
-            quote = ch
-            out.append(ch)
-        else:
-            out.append(ch)
-    return "".join(out)
-
-
-def split_statements(command: str) -> list[str]:
-    """Split on ; && || & newline outside quotes. Pipes stay inside a statement."""
-    parts: list[str] = []
-    current: list[str] = []
-    quote = ""
-    escaped = False
-    for ch in command:
-        if escaped:
-            current.append(ch)
-            escaped = False
-        elif ch == "\\" and quote != "'":
-            current.append(ch)
-            escaped = True
-        elif quote:
-            current.append(ch)
-            if ch == quote:
-                quote = ""
-        elif ch in "'\"":
-            quote = ch
-            current.append(ch)
-        elif ch in _SEPARATORS:
-            parts.append("".join(current))
-            current = []
-        else:
-            current.append(ch)
-    parts.append("".join(current))
-    return [p.strip() for p in parts if p.strip()]
-
-
-def split_pipeline(statement: str) -> list[str]:
-    """Split one statement on | (not ||, which split_statements has no special case for)."""
-    out: list[str] = []
-    current: list[str] = []
-    quote = ""
-    for ch in statement:
-        if quote:
-            current.append(ch)
-            if ch == quote:
-                quote = ""
-        elif ch in "'\"":
-            quote = ch
-            current.append(ch)
-        elif ch == "|":
-            out.append("".join(current))
-            current = []
-        else:
-            current.append(ch)
-    out.append("".join(current))
-    return [p.strip() for p in out if p.strip()]
-
-
-def tokens(segment: str) -> list[str]:
-    try:
-        return shlex.split(segment, posix=True)
-    except ValueError:
-        return segment.split()
-
-
-def strip_wrappers(words: list[str]) -> list[str]:
-    """Drop leading sudo/env/nice/... and their flags and VAR=x assignments."""
-    i = 0
-    while i < len(words):
-        word = words[i]
-        if word in _WRAPPERS or re.fullmatch(r"[A-Za-z_]\w*=.*", word):
+        if not match or _feeds_code(line[: match.start()]):
+            continue  # a kept body is scanned as commands; no terminator search needed (stays linear)
+        tag = match.group(2)
+        while i < len(lines) and lines[i].strip() != tag:
             i += 1
-            while i < len(words) and (words[i].startswith("-") or re.fullmatch(r"[A-Za-z_]\w*=.*", words[i])):
-                i += 1
-            continue
-        break
-    return words[i:]
-
-
-def commands(command: str, depth: int = 0) -> list[list[str]]:
-    """Every simple command's words (wrappers stripped), including `$(..)`, backticks and `sh -c '..'`."""
-    found: list[list[str]] = []
-    for statement in split_statements(command):
-        for segment in split_pipeline(statement):
-            words = strip_wrappers(tokens(segment))
-            if words:
-                found.append(words)
-                if depth < MAX_DEPTH and words[0] in _SHELLS and "-c" in words[1:-1]:
-                    found.extend(commands(words[words.index("-c") + 1], depth + 1))
-        if depth < MAX_DEPTH:
-            for match in _SUBST.finditer(statement):
-                found.extend(commands(match.group(1) or match.group(2) or "", depth + 1))
-    return found
+        i += 1
+    return "\n".join(out)

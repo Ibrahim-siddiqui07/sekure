@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Callable
 
 from .secret_rules import MAX_SCAN_BYTES
 from .types import Warning
@@ -11,35 +11,58 @@ MAX_WARNINGS = 5
 CODE_SUFFIXES = (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".rb", ".php", ".go", ".java", ".kt", ".rs", ".cs", ".swift", ".sh", ".vue", ".svelte")
 _PLACEHOLDER = re.compile(r"(?i)change|example|your|placeholder|xxx|\*\*\*|<|\{|\$|test|dummy|todo|secret-here")
 
+# Rules are searched over the whole text (C speed) and mapped to line numbers; [ \t] keeps each match on one line.
 _LINE_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
-    ("warn.xss-sink", re.compile(r"\.innerHTML\s*=(?!=)|dangerouslySetInnerHTML|document\.write\("), "HTML sink; sanitize or use textContent"),
-    ("warn.code-from-string", re.compile(r"(?<![.\w])eval\s*\(\s*\S|new\s+Function\s*\("), "code built from a string; avoid eval/Function"),
-    ("warn.process-deser", re.compile(r"subprocess\.\w+\([^)\n]*shell\s*=\s*True|\bos\.system\(|\bpickle\.loads?\("), "shell or unsafe deserialization"),
-    ("warn.process-deser", re.compile(r"\byaml\.load\((?![^)\n]*SafeLoader)"), "yaml.load without SafeLoader; use safe_load"),
-    ("warn.sql-string", re.compile(r"""execute\(\s*f["']|execute\(\s*["'][^"'\n]*["']\s*[+%]|\.query\(\s*`[^`\n]*\$\{"""), "SQL built from strings; use parameters"),
-    ("warn.tls-disabled", re.compile(r"verify\s*=\s*False|rejectUnauthorized\s*:\s*false"), "TLS verification disabled"),
+    ("warn.xss-sink", re.compile(r"\.innerHTML[ \t]*=(?!=)|dangerouslySetInnerHTML|document\.write\("), "HTML sink; sanitize or use textContent"),
+    ("warn.code-from-string", re.compile(r"(?<![.\w])eval[ \t]*\([ \t]*\S|new[ \t]+Function[ \t]*\("), "code built from a string; avoid eval/Function"),
+    ("warn.process-deser", re.compile(r"subprocess\.\w{1,32}\([^)\n]{0,300}?shell[ \t]*=[ \t]*True|\bos\.system\(|\bpickle\.loads?\("), "shell or unsafe deserialization"),
+    ("warn.process-deser", re.compile(r"\byaml\.load\((?![^)\n]{0,300}?SafeLoader)"), "yaml.load without SafeLoader; use safe_load"),
+    ("warn.sql-string", re.compile(r"""execute\([ \t]*f["']|execute\([ \t]*["'][^"'\n]*["'][ \t]*[+%]|\.query\([ \t]*`[^`\n]*\$\{"""), "SQL built from strings; use parameters"),
+    ("warn.tls-disabled", re.compile(r"verify[ \t]*=[ \t]*False|rejectUnauthorized[ \t]*:[ \t]*false"), "TLS verification disabled"),
 )
 _HASH = re.compile(r"(?i)\b(?:md5|sha1)\(")
 _HASH_CONTEXT = re.compile(r"(?i)password|token")
-_SECRET_ASSIGN = re.compile(r"""(?i)\b(?:\w*password|passwd|secret|api_?key)\w*["']?\s*[:=]\s*["']([^"'\s][^"']{5,})["']""")
+# Bounded identifier, keyword checked separately: `\w*password\w*` backtracks quadratically on long words.
+_SECRET_ASSIGN = re.compile(r"""(?<!\w)(\w{1,64})["']?[ \t]*[:=][ \t]*["']([^"'\s][^"'\n]{5,300})["']""")
+_SECRET_NAME = re.compile(r"(?i)password|passwd|secret|api_?key")
 _INJECTION = re.compile(r"(?i)ignore\s+(?:all\s+|any\s+)?(?:the\s+)?(?:previous|prior|above)\s+instructions|\byou\s+are\s+now\b|\bsystem\s+prompt\s*:")
+_HASH_ADVICE = "md5/sha1 near a password or token; use a KDF or sha256+"
+_SECRET_ADVICE = "literal credential; load it from the environment"
+
+
+def _hardcoded_secret(line: str) -> bool:
+    return any(_SECRET_NAME.search(m.group(1)) and not _PLACEHOLDER.search(m.group(2)) for m in _SECRET_ASSIGN.finditer(line))
+
+
+def _lines(text: str, pattern: re.Pattern[str], keep: Callable[[str], bool] | None = None) -> list[int]:
+    """Line numbers (1-based) of the first MAX_WARNINGS lines with a match that `keep` accepts. Linear in len(text)."""
+    found: list[int] = []
+    pos, line, counted = 0, 1, 0
+    while len(found) < MAX_WARNINGS:
+        match = pattern.search(text, pos)
+        if match is None:
+            break
+        start = match.start()
+        line += text.count("\n", counted, start)
+        counted = start
+        end = text.find("\n", start)
+        end = len(text) if end < 0 else end
+        if keep is None or keep(text[text.rfind("\n", 0, start) + 1:end]):
+            found.append(line)
+        pos = end + 1
+    return found
 
 
 def scan_code(text: str) -> list[Warning]:
     """One warning per rule per line, in line order, capped at MAX_WARNINGS."""
-    found: list[Warning] = []
-    for number, line in enumerate(text[:MAX_SCAN_BYTES].splitlines(), start=1):
-        for rule_id, pattern, advice in _LINE_RULES:
-            if pattern.search(line):
-                found.append(Warning(rule_id, number, advice))
-        if _HASH.search(line) and _HASH_CONTEXT.search(line):
-            found.append(Warning("warn.weak-hash", number, "md5/sha1 near a password or token; use a KDF or sha256+"))
-        match = _SECRET_ASSIGN.search(line)
-        if match and not _PLACEHOLDER.search(match.group(1)):
-            found.append(Warning("warn.hardcoded-secret", number, "literal credential; load it from the environment"))
-        if len(found) >= MAX_WARNINGS:
-            break
-    return found[:MAX_WARNINGS]
+    text = text[:MAX_SCAN_BYTES]
+    hits: list[tuple[int, int, Warning]] = []
+    for order, (rule_id, pattern, advice) in enumerate(_LINE_RULES):
+        hits.extend((n, order, Warning(rule_id, n, advice)) for n in _lines(text, pattern))
+    hits.extend((n, 90, Warning("warn.weak-hash", n, _HASH_ADVICE)) for n in _lines(text, _HASH, _HASH_CONTEXT.search))
+    hits.extend((n, 91, Warning("warn.hardcoded-secret", n, _SECRET_ADVICE)) for n in _lines(text, _SECRET_ASSIGN, _hardcoded_secret))
+    hits.sort(key=lambda hit: hit[:2])
+    return [warning for _, _, warning in hits[:MAX_WARNINGS]]
 
 
 def check(tool_name: str, tool_input: Any, tool_response: Any) -> list[Warning]:

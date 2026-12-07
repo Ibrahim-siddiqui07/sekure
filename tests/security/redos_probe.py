@@ -1,0 +1,87 @@
+"""Timing probe for test_redos.py. Runs in a subprocess so coverage tracing does not distort the numbers.
+
+Usage: python -I redos_probe.py <repo root> <mode> <detector>   (mode: 64kb | cap); prints JSON {unit: seconds}.
+"""
+import gc
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+if __name__ == "__main__":
+    sys.path.insert(0, sys.argv[1])
+
+from sekure.security import ask_rules, bash_rules, engine, secret_rules, shellparse, warn_rules  # noqa: E402
+
+SIZE = 64 * 1024
+LIMIT_S = 0.05 * float(os.environ.get("SEKURE_LATENCY_SLACK", "1.0"))
+
+UNITS = [
+    "exec(", "python -c ", "a", "(){", "|", "'", '"', "$(", "`", "a(){ a|a& };", ":(){ :|:& };", "(", ")", "{ ", "}",
+    "\\", "a=", "${", "<(", ">", "> /dev/sd", "&", ";", "\n", " ", "\t", "-", "--", "x ", "aaaa ",
+    "python3 -c 'exec(", "eval(", "urlopen", "curl x | ", "curl ", "| sh ", "sudo ", "sudo -u ", "env A=1 ", "timeout 5 ",
+    "rm -rf ", "rm -rf / ", "find / ", "<<EOF\n", "bash <<EOF\n", "cat <<EOF | bash\n", "<<", "<<<", " -i", "-i ",
+    ".env", ".env.", ".ssh/id_", "~/.ssh ", ".ssh/", "security find-generic-password ", "security find-generic-password -",
+    "IdentityFile=", "/dev/tcp/", "base64 -d | ", "git push -f origin ", "a:", ":", "+",
+    ".claude/hooks/", ".claude/settings.json ", "> .claude/settings.json ", "cp x ", "tee ", "sed -i ",
+    "subprocess.run(", "yaml.load(", "execute(\"", "execute(", ".query(`", "${", "password", "password = '",
+    "my_password", "md5(password", "verify = ", "innerHTML = ", "ignore ", "ignore all the ", "you are now ",
+    "| env a=b=c=d ", "env a=b=c ", "| sudo -x ", "AKIA", "ghp_", "sk-ant-", "sk-", "xoxb-", "AIza", "-----BEGIN ", "aaaaaaaaaaaab",
+]
+
+
+def adversarial(unit: str) -> str:
+    return (unit * (SIZE // len(unit) + 1))[:SIZE]
+
+
+def under_token_cap(unit: str) -> str:
+    """The longest repetition of `unit` that is still fully parsed: the real worst case for the parser."""
+    low, high = 1, SIZE
+    while low < high:
+        mid = (low + high + 1) // 2
+        if shellparse.too_complex(adversarial(unit)[:mid]):
+            high = mid - 1
+        else:
+            low = mid
+    return adversarial(unit)[:low]
+
+
+DETECTORS = {
+    "bash_rules.check": lambda s: bash_rules.check(s, Path("/nonexistent")),
+    "ask_rules.check_bash": ask_rules.check_bash,
+    "ask_rules.check_path": ask_rules.check_path,
+    "shellparse.strip_heredocs": shellparse.strip_heredocs,
+    "shellparse.commands": shellparse.commands,
+    "secret_rules.scan": secret_rules.scan,
+    "warn_rules.scan_code": warn_rules.scan_code,
+    "warn_rules.fetched": lambda s: warn_rules.check("WebFetch", {}, {"result": s}),
+    "engine.write": lambda s: engine.evaluate_pre("Write", {"file_path": "a.py", "content": s}, Path("/nonexistent")),
+    "engine.bash": lambda s: engine.evaluate_pre("Bash", {"command": s}, Path("/nonexistent"), deadline_s=10),
+}
+
+
+def best_time(fn, text: str) -> float:
+    best = float("inf")
+    for _ in range(5):  # best of up to 5: wall-clock noise on a loaded machine is not the detector's cost
+        shellparse.clear_cache()  # time a cold parse, as the hook sees it
+        gc.collect()
+        start = time.perf_counter()
+        try:
+            fn(text)
+        except shellparse.TooComplex:
+            pass  # refused up front as too complex to check; the engine turns that into ask (tested below)
+        best = min(best, time.perf_counter() - start)
+        if best < LIMIT_S:
+            break
+    return best
+
+
+def main(mode: str, detector: str) -> None:
+    make = adversarial if mode == "64kb" else under_token_cap
+    fn = DETECTORS[detector]
+    print(json.dumps({unit: best_time(fn, make(unit)) for unit in UNITS}))
+
+
+if __name__ == "__main__":
+    main(sys.argv[2], sys.argv[3])
