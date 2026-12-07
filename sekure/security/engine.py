@@ -40,9 +40,9 @@ def _evaluate(tool_name: str, tool_input: Any, cwd: Path, deadline: float) -> De
         subject, steps = _edit_steps(tool_name, tool_input)
     asks: list[Finding] = []
     for step in steps:
+        # Every finding a step returned is decided first: a deny is final, even when the step was slow.
+        # The deadline only turns "not decided yet" into ask.
         for finding in step():
-            if _past(deadline):
-                raise _Deadline
             if allow.is_allowed(finding.rule_id, subject, entries):
                 continue
             if not finding.rule_id.startswith("ask."):

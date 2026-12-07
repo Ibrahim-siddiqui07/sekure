@@ -1,10 +1,12 @@
 import json
+import time
 from pathlib import Path
 
 import pytest
 
 from sekure import paths
 from sekure.security import allow, ask_rules, engine
+from sekure.security.types import Finding
 
 CWD = Path("/nonexistent")
 AWS = "AKIA" + "Q" * 16
@@ -187,3 +189,39 @@ def test_heredoc_body_is_data_unless_it_feeds_a_shell():
 def test_rm_parent_glob_is_not_catastrophic():
     assert pre("Bash", command="rm -rf ../*").kind == "allow"
     assert pre("Bash", command="rm -rf ..").kind == "deny"
+
+
+# --- deadline: a deny already found is never downgraded ---
+
+def _slow(result, seconds=0.3):
+    def detector(*_a):
+        time.sleep(seconds)
+        return result
+    return detector
+
+
+def test_slow_denying_detector_still_denies(monkeypatch):
+    deny = [Finding("bash.rce-pipe", "r", "h")]
+    monkeypatch.setattr("sekure.security.bash_rules.check", _slow(deny))
+    decision = engine.evaluate_pre("Bash", {"command": "ls"}, CWD, deadline_s=0.05)
+    assert (decision.kind, decision.rule_id) == ("deny", "bash.rce-pipe")
+
+
+def test_slow_detector_after_a_deny_does_not_downgrade(monkeypatch):
+    monkeypatch.setattr("sekure.security.bash_rules.check", lambda *_a: [Finding("bash.rce-pipe", "r", "h")])
+    monkeypatch.setattr("sekure.security.ask_rules.check_bash", _slow([]))
+    decision = engine.evaluate_pre("Bash", {"command": "ls"}, CWD, deadline_s=0.05)
+    assert (decision.kind, decision.rule_id) == ("deny", "bash.rce-pipe")
+
+
+def test_genuinely_slow_clean_detector_asks(monkeypatch):
+    monkeypatch.setattr("sekure.security.bash_rules.check", _slow([]))
+    decision = engine.evaluate_pre("Bash", {"command": "ls"}, CWD, deadline_s=0.05)
+    assert (decision.kind, decision.rule_id) == ("ask", "sekure.deadline")
+
+
+def test_slow_step_with_ask_then_deny_findings_denies(monkeypatch):
+    found = [Finding("ask.sudo", "r", "h"), Finding("bash.destructive-rm", "r", "h")]
+    monkeypatch.setattr("sekure.security.bash_rules.check", _slow(found))
+    decision = engine.evaluate_pre("Bash", {"command": "ls"}, CWD, deadline_s=0.05)
+    assert (decision.kind, decision.rule_id) == ("deny", "bash.destructive-rm")
