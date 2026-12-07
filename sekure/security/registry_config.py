@@ -185,11 +185,19 @@ class Registries:
         self._npm: dict[tuple, tuple[_Npm, bool]] = {}
         self._pypi: dict[tuple, tuple[bool, frozenset[str], bool]] = {}
         self._dirs: list[Path] | None = None
+        self._base: dict[str, str] | None = None
+        self._merged: dict[tuple[tuple[str, str], ...], dict[str, str]] = {}
 
     def _env(self, request: InstallRequest | None) -> dict[str, str]:
-        """Hook environment plus the command's own assignments (`VAR=x npm i`, `export VAR=x; ...`)."""
-        merged = {**self.env, **dict(request.assignments)} if request is not None else self.env
-        return _lower_env(merged)
+        """Hook environment plus the command's own assignments (`VAR=x npm i`, `export VAR=x; ...`), lower-cased.
+        The base map is built once; each distinct set of assignments is merged once."""
+        if self._base is None:
+            self._base = _lower_env(self.env)
+        if request is None or not request.assignments:
+            return self._base
+        if request.assignments not in self._merged:
+            self._merged[request.assignments] = {**self._base, **_lower_env(dict(request.assignments))}
+        return self._merged[request.assignments]
 
     # ----- files -----
 

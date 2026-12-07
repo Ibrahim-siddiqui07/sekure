@@ -187,7 +187,8 @@ CASES = [
     ("{ pnpm add zod; }", [("npm", "pnpm", ("zod",), 0, True)]),
     ("echo $(npm i foo)", [("npm", "npm", ("foo",), 0, True)]),
     ("npm i foo && pip install bar", [("npm", "npm", ("foo",), 0, True), ("pypi", "pip", ("bar",), 0, True)]),
-    ("npm i foo; npm i foo", [("npm", "npm", ("foo",), 0, True), ("npm", "npm", ("foo",), 0, True)]),
+    ("npm i foo; npm i foo", [("npm", "npm", ("foo",), 0, True)]),
+    ("npm i foo; npm_config_x=1 npm i foo", [("npm", "npm", ("foo",), 0, True), ("npm", "npm", ("foo",), 0, True)]),
     ("bash <<EOF\nnpm i foo\nEOF", [("npm", "npm", ("foo",), 0, True)]),
 ]
 

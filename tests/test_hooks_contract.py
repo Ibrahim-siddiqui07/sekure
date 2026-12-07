@@ -411,3 +411,15 @@ def test_pre_non_install_command_is_unaffected_by_the_proxy(tmp_path):
                              for _ in range(TIMING_RUNS)), key=lambda r: r[1])
     assert proc.returncode == 0 and proc.stdout == "" and proc.stderr == ""
     assert elapsed < 0.25 * SLACK, f"pre_tool took {elapsed:.3f}s"
+
+
+def test_pre_huge_repetitive_install_command_stays_in_budget(tmp_path):
+    from tests.security.pkg_fakes import silent_server
+    exports = "export " + " ".join(f"a{i}=" for i in range(5000))
+    command = f"sh -c '{exports}'; sh -c '" + "npm i ghostz;" * 2000 + "'"
+    with silent_server() as port:
+        proc, elapsed = run_pre_offline(tmp_path, command, port)
+    out = verdict(proc)
+    print(f"LATENCY pre_tool 5000 exports + 2000 installs {elapsed:.3f}s (budget 2.2s)")
+    assert out["permissionDecision"] == "ask"
+    assert elapsed < 2.2 * SLACK, f"pre_tool took {elapsed:.3f}s"

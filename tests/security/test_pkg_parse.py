@@ -127,3 +127,37 @@ def test_shellparse_reports_wrappers_that_change_directory(command, expected):
 def test_wrapper_directory_change_is_the_doubt():
     (request,) = pkg_parse.parse("env -C sub npm i foo")
     assert "another directory" in request.doubt
+
+
+def test_prefix_assignments_belong_to_their_own_command():
+    npm, pip = pkg_parse.parse("A_npm_config_registry=1 npm_config_registry=https://x npm i foo; "
+                               "PIP_INDEX_URL=https://y pip install bar")
+    assert ("npm_config_registry", "https://x") in npm.assignments
+    assert ("PIP_INDEX_URL", "https://y") not in npm.assignments
+    assert ("PIP_INDEX_URL", "https://y") in pip.assignments
+    assert ("npm_config_registry", "https://x") not in pip.assignments
+
+
+def test_only_config_related_exports_are_kept():
+    (request,) = pkg_parse.parse("export junk=1 npm_config_registry=https://x XDG_CONFIG_HOME=/c; npm i foo")
+    assert set(request.assignments) == {("npm_config_registry", "https://x"), ("XDG_CONFIG_HOME", "/c")}
+
+
+def test_every_env_key_the_config_reads_is_kept():
+    from sekure.security import registry_config as rc
+    keys = (*rc._NPM_ENV, *rc._NPM_TOKEN_ENV, *rc._PYPI_ENV, *rc._PYPI_NO_INDEX_ENV, *rc._NPM_FILE_ENV,
+            *rc._PYPI_FILE_ENV, "npm_config_@acme:registry", "yarn_npm_scopes")
+    for key in keys:
+        assert pkg_parse.config_env(key.upper()) and pkg_parse.config_env(key), key
+    assert not pkg_parse.config_env("junk")
+
+
+def test_repeated_installs_become_one_request():
+    requests = pkg_parse.parse("npm i ghostz;" * 50 + "pip install ghostz")
+    assert [(r.ecosystem, r.names) for r in requests] == [("npm", ("ghostz",)), ("pypi", ("ghostz",))]
+
+
+def test_repeated_names_are_deduplicated_before_the_cap():
+    (request,) = pkg_parse.parse("npm i " + "a " * 40 + " ".join(f"p{i}" for i in range(15)))
+    assert request.names == ("a", *(f"p{i}" for i in range(15)))
+    assert not request.unverifiable

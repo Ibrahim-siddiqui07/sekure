@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
-from typing import Iterator, Mapping
+from typing import Iterable, Iterator, Mapping
 
 from . import shellparse
 
@@ -543,15 +543,35 @@ def _commands(text: str, depth: int, seen: set[str]) -> Iterator[shellparse.Comm
                     yield from _commands(script, depth + 1, seen)
 
 
-def _assignments(cmd: shellparse.Command) -> Iterator[tuple[str, str]]:
-    prefix = cmd.words[: len(cmd.words) - len(cmd.argv)]
-    words = list(prefix)
-    if cmd.tool in ("export", "declare", "typeset"):
-        words.extend(cmd.argv[1:])
+# Env var names (lower-cased prefixes) that registry and config detection reads; other assignments are dropped,
+# so thousands of unrelated `export`s cannot slow the check down.
+_CONFIG_ENV = ("npm_", "node_auth_token", "bun_", "yarn_", "pip_", "uv_", "xdg_config_home", "prefix", "path",
+               "virtual_env", "conda_prefix")
+
+
+def config_env(key: str) -> bool:
+    """`key` is an environment variable that the registry config detection reads."""
+    return key.lower().startswith(_CONFIG_ENV)
+
+
+def _pairs(words: Iterable[str]) -> Iterator[tuple[str, str]]:
     for word in words:
         if shellparse.is_assignment(word):
             key, _, value = word.partition("=")
-            yield key, value
+            if config_env(key):
+                yield key, value
+
+
+def _prefix_assignments(cmd: shellparse.Command) -> tuple[tuple[str, str], ...]:
+    """`VAR=x npm i`: assignments that apply to this command only."""
+    return tuple(_pairs(cmd.words[: len(cmd.words) - len(cmd.argv)]))
+
+
+def _exports(cmd: shellparse.Command) -> tuple[tuple[str, str], ...]:
+    """`export VAR=x`: assignments that apply to later commands (taken command-wide, which can only add doubt)."""
+    if cmd.tool in ("export", "declare", "typeset"):
+        return tuple(_pairs(cmd.argv[1:]))
+    return ()
 
 
 def _capped(requests: list[InstallRequest]) -> list[InstallRequest]:
@@ -560,7 +580,7 @@ def _capped(requests: list[InstallRequest]) -> list[InstallRequest]:
     out = []
     for req in requests:
         names, extra = [], 0
-        for name in req.names:
+        for name in dict.fromkeys(req.names):
             key = (req.ecosystem, name)
             if key in seen or len(seen) < MAX_NAMES:
                 seen.add(key)
@@ -580,7 +600,7 @@ def _capped(requests: list[InstallRequest]) -> list[InstallRequest]:
 def _parse(command: str) -> list[InstallRequest]:
     text = shellparse.strip_heredocs(command)  # heredoc bodies are data unless they feed a shell
     cmds = list(_commands(text, 0, set()))
-    found: list[InstallRequest] = []
+    found: dict[InstallRequest, None] = {}  # identical installs (`npm i x; npm i x`) are checked once
     for cmd in cmds:
         argv = cmd.argv
         if argv and argv[0] != shellparse.SUB:
@@ -588,16 +608,15 @@ def _parse(command: str) -> list[InstallRequest]:
             if request is not None and not request.doubt and shellparse.wrapper_changes_directory(cmd.words):
                 request = replace(request, doubt="a wrapper runs it in another directory")
             if request is not None:
-                found.append(request)
+                found[replace(request, assignments=_prefix_assignments(cmd))] = None
     if not found:
         return []
-    assignments = tuple(pair for cmd in cmds for pair in _assignments(cmd))
+    exports = tuple(pair for cmd in cmds for pair in _exports(cmd))
     moves = any(cmd.tool in ("cd", "pushd") for cmd in cmds)
     out = []
     for req in found:
         doubt = req.doubt or ("the command changes directory first" if moves else "")
-        out.append(InstallRequest(req.ecosystem, req.tool, req.names, req.unverifiable, doubt, req.options,
-                                  assignments, req.program))
+        out.append(replace(req, doubt=doubt, assignments=exports + req.assignments))
     return _capped(out)
 
 
