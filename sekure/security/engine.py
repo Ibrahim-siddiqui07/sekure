@@ -29,7 +29,7 @@ def evaluate_pre(tool_name: str, tool_input: Any, cwd: Path, deadline_s: float =
         return _evaluate(tool_name, tool_input, cwd, time.monotonic() + deadline_s)
     except _Deadline:
         return Decision("ask", "sekure.deadline", "security checks ran out of time", "confirm this action manually")
-    except shellparse.TooComplex:
+    except shellparse.TooComplex:  # more tokens than the detectors can check in budget
         return _OVERSIZED
     except Exception as exc:  # noqa: BLE001 - a broken detector must not silently allow
         return Decision("deny", CHECK_ERROR, f"security check failed ({type(exc).__name__})", "rerun the action or report it")
@@ -69,9 +69,7 @@ def _oversized(command: Any) -> bool:
     """Checked before any regex runs: padding must not buy time past the hook timeout."""
     if not isinstance(command, str) or len(command) <= MAX_COMMAND_BYTES // 4:
         return False
-    if len(command) > MAX_COMMAND_BYTES or len(command.encode("utf-8", "surrogatepass")) > MAX_COMMAND_BYTES:
-        return True
-    return shellparse.too_complex(command)
+    return len(command) > MAX_COMMAND_BYTES or len(command.encode("utf-8", "surrogatepass")) > MAX_COMMAND_BYTES
 
 
 def _past(deadline: float) -> bool:

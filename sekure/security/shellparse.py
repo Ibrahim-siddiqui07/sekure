@@ -13,7 +13,7 @@ from typing import Iterator, NamedTuple
 
 MAX_DEPTH = 3  # strings re-parsed as code
 MAX_NEST = 12  # nested groups and substitutions within one parse
-MAX_TOKENS = 8_000  # real history peaks near 1.2k; beyond this a command is too complex to check in budget
+MAX_TOKENS = 8_000  # real history peaks near 1.2k tokens; beyond this a command is too complex to check in budget
 SUB = "\x00"  # placeholder word where a $(..), `..`, <(..) or >(..) stood
 
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
@@ -26,6 +26,7 @@ _OPS3 = frozenset({"<<<", "<<-", "&>>"})
 _OPS2 = frozenset({"<<", ">>", "&&", "||", "|&", ";;", "<(", ">(", "&>", ">&", ">|", "<&", "<>"})
 _RUN = re.compile(r"(?:[^\s'\"\\$`|&;()<>]|\$(?![('\"]))+")
 _ESCAPES = re.compile(r"(?:\\[^\n])+")
+_BLANKS = re.compile(r"[ \t\r]+")
 _DQ_RUN = re.compile(r'[^"\\]+')
 _ANSI = re.compile(r"(?:[^'\\]|\\.)*", re.S)
 _HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)([A-Za-z_]\w{0,63})\1")
@@ -96,19 +97,12 @@ class TooComplex(ValueError):
     """More tokens than the hook can check within its time budget; the engine asks instead."""
 
 
-_OPERATOR_CHARS = "|&;()<>`\n"
-
-
-def token_estimate(text: str) -> int:
-    """Upper-bound-ish token count at C speed, so the limit is enforced before any Python-level loop."""
-    return len(text.split()) + sum(text.count(c) for c in _OPERATOR_CHARS)
-
-
 def too_complex(text: str) -> bool:
-    return len(text) > MAX_TOKENS and token_estimate(text) > MAX_TOKENS
-
-
-Pipeline = list[Command]
+    try:
+        lex(text)
+    except TooComplex:
+        return True
+    return False
 
 
 # ---------- lexer ----------
@@ -161,11 +155,14 @@ def _operator(text: str, i: int) -> str:
 
 @lru_cache(maxsize=64)
 def lex(text: str) -> tuple[Token, ...]:
+    """Tokens (quotes removed, operators separate). Raises TooComplex past MAX_TOKENS, so the work is bounded."""
     toks: list[Token] = []
     parts: list[str] = []
     quoted = live = False
     i, n = 0, len(text)
     while i < n:
+        if len(toks) > MAX_TOKENS:
+            raise TooComplex(f"more than {MAX_TOKENS} tokens")
         ch = text[i]
         if ch in " \t\r\n":
             if parts or quoted:
@@ -173,7 +170,9 @@ def lex(text: str) -> tuple[Token, ...]:
                 parts, quoted, live = [], False, False
             if ch == "\n":
                 toks.append(Token("\n", True))
-            i += 1
+                i += 1
+            else:
+                i = _BLANKS.match(text, i).end()
         elif ch == "#" and not parts and not quoted:
             j = text.find("\n", i)
             i = n if j < 0 else j
@@ -296,8 +295,6 @@ class _Parser:
 
 @lru_cache(maxsize=64)
 def _parse_cached(text: str) -> tuple[tuple[Command, ...], ...]:
-    if too_complex(text):
-        raise TooComplex(f"more than {MAX_TOKENS} tokens")
     return tuple(tuple(p) for p in _Parser(lex(text)).parse(None, 0))
 
 

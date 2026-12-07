@@ -308,3 +308,27 @@ def test_pre_tool_latency_on_100kb_write(tmp_path):
     print(f"LATENCY pre_tool 100KB write {elapsed:.3f}s (budget 0.25s)")
     assert proc.returncode == 0 and proc.stdout == ""
     assert elapsed < 0.25 * SLACK, f"pre_tool took {elapsed:.3f}s"
+
+
+PROSE = "Fixes the parser so a long body is one quoted word; nothing here is a command.\n"
+
+
+@pytest.mark.parametrize("command", [
+    'gh pr create --title "t" --body "' + (PROSE * 800)[:60_000] + '"',
+    "python3 -c '" + ("x = 1  # filler\n" * 4000)[:60_000] + "'",
+])
+def test_pre_tool_latency_on_60kb_bash_command(tmp_path, command):
+    assert 59_000 < len(command.encode()) < 64 * 1024  # parsed in full, not routed to sekure.oversized
+    payload = {"cwd": str(tmp_path), "tool_name": "Bash", "tool_input": {"command": command}}
+    env = {"SEKURE_HOME": str(tmp_path / "sekure-home"), "HOME": str(tmp_path / "home")}
+
+    def timed():
+        start = time.perf_counter()
+        result = run_hook("pre_tool.py", payload, env)
+        return result, time.perf_counter() - start
+
+    timed()  # warm the bytecode cache
+    proc, elapsed = min((timed() for _ in range(TIMING_RUNS)), key=lambda r: r[1])
+    print(f"LATENCY pre_tool 60KB bash {elapsed:.3f}s (budget 0.25s)")
+    assert proc.returncode == 0 and proc.stdout == "", proc.stdout[:300]
+    assert elapsed < 0.25 * SLACK, f"pre_tool took {elapsed:.3f}s"
