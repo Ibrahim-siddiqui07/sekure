@@ -38,6 +38,7 @@ Files matching the critical paths in the session context get three things: the s
 ## Routing
 | Intent | Skill |
 |---|---|
+| new project or big change: brainstorm, spec, plan | `plan` |
 | build, implement, add a feature | `build` |
 | error, failing, broken, bug | `debug` |
 | before saying anything is done | `verify` |

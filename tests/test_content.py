@@ -11,7 +11,7 @@ ROOT = Path(__file__).parents[1]
 SKILLS_DIR = ROOT / "skills"
 AGENTS_DIR = ROOT / "agents"
 CORE = ROOT / "sekure" / "templates" / "agents_core.md"
-EXPECTED_SKILLS = {"build", "debug", "verify", "review", "security", "slop", "perf",
+EXPECTED_SKILLS = {"build", "debug", "verify", "review", "security", "slop", "perf", "plan",
                    "browser", "research", "panel", "vault", "onboard"}
 EXPECTED_AGENTS = {"scout", "panel-critic", "panel-advocate", "panel-independent", "panel-judge"}
 # Agent Skills standard keys + documented Claude Code extensions.

@@ -11,6 +11,8 @@ Sekure adapts these files from https://github.com/obra/superpowers. Their front 
 - `skills/verify/references/verification-before-completion.md`
 - `skills/build/references/test-driven-development.md`
 - `skills/build/references/testing-anti-patterns.md`
+- `skills/plan/references/brainstorming.md` (visual-companion section removed)
+- `skills/plan/references/writing-plans.md`
 
 ```
 MIT License
