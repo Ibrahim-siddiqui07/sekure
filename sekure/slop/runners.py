@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
@@ -155,26 +156,27 @@ def _first_line(text: str) -> str:
     return next((line.strip() for line in text.splitlines() if line.strip()), "")[:200]
 
 
-def _run_chunks(tool: str, signals: tuple[str, ...], base: list[str], paths: list[str], cwd: Path,
-                parse: Callable[[str, Path], list[Finding]], root: Path) -> ToolRun:
+def _run_chunks(empty: ToolRun, base: list[str], paths: list[str], cwd: Path,
+                parse: Callable[[str], list[Finding]]) -> ToolRun:
     """Run `base + chunk` per chunk of paths. Exit 0 or 1 ("findings found") is normal; anything else, a timeout or
     unreadable output means the tool's signals are not measured."""
+    tool = empty.tool
     findings: list[Finding] = []
     for chunk in chunked(paths):
         try:
             out = subprocess.run([*base, *chunk], cwd=cwd, capture_output=True, text=True,
                                  timeout=TOOL_TIMEOUT_S, check=False)
         except subprocess.TimeoutExpired:
-            return ToolRun(tool, signals, error=f"{tool} timed out after {TOOL_TIMEOUT_S}s")
+            return replace(empty, error=f"{tool} timed out after {TOOL_TIMEOUT_S}s")
         except OSError as exc:
-            return ToolRun(tool, signals, error=f"{tool} could not start: {exc}")
+            return replace(empty, error=f"{tool} could not start: {exc}")
         if out.returncode not in (0, 1):
-            return ToolRun(tool, signals, error=f"{tool} exited {out.returncode}: {_first_line(out.stderr)}")
+            return replace(empty, error=f"{tool} exited {out.returncode}: {_first_line(out.stderr)}")
         try:
-            findings.extend(parse(out.stdout, root))
+            findings.extend(parse(out.stdout))
         except (ValueError, AttributeError, TypeError) as exc:
-            return ToolRun(tool, signals, error=f"unreadable {tool} output: {exc}")
-    return ToolRun(tool, signals, tuple(findings))
+            return replace(empty, error=f"unreadable {tool} output: {exc}")
+    return replace(empty, findings=tuple(findings))
 
 
 def run_ruff(root: Path, rels: list[str]) -> ToolRun:
@@ -186,7 +188,8 @@ def run_ruff(root: Path, rels: list[str]) -> ToolRun:
     # --isolated: a repo's ruff config cannot silence rules. --no-cache: never write .ruff_cache into the repo.
     base = [exe, "check", "--isolated", "--no-cache", "--config", f"lint.mccabe.max-complexity = {MAX_COMPLEXITY}",
             "--select", ",".join(RUFF_SELECT), "--output-format", "json", "--"]
-    return _run_chunks("ruff", RUFF_SIGNALS, base, rels, root, _parse_ruff, root.resolve())
+    resolved = root.resolve()
+    return _run_chunks(ToolRun("ruff", RUFF_SIGNALS), base, rels, root, lambda out: _parse_ruff(out, resolved))
 
 
 def run_biome(root: Path, rels: list[str]) -> ToolRun:
@@ -202,5 +205,5 @@ def run_biome(root: Path, rels: list[str]) -> ToolRun:
         (Path(config_dir) / "biome.json").write_text(biome_config_text(), encoding="utf-8")
         base = [exe, "lint", f"--config-path={config_dir}", "--reporter=rdjson", "--max-diagnostics=none",
                 "--colors=off", "--"]
-        return _run_chunks("biome", BIOME_SIGNALS, base, [str(resolved / rel) for rel in rels], Path(config_dir),
-                           _parse_rdjson, resolved)
+        return _run_chunks(ToolRun("biome", BIOME_SIGNALS), base, [str(resolved / rel) for rel in rels],
+                           Path(config_dir), lambda out: _parse_rdjson(out, resolved))
