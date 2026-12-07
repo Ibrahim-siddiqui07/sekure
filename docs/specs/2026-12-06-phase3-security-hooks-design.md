@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-06
 - **Status:** 3a implemented (no-network hooks, branch `feat/phase3-security-hooks`); 3b not started. Approved in conversation ("do stage 2 and 3"); tier decisions come from the parent spec section 7
-- **3a deviations:** `.env` copied with `scp`/`rsync`/`ssh` is an ask (`ask.env-transfer`), not a deny, because mining real history showed deploys; `.env` sent by `curl`/`wget`/`nc` and credential files (`~/.ssh/id_*`, `~/.aws/credentials`, netrc, gh hosts, keychain) sent by anything are still denied. Exfil is matched per statement (`;`, `&&`, newline), not across the whole command line. Heredoc bodies are treated as data unless the heredoc feeds a shell. `ssh -i <key>` and `--netrc-file` are not exfil. `rm -rf ..`, `../` and `../*` are denied, as are any direct child of `/` (`/tmp`, `/usr`), listed system directories, `*`/`./*`/`.` when the cwd is the repo root or home, and `find` from `/`, home, system directories or a parent with `-delete` or `-exec rm` (an unfiltered `find .` at the repo root too). Allowed calls emit no output (an explicit `allow` would bypass the user permission prompt).
+- **3a deviations:** `.env` copied with `scp`/`rsync`/`ssh` is an ask (`ask.env-transfer`), not a deny, because mining real history showed deploys; `.env` sent by `curl`/`wget`/`nc` and credential files (`~/.ssh/id_*`, `~/.aws/credentials`, netrc, gh hosts, keychain) sent by anything are still denied. Exfil is matched per statement (`;`, `&&`, newline), not across the whole command line. Heredoc bodies are data unless they feed a shell (`bash <<EOF`, `cat <<EOF | sh`), which is scanned as commands; a body fed to python/node/perl is checked only for remote code execution (exec of a URL, or a string literal that is itself an RCE pipeline), because shell rules misfire on other languages. `ssh -i <key>` and `--netrc-file` are not exfil. `rm -rf ..`, `../` and `../*` are denied, as are any direct child of `/` (`/tmp`, `/usr`), listed system directories, `*`/`./*`/`.` when the cwd is the repo root or home, and `find` from `/`, home, system directories or a parent with `-delete` or `-exec rm` (an unfiltered `find .` at the repo root too). Allowed calls emit no output (an explicit `allow` would bypass the user permission prompt).
 - **Parent:** `2026-12-06-sekure-design.md`
 
 ## Goal
@@ -20,7 +20,8 @@ Spike on Claude Code 2.1.296, recorded in `docs/research/research-claude-code-fa
 | A detector matches | **Deny**, with the rule ID, the reason and a fix hint |
 | A detector raises on this input | **Deny**, with "sekure check error, rerun or report"; only this action is blocked |
 | Environment broken (package won't import, Python < 3.11, `python3` missing) | **Fail open** (exit 0). SessionStart says "security hooks DISABLED: <cause>" |
-| Hook exceeds the internal deadline (250 ms; network checks have their own budget) | Detectors stop at the deadline. Block-tier checks are pure and fast; if a deadline still passes, **ask** (never silently allow) |
+| Hook exceeds the internal deadline (250 ms; network checks have their own budget) | Detectors stop at the deadline. Block-tier checks are pure and fast; if a deadline still passes, **ask** (never silently allow). A deny already found is returned first: the deadline only turns "not decided yet" into ask |
+| Bash command over 64 KB or 8,000 tokens (real history peaks near 1,200) | **Ask** (`sekure.oversized`) before any regex runs, so padding cannot push the hook past its 2 s timeout (which fails open). Every detector is linear: the shell is parsed by a bounded lexer/parser, regexes have no unbounded adjacent quantifiers, and a test times each detector on adversarial 64 KB input |
 
 `onFailure: "block"` is **not** used. It would turn an environment problem (python3 missing, an old Python on another machine) into a total lockout of Bash, Edit and Write.
 
@@ -29,8 +30,8 @@ Spike on Claude Code 2.1.296, recorded in `docs/research/research-claude-code-fa
 ### Block (PreToolUse deny)
 **Bash commands:**
 - **Destructive:** `rm -rf` on `/`, `~`, `$HOME`, `/*`, `.` at repo root or `..`; `mkfs*`; `dd of=/dev/*`; `chmod -R 777 /`; `:(){ :|:& };:`; `> /dev/sda`.
-- **Remote code execution:** `curl … | sh`, `curl … | bash`, `wget … | sh`, and `bash <(curl …)`, plus the same through `sudo`, `python -c` or `iex`.
-- **Credential exfiltration:** reading `~/.ssh/id_*`, `~/.aws/credentials`, `~/.config/gh/hosts.yml`, `~/.netrc`, `.env*` or a keychain dump (`security find-generic-password -w`, `security dump-keychain`) **and** sending it on in the same command (`curl`, `wget`, `nc`, `scp`, `ssh`, a pipe to the network).
+- **Remote code execution**, judged on parsed words so quoting, wrappers and grouping cannot hide it: `curl … | sh` (also `| sudo -u root bash`, `| command sh`, `| exec bash`, `| /usr/bin/env bash`, `| "bash"`, `{ curl …; } | sh`), `bash <(curl …)`, `source <(curl …)`, `eval "$(curl …)"`, `bash -c "$(curl …)"` or with backticks, `bash <<< "$(curl …)"`, `base64 -d | sh`, `python -c` exec of a URL, and `iex`. Wrappers (`sudo`, `doas`, `env`, `timeout`, `nice`, `nohup`, `command`, `exec`, `xargs`, `stdbuf`, `eval`) are stripped with their option values.
+- **Credential exfiltration:** reading `~/.ssh/id_*`, `~/.aws/credentials`, `~/.config/gh/hosts.yml`, `~/.netrc`, `.env*` or a keychain dump (`security find-generic-password -w`, `security dump-keychain`) **and** sending it on in the same command (`curl`, `wget`, `nc`, `scp`, `ssh`, a pipe to the network). The directories `~/.ssh`, `~/.aws`, `~/.gnupg` and `~/.config/gh` count as sources too (`tar c ~/.ssh | nc …`); an ssh remote command reads the remote machine and does not.
 - **Force-push to `main`/`master`:** `git push --force`/`-f`/`--force-with-lease` with an explicit `main` or `master` refspec.
 
 **Edit/Write/MultiEdit/NotebookEdit content:** high-confidence provider secrets only:
@@ -46,7 +47,7 @@ Spike on Claude Code 2.1.296, recorded in `docs/research/research-claude-code-fa
 Scan at most the first 512 KB of new content. Generic and entropy rules are **not** in the block tier.
 
 ### Ask (PreToolUse `ask`)
-- Edits to:
+- Edits to (paths compared case-insensitively; for Bash, only real write targets: redirects other than `/dev/*` and fd duplicates, `cp`/`mv`/`install`/`ln`/`rsync` destinations, `tee`, `sed -i`/`perl -i`, `rm`, `curl -o`/`wget -O`, `dd of=`):
   - `.claude/settings.json`, `.claude/settings.local.json` and anything under `.claude/hooks/`
   - `.mcp.json`
   - `.github/workflows/*`
@@ -96,7 +97,8 @@ PreToolUse on `npm|pnpm|yarn|bun add/install <pkg>`, `pip install <pkg>`, `uv ad
 - **Detector corpora** (positive and negative) per rule: `tests/security/corpus_*.py`. Key-shaped strings are built from concatenated pieces, so the repo itself holds no literal secrets and Sekure's own hook won't block edits to its tests.
 - **Benign near-misses that must pass:** `rm -rf node_modules`, `rm -rf ./build`, `curl -o file URL`, `git push`, `git push --force origin feature/x`, `cat .env.example`, `echo $AWS_REGION`.
 - **Real-command false-positive check (local only):** mine Bash commands from `~/.claude/projects/*/*.jsonl` and assert zero blocks. Gated behind an env var and never committed, because transcripts may contain secrets.
-- **Hook contract:** deny/ask JSON shape, exit 0, environment-broken fail-open, detector-exception deny, and latency within budget.
+- **Hook contract:** deny/ask JSON shape, exit 0, environment-broken fail-open, detector-exception deny, and latency within budget (including a 60 KB Bash command).
+- **Linear time:** every detector on adversarial 64 KB inputs and on inputs just under the token cap, timed in a coverage-free subprocess (`tests/security/test_redos.py`).
 - **Live spike** (already done) plus one end-to-end `claude -p` check that a planted `curl … | sh` is denied while a normal command runs.
 
 ## Out of scope
