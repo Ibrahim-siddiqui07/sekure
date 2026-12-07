@@ -1,14 +1,12 @@
 """Block-tier Bash detectors. Pure functions: command text in, findings out."""
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 
-from . import rce, shellparse
+from . import delete_rules, rce, shellparse
 from .types import Finding
 
-_SYSTEM_DIRS = {"/", "/Users", "/home"}
 _NO_NETWORK_DEV = ("null", "zero", "stdout", "stderr", "tty", "fd")
 _SENSITIVE_PATHS = re.compile(
     r"\.aws/credentials|\.config/gh/hosts\.yml|(?<![\w-])\.netrc(?![\w-])|\.ssh/id_[\w.-]+|"
@@ -24,7 +22,6 @@ _FORK_BOMB = re.compile(
 _RAW_DISK = re.compile(r"/dev/(?:sd|hd|vd|nvme|disk|rdisk|mmcblk)")
 _DD_OF = re.compile(r"\bof=/dev/(?!(?:" + "|".join(_NO_NETWORK_DEV) + r")(?:\W|$))")
 _PUSH_REFSPEC = re.compile(r"^\+?(?:[^:]+:)?(?:refs/heads/)?(?:main|master)$")
-_WORLD_WRITABLE = {"777", "0777", "a+rwx", "ugo+rwx", "a=rwx"}
 _NETWORK_SENDERS = frozenset({"curl", "wget", "nc", "ncat", "netcat", "socat"})
 _COPY_SENDERS = frozenset({"scp", "sftp", "rsync", "ssh"})
 _KEYCHAIN_READS = frozenset({"find-generic-password", "find-internet-password"})
@@ -49,9 +46,11 @@ def _check_words(words: list[str], cwd: Path) -> list[Finding]:
     name = shellparse.name(words)
     out: list[Finding] = []
     if name == "rm":
-        out.extend(_check_rm(words[1:], cwd))
+        out.extend(delete_rules.check_rm(words[1:], cwd))
+    elif name == "find":
+        out.extend(delete_rules.check_find(words[1:], cwd))
     elif name == "chmod":
-        out.extend(_check_chmod(words[1:], cwd))
+        out.extend(delete_rules.check_chmod(words[1:], cwd))
     elif re.fullmatch(r"mkfs(?:\.\w+)?|newfs(?:_\w+)?", name):
         out.append(Finding("bash.destructive-disk", "formats a filesystem", "run it by hand if you really mean it"))
     elif name == "diskutil" and len(words) > 1 and re.match(r"(?i)(erase|partition|zero|secureerase|reformat)", words[1]):
@@ -61,56 +60,6 @@ def _check_words(words: list[str], cwd: Path) -> list[Finding]:
     elif name == "git":
         out.extend(_check_git(words))
     return out
-
-
-def _expand(token: str) -> str:
-    return os.path.normpath(os.path.expandvars(os.path.expanduser(token)))
-
-
-def _home() -> str:
-    return os.path.normpath(str(Path.home()))
-
-
-def _is_catastrophic(token: str, cwd: Path, home: str | None = None) -> bool:
-    base = token.rstrip("/") or "/"
-    glob = base.endswith("/*")
-    if glob:
-        base = base[:-2] or "/"
-    if all(part == ".." for part in base.split("/")):
-        return not glob
-    if base == ".":
-        return not glob and (cwd / ".git").exists()
-    home = home or _home()
-    expanded = _expand(base)
-    return expanded in {home, os.path.dirname(home)} | _SYSTEM_DIRS
-
-
-def _check_rm(args: list[str], cwd: Path) -> list[Finding]:
-    recursive = False
-    targets: list[str] = []
-    ended = False
-    for arg in args:
-        if not ended and arg == "--":
-            ended = True
-        elif not ended and arg.startswith("--"):
-            recursive = recursive or arg == "--recursive"
-        elif not ended and arg.startswith("-") and len(arg) > 1:
-            recursive = recursive or bool(set(arg[1:]) & {"r", "R"})
-        else:
-            targets.append(arg)
-    home = _home()
-    if recursive and any(_is_catastrophic(t, cwd, home) for t in targets):
-        return [Finding("bash.destructive-rm", "recursive delete of /, home, the repo root or a parent directory",
-                        "delete a specific subdirectory such as ./build instead")]
-    return []
-
-
-def _check_chmod(args: list[str], cwd: Path) -> list[Finding]:
-    recursive = any(a.startswith("-") and not a.startswith("--") and "R" in a for a in args) or "--recursive" in args
-    plain = [a for a in args if not a.startswith("-")]
-    if recursive and any(a in _WORLD_WRITABLE for a in plain) and any(_is_catastrophic(a, cwd) for a in plain):
-        return [Finding("bash.chmod-root", "recursive world-writable chmod on / or home", "chmod a specific directory instead")]
-    return []
 
 
 def _check_git(words: list[str]) -> list[Finding]:

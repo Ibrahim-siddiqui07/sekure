@@ -186,9 +186,9 @@ def test_heredoc_body_is_data_unless_it_feeds_a_shell():
     assert pre("Bash", command="cat <<EOF\nunterminated").kind == "allow"
 
 
-def test_rm_parent_glob_is_not_catastrophic():
-    assert pre("Bash", command="rm -rf ../*").kind == "allow"
-    assert pre("Bash", command="rm -rf ..").kind == "deny"
+def test_rm_parent_and_its_contents_are_catastrophic():
+    for command in ("rm -rf ..", "rm -rf ../", "rm -rf ../*", "rm -rf ../../*"):
+        assert pre("Bash", command=command).rule_id == "bash.destructive-rm", command
 
 
 # --- deadline: a deny already found is never downgraded ---

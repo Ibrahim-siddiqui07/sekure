@@ -101,3 +101,50 @@ def test_credential_directories_are_exfil_sources(command):
 @pytest.mark.parametrize("command", DIR_OK)
 def test_credential_directory_use_without_exfil_passes(command):
     assert ids(command) == set(), command
+
+
+# --- rm and find: parents, system directories, the repo root and home ---
+
+RM_DENY = [
+    "rm -rf ../*", "rm -rf ../", "rm -rf ../../*", "rm -rf /usr", "rm -rf /etc/", "rm -rf /bin", "rm -rf /var", "rm -rf /System",
+    "rm -rf /Library", "rm -rf /Applications", "rm -rf /opt", "rm -rf /tmp", "rm -rf /usr/*", "rm -rf //", "rm -rf /./usr",
+    "rm -rf /usr/../etc", "rm -rf /private/var", "rm -rf /usr/local", "rm -rf /usr/bin", 'rm -rf "$HOME"/*', "rm -rf ~/.*",
+    "find / -delete", "find ~ -delete", "find $HOME -name '*.bak' -exec rm -rf {} \;", "find / -name '*.log' -delete",
+    "find ~ -type f -execdir rm {} +", "find .. -delete", "find -L / -delete", "sudo find /usr -delete", "find /tmp -delete",
+]
+RM_ALLOW = [
+    "rm -rf node_modules dist build ./build .venv", "rm -rf /tmp/x", "find . -name '*.pyc' -delete", "rm -rf ../build",
+    "rm -rf ./*", "rm -rf *", "rm -rf .", "find /tmp -name 'pytest-*' -mtime +1 -delete", "find . -type d -name __pycache__ -exec rm -rf {} +",
+    "rm -rf /usr/local/lib/node_modules/foo", "find ~/project -delete", "find / -name '*.log'", "find ~ -name x -print",
+    "rm -rf ~/Library/Caches/foo", "rm -rf $HOME/old-project",
+]
+
+
+@pytest.mark.parametrize("command", RM_DENY)
+def test_catastrophic_rm_and_find_deny(command):
+    assert "bash.destructive-rm" in ids(command), command
+
+
+@pytest.mark.parametrize("command", RM_ALLOW)
+def test_targeted_rm_and_find_pass(command):
+    assert ids(command) == set(), command
+
+
+@pytest.mark.parametrize("command", ["rm -rf *", "rm -rf ./*", "rm -rf .*", "rm -rf .", "find . -delete", "find -delete"])
+def test_wiping_the_repo_root_denies(tmp_path, command):
+    (tmp_path / ".git").mkdir()
+    assert "bash.destructive-rm" in ids(command, tmp_path), command
+    sub = tmp_path / "pkg"
+    sub.mkdir()
+    assert ids(command, sub) == set(), command
+
+
+@pytest.mark.parametrize("command", ["rm -rf *", "rm -rf ./*", "rm -rf ."])
+def test_wiping_home_from_home_denies(monkeypatch, tmp_path, command):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert "bash.destructive-rm" in ids(command, tmp_path), command
+
+
+def test_filtered_find_at_repo_root_passes(tmp_path):
+    (tmp_path / ".git").mkdir()
+    assert ids("find . -name '*.pyc' -delete", tmp_path) == set()
