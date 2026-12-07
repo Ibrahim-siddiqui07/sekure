@@ -117,8 +117,9 @@ def targets(cmd: sp.Command) -> list[str]:
 
 
 def parts(path: str) -> list[str]:
+    """Normalized, case-folded path components (macOS and Windows file systems are case-insensitive)."""
     normalized = posixpath.normpath(path.replace("\\", "/"))
-    return [p for p in normalized.split("/") if p]
+    return [p.casefold() for p in normalized.split("/") if p]
 
 
 def is_config_dir(path: str) -> bool:

@@ -276,3 +276,14 @@ def test_config_writes_ask(command):
 @pytest.mark.parametrize("command", CONFIG_READS)
 def test_config_reads_do_not_ask(command):
     assert ask_rules.check_bash(command) == [], command
+
+
+@pytest.mark.parametrize("path", [".Claude/Settings.json", ".CLAUDE/settings.LOCAL.json", "/r/.claude/HOOKS/x.py", ".MCP.json",
+                                  ".GitHub/Workflows/ci.yml", "plugin/Hooks/Hooks.JSON"])
+def test_config_paths_match_case_insensitively(path):
+    assert [f.rule_id for f in ask_rules.check_path(path)] == ["ask.agent-config"]
+
+
+@pytest.mark.parametrize("command", ["echo x > .CLAUDE/settings.json", "rm -rf .Claude/Hooks", "cp x .GITHUB/workflows/"])
+def test_config_writes_match_case_insensitively(command):
+    assert "ask.agent-config" in {f.rule_id for f in ask_rules.check_bash(command)}
