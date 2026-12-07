@@ -79,6 +79,22 @@ CASES = [
     ("npm --registry https://r.example exec -- npm i foo", [("npm", "npm", ("foo",), 0, True)]),
     ("pipenv run --frob pip install foo", [("pypi", "pip", ("foo",), 0, False)]),
     ("uv run poetry run npx --no -- npm i foo", [("npm", "npm", ("foo",), 0, True)]),
+    # a runner's command string is a script
+    ('npx -c "npm i fakepkg"', [("npm", "npm", ("fakepkg",), 0, True)]),
+    ('npm exec -c "pip install fakepkg"', [("pypi", "pip", ("fakepkg",), 0, True)]),
+    ('npm exec --call="npm i fakepkg"', [("npm", "npm", ("fakepkg",), 0, True)]),
+    ('pnpm exec -c "npm i fakepkg"', [("npm", "npm", ("fakepkg",), 0, True)]),
+    ('pnpm exec --shell-mode "npm i fakepkg"', [("npm", "npm", ("fakepkg",), 0, True)]),
+    ('npx -c "cd x && npm i fakepkg"', [("npm", "npm", ("fakepkg",), 0, False)]),
+    ('npx -c "bash -c \'npm i fakepkg\'"', [("npm", "npm", ("fakepkg",), 0, True)]),
+    # a shell or wrapper launched by a runner is followed
+    ('uv run bash -c "pip install fakepkg"', [("pypi", "pip", ("fakepkg",), 0, True)]),
+    ('poetry run sh -c "pip install fakepkg"', [("pypi", "pip", ("fakepkg",), 0, True)]),
+    ('npx -y bash -c "npm i fakepkg"', [("npm", "npm", ("fakepkg",), 0, True)]),
+    ('uv run eval "npm i fakepkg"', [("npm", "npm", ("fakepkg",), 0, True)]),
+    ("uv run env -C d npm i foo", [("npm", "npm", ("foo",), 0, False)]),
+    ('pipenv run bash -c "pip install fakepkg"', [("pypi", "pip", ("fakepkg",), 0, False)]),
+    ("cat l | xargs uv run npm i", [("npm", "npm", (), 1, True)]),
     # pipx install and uv tool install (PyPI)
     ("pipx install foo", [("pypi", "pipx", ("foo",), 0, True)]),
     ("pipx install foo Bar_Baz", [("pypi", "pipx", ("foo", "bar-baz"), 0, True)]),

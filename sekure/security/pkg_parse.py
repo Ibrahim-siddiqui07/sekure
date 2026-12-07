@@ -8,6 +8,7 @@ registry name (path, URL, git, alias to something else, shell expansion) is repo
 from __future__ import annotations
 
 import re
+import shlex
 from dataclasses import dataclass, field, replace
 from typing import Iterable, Iterator, Mapping
 
@@ -268,7 +269,7 @@ NPM_EXEC = Options(
     _set("package call workspace allow-scripts"),
     _set("yes no workspaces include-workspace-root strict-allow-scripts dangerously-allow-all-scripts"),
     short_valued="cwp", short_flags="y", aliases={"c": "call", "w": "workspace", "p": "package", "y": "yes"},
-    dirs=_set("workspace workspaces include-workspace-root"), opaque=_set("package call"), npm_style=True,
+    dirs=_set("workspace workspaces include-workspace-root"), opaque=_set("package"), npm_style=True,
 )
 
 # pnpm 11: `pnpm help exec` (accepted before `exec` too: `pnpm -r exec`).
@@ -278,7 +279,7 @@ PNPM_EXEC = Options(
          "stream use-stderr workspace-root yes fail-if-no-match"),
     short_valued="CF", short_flags="hrcwy",
     aliases={"C": "dir", "F": "filter", "r": "recursive", "c": "shell-mode", "w": "workspace-root"},
-    dirs=_set("dir recursive workspace-root filter filter-prod"), opaque=_set("shell-mode"),
+    dirs=_set("dir recursive workspace-root filter filter-prod"),
 )
 
 # pipenv 2026.12: `pipenv --help` and `pipenv run --help`.
@@ -297,7 +298,7 @@ OPTIONS: dict[str, Options] = {
 
 # npm 11 `lib/utils/cmd-list.js`: install and install-test with their aliases (ci and install-ci-test take no names).
 _NPM_INSTALL = _set("install i in ins inst insta instal isnt isnta isntal isntall add install-test it")
-_RUNNER_DEPTH = 4  # `uv run poetry run npx npm i x`
+_RUNNER_DEPTH = 4  # runners around one command: `uv run poetry run npx npm i x`
 _BOOL_WORDS = frozenset({"true", "false", "null"})
 _PIP_TOOL = re.compile(r"pip(?:3(?:\.[0-9]{1,2})?)?")
 _PYTHON_TOOL = re.compile(r"python(?:3(?:\.[0-9]{1,2})?)?")
@@ -607,11 +608,14 @@ def _poetry(args: list[str]) -> tuple[_Scan, list[str]] | None:
     return scan, scan.positionals[1:]
 
 
-def _after(args: list[str], opts: Options, scan: _Scan) -> list[str]:
-    """The command a runner runs: its options (scanned into `scan`) end at the first word or at `--`."""
+def _after(args: list[str], opts: Options, scan: _Scan) -> tuple[list[str], bool]:
+    """The command a runner runs, and whether a `--` came before it: the runner's options (scanned into `scan`)
+    end at the first word or at `--`."""
     head = len(scan.positionals)
     _scan(args, opts, scan, stop=1)
-    return args[scan.end - 1:] if len(scan.positionals) > head else args[scan.end + 1:]
+    if len(scan.positionals) > head:
+        return args[scan.end - 1:], False
+    return args[scan.end + 1:], True
 
 
 # tool -> (verbs, options before the verb, options after it). npm's `x` is its alias for exec (`cmd-list.js`).
@@ -622,55 +626,38 @@ UV_RUN_MARK = ("runner", "uv run")  # recorded on installs run by `uv run`, whic
 _COREPACK_TOOL = re.compile(r"(npm|pnpm|yarn)(?:@[^/\s]*)?")
 
 
-def _runner(argv: list[str]) -> tuple[list[str], _Scan] | None:
-    """(the command run, the runner's own scan) when argv is a runner (`uv run`, `npx --no --`, `corepack pnpm`)."""
+def _runner(argv: list[str]) -> tuple[list[str], str | None, _Scan] | None:
+    """(the command run, or the shell string run instead, and the runner's own scan) when argv is a runner
+    (`uv run`, `npx --no --`, `npm exec -c '...'`, `corepack pnpm`), else None."""
     tool, args, scan = shellparse.name(argv), argv[1:], _Scan()
+    code = None
     if tool in _RUNNER_VERB:
         verbs, outer, inner = _RUNNER_VERB[tool]
         _scan(args, outer, scan, stop=1)
         if len(scan.positionals) != 1 or scan.positionals[0] not in verbs:
             return None
-        command = _after(args[scan.end:], inner, scan)
+        command, dashed = _after(args[scan.end:], inner, scan)
         if tool == "pipenv":
             scan.doubt_once("`pipenv run` loads the project's .env, which can set the index")
         if tool == "uv":
             scan.options.append(UV_RUN_MARK)
-        if tool == "uv" and command:
-            if any(name == "module" for name, _ in scan.options):
+            if command and any(name == "module" for name, _ in scan.options):
                 command = ["python", "-m", *command]
-            if "/" not in command[0]:
+            if command and "/" not in command[0]:
                 command = [".venv/bin/" + command[0], *command[1:]]  # uv runs the project venv's tools
+        if tool == "pnpm" and any(name == "shell-mode" for name, _ in scan.options):
+            code, command = " ".join(command), []
     elif tool == "npx":
-        command = _after(args, NPM_EXEC, scan)
+        command, dashed = _after(args, NPM_EXEC, scan)
     elif tool == "corepack" and args and _COREPACK_TOOL.fullmatch(args[0]):
         command = [_COREPACK_TOOL.fullmatch(args[0]).group(1), *args[1:]]
     else:
         return None
-    if shellparse.wrapper_changes_directory(command):
-        scan.doubt_once("a wrapper runs it in another directory")
-    stripped = shellparse.strip_wrappers(command)
-    if any(shellparse.is_assignment(word) for word in command[: len(command) - len(stripped)]):
-        scan.doubt_once("the runner sets environment variables first")
-    return stripped, scan
-
-
-def _request(argv: list[str], fed: bool = False) -> InstallRequest | None:
-    """The install in argv, looking through runners. `fed`: xargs appends names we cannot see. A runner's own
-    options are kept with the install's (`npm --registry X exec -- npm i`): they can only add custom signals."""
-    doubt, options = "", []
-    for _ in range(_RUNNER_DEPTH):
-        unwrapped = _runner(argv)
-        if unwrapped is None:
-            break
-        argv, scan = unwrapped
-        doubt = doubt or scan.doubt
-        options += scan.options
-        if not argv:
-            return None
-    request = _install(argv, fed)
-    if request is not None and (doubt or options):
-        request = replace(request, doubt=request.doubt or doubt, options=request.options + tuple(options))
-    return request
+    if tool in ("npm", "npx"):
+        calls = [value for name, value in scan.options if name == "call"]
+        if calls:
+            code, command = calls[-1], []
+    return command, code, scan
 
 
 def _install(argv: list[str], fed: bool) -> InstallRequest | None:
@@ -704,15 +691,49 @@ def _install(argv: list[str], fed: bool) -> InstallRequest | None:
 
 # ---------- commands ----------
 
-def _commands(text: str, depth: int, seen: set[str]) -> Iterator[shellparse.Command]:
-    """Every simple command, including groups, substitutions and strings run as shell code (`sh -c`, eval)."""
+@dataclass(frozen=True)
+class _Via:
+    """What the runners around a command pass on to it: doubt, their options, their `VAR=x` prefixes, xargs input."""
+
+    doubt: str = ""
+    options: tuple[tuple[str, str], ...] = ()
+    assignments: tuple[tuple[str, str], ...] = ()
+    fed: bool = False
+
+
+_DIRECT = _Via()
+_Seen = set[tuple[str, _Via]]
+
+
+def _commands(text: str, depth: int, seen: _Seen, via: _Via = _DIRECT,
+              hops: int = 0) -> Iterator[tuple[shellparse.Command, _Via]]:
+    """Every simple command, including groups, substitutions, strings run as shell code (`sh -c`, eval) and the
+    command a runner runs (`uv run bash -c '..'`, `npx -c '..'`), each with what its runners pass on. A runner's
+    command is re-parsed like any script, so shells, wrappers and further runners inside it are followed too."""
     for cmd in shellparse.walk(shellparse.parse(text)):
-        yield cmd
+        yield cmd, via
         if depth < shellparse.MAX_DEPTH:
             for script in shellparse.scripts(cmd):
-                if script not in seen:
-                    seen.add(script)
-                    yield from _commands(script, depth + 1, seen)
+                yield from _script(script, depth + 1, seen, via, hops)
+        argv = cmd.argv
+        ran = _runner(argv) if argv and argv[0] != shellparse.SUB and hops < _RUNNER_DEPTH else None
+        if ran is None:
+            continue
+        command, code, scan = ran
+        inner = _Via(via.doubt or scan.doubt, via.options + tuple(scan.options),
+                     via.assignments + _prefix_assignments(cmd), via.fed or shellparse.wrapped_by(cmd.words, "xargs"))
+        if code is not None:
+            if depth < shellparse.MAX_DEPTH:
+                yield from _script(code, depth + 1, seen, inner, hops + 1)
+        elif command:
+            yield from _script(shlex.join(command), depth, seen, inner, hops + 1)
+
+
+def _script(text: str, depth: int, seen: _Seen, via: _Via, hops: int) -> Iterator[tuple[shellparse.Command, _Via]]:
+    """Each distinct (script, context) is expanded once, so repeating it cannot multiply the work."""
+    if (text, via) not in seen:
+        seen.add((text, via))
+        yield from _commands(text, depth, seen, via, hops)
 
 
 # Env var names (lower-cased prefixes) that registry and config detection reads; other assignments are dropped,
@@ -771,26 +792,30 @@ def _capped(requests: list[InstallRequest]) -> list[InstallRequest]:
 
 def _parse(command: str) -> list[InstallRequest]:
     text = shellparse.strip_heredocs(command)  # heredoc bodies are data unless they feed a shell
-    cmds = list(_commands(text, 0, set()))
+    pairs = list(_commands(text, 0, set()))
     found: dict[InstallRequest, None] = {}  # identical installs (`npm i x; npm i x`) are checked once
-    for cmd in cmds:
+    for cmd, via in pairs:
         argv = cmd.argv
-        if argv and argv[0] != shellparse.SUB:
-            request = _request(argv, fed=shellparse.wrapped_by(cmd.words, "xargs"))
-            if request is not None and not request.doubt and shellparse.wrapper_changes_directory(cmd.words):
-                request = replace(request, doubt="a wrapper runs it in another directory")
-            if request is not None:
-                found[replace(request, assignments=_prefix_assignments(cmd))] = None
+        if not argv or argv[0] == shellparse.SUB:
+            continue
+        request = _install(argv, via.fed or shellparse.wrapped_by(cmd.words, "xargs"))
+        if request is None:
+            continue
+        doubt = request.doubt or via.doubt
+        if not doubt and shellparse.wrapper_changes_directory(cmd.words):
+            doubt = "a wrapper runs it in another directory"
+        found[replace(request, doubt=doubt, options=request.options + via.options,
+                      assignments=via.assignments + _prefix_assignments(cmd))] = None
     if not found:
         return []
+    cmds = [cmd for cmd, _ in pairs]
     exports = tuple(pair for cmd in cmds for pair in _exports(cmd))
     tools = {cmd.tool for cmd in cmds}
     first = ("the command changes directory first" if tools & {"cd", "pushd"}
              else "the command loads a file into the environment first" if tools & {"source", "."} else "")
     out = []
     for req in found:
-        doubt = req.doubt or first
-        out.append(replace(req, doubt=doubt, assignments=exports + req.assignments))
+        out.append(replace(req, doubt=req.doubt or first, assignments=exports + req.assignments))
     return _capped(out)
 
 

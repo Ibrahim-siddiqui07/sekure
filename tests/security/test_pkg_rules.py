@@ -243,7 +243,7 @@ def test_engine_allow_list_exact_match_for_pkg_missing(project, registry):
 
 
 def test_engine_parse_bug_is_a_check_error_deny(project, monkeypatch):
-    monkeypatch.setattr("sekure.security.pkg_parse._request", lambda argv: 1 / 0)
+    monkeypatch.setattr("sekure.security.pkg_parse._install", lambda argv, fed: 1 / 0)
     assert pre("npm i x", project).rule_id == engine.CHECK_ERROR
 
 
