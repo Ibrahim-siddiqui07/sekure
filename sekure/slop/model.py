@@ -1,0 +1,32 @@
+"""Shared value types for the slop scanner."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+TIER_WEIGHTS = {"A": 1.0, "B": 0.5}
+
+
+@dataclass(frozen=True, order=True)
+class Finding:
+    path: str
+    line: int
+    signal: str
+    tier: str  # "A" high precision, "B" judgment
+    rule: str  # tool rule id, e.g. "F401" or "sekure.chat-residue"
+    message: str
+
+    @property
+    def weight(self) -> float:
+        return TIER_WEIGHTS[self.tier]
+
+
+@dataclass(frozen=True)
+class ToolRun:
+    tool: str
+    signals: tuple[str, ...]  # what this tool measures
+    findings: tuple[Finding, ...] = ()
+    error: str | None = None  # set: the tool did not run, so its signals are "not measured"
+
+    @property
+    def measured(self) -> bool:
+        return self.error is None
