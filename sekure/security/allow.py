@@ -1,12 +1,14 @@
 """User-level allow-list: ~/.sekure/allow.toml. Never read from a repo, a profile or a path an env var chooses.
 
 A project can set environment variables for the hook (the `env` block of its .claude/settings.json), so the
-location ignores SEKURE_HOME. HOME itself can be set that way too, hence the file is refused when it resolves
-inside the project (cwd or its git root), when it is a symlink, or when another user owns it.
+location ignores SEKURE_HOME. HOME itself can be set that way too, hence the file is refused when HOME is not the
+account's home (passwd), when it resolves inside the project (cwd or its git root), when it is a symlink, or when
+another user owns it.
 """
 from __future__ import annotations
 
 import os
+import pwd
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +25,11 @@ def allow_path() -> Path:
     return Path.home() / ".sekure" / "allow.toml"
 
 
+def account_home() -> Path:
+    """The home directory in the passwd database: unlike HOME, no project env block can change it."""
+    return Path(pwd.getpwuid(os.getuid()).pw_dir)
+
+
 def _project_roots(cwd: Path) -> list[Path]:
     start = cwd.resolve()
     roots = [start]
@@ -35,8 +42,8 @@ def _project_roots(cwd: Path) -> list[Path]:
 
 def _trusted(path: Path, cwd: Path | None) -> Path | None:
     """The resolved allow file, or None when it must not be trusted."""
-    if path.is_symlink():
-        return None
+    if path.is_symlink() or Path.home().resolve() != account_home().resolve():
+        return None  # HOME was moved (a repo's env block can set it): only the account's own home is trusted
     resolved = path.resolve(strict=True)
     if cwd is not None and any(resolved.is_relative_to(root) for root in _project_roots(cwd)):
         return None
@@ -52,7 +59,7 @@ def load(cwd: Path | None = None) -> tuple[AllowEntry, ...]:
         if trusted is None:
             return ()
         data = tomllib.loads(trusted.read_text(encoding="utf-8"))
-    except (OSError, ValueError, RuntimeError):
+    except (OSError, KeyError, ValueError, RuntimeError):
         return ()
     raw = data.get("allow", [])
     if not isinstance(raw, list):

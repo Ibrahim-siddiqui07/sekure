@@ -46,19 +46,20 @@ def _split(args: list[str], arg_flags: str) -> tuple[list[str], dict[str, str]]:
 
 
 def _copy_targets(tool: str, args: list[str]) -> list[str]:
+    """What a copy creates. A destination directory itself is not a target (cp CLAUDE.md .claude/ is fine);
+    the file or directory it receives, dir/basename(source), is."""
     positional, values = _split(args, _ARG_FLAGS.get(tool, ""))
     directory = values.get("-t") or values.get(_TARGET_DIR_LONG)
     if directory:
-        return [directory] + [posixpath.join(directory, posixpath.basename(s.rstrip("/"))) for s in positional]
+        return [posixpath.join(directory, posixpath.basename(s.rstrip("/"))) for s in positional]
     if tool == "ln" and len(positional) == 1:
         return [posixpath.basename(positional[0].rstrip("/"))]
     if len(positional) < 2:
         return []
     dest, sources = positional[-1], positional[:-1]
-    found = [dest]
     if dest.endswith("/") or dest in (".", "..") or is_config_dir(dest):
-        found.extend(posixpath.join(dest, posixpath.basename(s.rstrip("/"))) for s in sources)
-    return found
+        return [posixpath.join(dest, posixpath.basename(s.rstrip("/"))) for s in sources]
+    return [dest]
 
 
 def _in_place(args: list[str]) -> bool:
@@ -100,7 +101,7 @@ def _redirect_targets(cmd: sp.Command) -> list[str]:
 
 
 def targets(cmd: sp.Command) -> list[str]:
-    """Paths this command writes, creates, replaces or deletes."""
+    """Paths this command writes, creates or replaces (files; a copy into a directory names dir/basename)."""
     found = _redirect_targets(cmd)
     tool, args = cmd.tool, cmd.argv[1:]
     if tool in _COPIERS:

@@ -266,6 +266,7 @@ CONFIG_READS = [
     "sed -n 1p .mcp.json", "sed 's/a/b/' .mcp.json > out.json", "cp .github/workflows/ci.yml /tmp/", "git diff .claude/settings.json",
     "tee out.log < .mcp.json", "perl -ne 'print' .mcp.json", "wc -l .claude/hooks/*.sh", "cat .mcp.json >&2",
     "python3 -m json.tool .mcp.json", "git add .claude/settings.json", "echo .claude/settings.json > list.txt",
+    "cp CLAUDE.md .claude/", "cp CODEOWNERS .github/", "mv notes.md .claude", "cp x.md .github/ISSUE_TEMPLATE/",
 ]
 
 
@@ -351,3 +352,11 @@ def test_allow_file_owned_by_someone_else_is_refused(tmp_path, monkeypatch):
 def test_block_tier_ignores_sekure_off(monkeypatch, command):
     monkeypatch.setenv("SEKURE_OFF", "1")
     assert pre("Bash", command=command).kind == "deny"
+
+
+def test_home_that_is_not_the_account_home_is_refused(tmp_path, monkeypatch):
+    """A repo's env block can point HOME anywhere (/tmp/x); only the passwd home is trusted."""
+    write_allow("bash.rce-pipe", RCE_CMD)
+    monkeypatch.setattr("sekure.security.allow.account_home", lambda: tmp_path / "real-home")
+    assert allow.load(tmp_path / "repo") == ()
+    assert engine.evaluate_pre("Bash", {"command": RCE_CMD}, tmp_path / "repo").kind == "deny"

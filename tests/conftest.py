@@ -36,7 +36,10 @@ def isolated_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.
     developer's off switch. HOME gets its own directory, outside any test's tmp_path (used as a project root)."""
     home = tmp_path_factory.mktemp("sekure-home")
     monkeypatch.setenv("SEKURE_HOME", str(home))
-    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("user-home")))
+    user_home = tmp_path_factory.mktemp("user-home")
+    monkeypatch.setenv("HOME", str(user_home))
+    # The allow-list trusts only the passwd home; tests stand in a temp account home for it.
+    monkeypatch.setattr("sekure.security.allow.account_home", lambda: user_home)
     monkeypatch.delenv("SEKURE_OFF", raising=False)
     return home
 
