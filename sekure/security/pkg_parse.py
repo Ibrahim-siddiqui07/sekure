@@ -776,10 +776,12 @@ def _parse(command: str) -> list[InstallRequest]:
     if not found:
         return []
     exports = tuple(pair for cmd in cmds for pair in _exports(cmd))
-    moves = any(cmd.tool in ("cd", "pushd") for cmd in cmds)
+    tools = {cmd.tool for cmd in cmds}
+    first = ("the command changes directory first" if tools & {"cd", "pushd"}
+             else "the command loads a file into the environment first" if tools & {"source", "."} else "")
     out = []
     for req in found:
-        doubt = req.doubt or ("the command changes directory first" if moves else "")
+        doubt = req.doubt or first
         out.append(replace(req, doubt=doubt, assignments=exports + req.assignments))
     return _capped(out)
 

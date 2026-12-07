@@ -46,6 +46,9 @@ CASES = [
     ("xargs --max-args 2 --max-procs=4 --process-slot-var V npm i x", [("npm", "npm", ("x",), 1, True)]),
     ("xargs --replace npm i x", [("npm", "npm", ("x",), 1, True)]),
     ("xargs --eof npm i x", [("npm", "npm", ("x",), 1, True)]),
+    # a sourced file can set the index
+    ("source ci.env && pip install internal-b", [("pypi", "pip", ("internal-b",), 0, False)]),
+    ("set -a; . ./ci.env; npm i internal-b", [("npm", "npm", ("internal-b",), 0, False)]),
     # runners: the command they run is parsed as usual; options they do not know make it non-confident
     ("uv run npm i foo", [("npm", "npm", ("foo",), 0, True)]),
     ("uv run --with x -- pip install foo", [("pypi", "pip", ("foo",), 0, True)]),
