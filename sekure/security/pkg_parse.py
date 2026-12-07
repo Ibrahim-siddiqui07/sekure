@@ -574,7 +574,7 @@ def _uv(args: list[str]) -> tuple[_Scan, list[str]] | None:
         _scan(rest, UV_TOOL, scan, stop=1)
         if scan.positionals == ["tool", "install"]:
             _scan(rest[scan.end:], UV_TOOL, scan)
-            return scan, scan.positionals[2:] + _spec_values(scan, UV_TOOL)
+            return scan, _editable(scan, scan.positionals[2:]) + _spec_values(scan, UV_TOOL)
     return None
 
 
@@ -588,7 +588,15 @@ def _pipx(args: list[str]) -> tuple[_Scan, list[str]] | None:
     if scan.positionals != ["install"]:
         return None
     _scan(args[scan.end:], PIPX, scan)
-    return scan, scan.positionals[1:] + _spec_values(scan, PIPX)
+    return scan, _editable(scan, scan.positionals[1:]) + _spec_values(scan, PIPX)
+
+
+def _editable(scan: _Scan, specs: list[str]) -> list[str]:
+    """With --editable the positionals are projects to build, not registry names: unverifiable."""
+    if specs and any(name == "editable" for name, _ in scan.options):
+        scan.unverifiable.extend(f"-e {spec}" for spec in specs)
+        return []
+    return specs
 
 
 def _poetry(args: list[str]) -> tuple[_Scan, list[str]] | None:

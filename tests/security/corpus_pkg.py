@@ -90,6 +90,9 @@ CASES = [
     ("uv tool install --with bar -w baz,qux foo", [("pypi", "uv", ("foo", "bar", "baz", "qux"), 0, True)]),
     ("uv tool install --with-requirements r.txt foo", [("pypi", "uv", ("foo",), 1, True)]),
     ("uv tool install -e ./tool", [("pypi", "uv", (), 1, True)]),
+    ("uv tool install --editable foo", [("pypi", "uv", (), 1, True)]),
+    ("pipx install -e foo", [("pypi", "pipx", (), 1, True)]),
+    ("pipx install --editable foo --preinstall bar", [("pypi", "pipx", ("bar",), 1, True)]),
     ("uv tool install --frob foo", [("pypi", "uv", ("foo",), 0, False)]),
     ("npm insta foo", [("npm", "npm", ("foo",), 0, True)]),
     ("npm in foo@latest", [("npm", "npm", ("foo",), 0, True)]),
@@ -269,6 +272,6 @@ VALUED_OPTION_PREFIXES = {
 # The command a runner runs follows its options: `<runner> <option> [value] pip install realpkg`.
 RUNNER_PREFIXES = {"uv-run": "uv run", "npm-exec": "npm exec", "pnpm-exec": "pnpm exec", "pipenv": "pipenv run"}
 RUNNERS_THAT_ADD_DOUBT = {"pipenv"}  # loads the project's .env, which can set an index
-FLAGS_THAT_ADD_DOUBT = {("bun", "analyze"), ("pnpm-exec", "shell-mode"), ("pnpm-exec", "recursive"),
+FLAGS_THAT_ADD_DOUBT = {("bun", "analyze"), ("uv-tool", "editable"), ("pipx", "editable"), ("pnpm-exec", "shell-mode"), ("pnpm-exec", "recursive"),
                         ("pnpm-exec", "workspace-root"), ("npm-exec", "workspaces"),
                         ("npm-exec", "include-workspace-root")}
