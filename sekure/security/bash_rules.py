@@ -29,11 +29,11 @@ _KEYCHAIN_READS = frozenset({"find-generic-password", "find-internet-password"})
 
 def check(command: str, cwd: Path) -> list[Finding]:
     """All block-tier findings for one Bash command."""
-    command = shellparse.strip_heredocs(command)
+    command, foreign = shellparse.split_heredocs(command)
     findings: list[Finding] = []
     for words in shellparse.commands(command):
         findings.extend(_check_words(words, cwd))
-    findings.extend(_check_text(command))
+    findings.extend(_check_text(command, foreign))
     findings.extend(_check_exfil(command))
     return _dedupe(findings)
 
@@ -135,14 +135,14 @@ def _check_git(words: list[str]) -> list[Finding]:
     return []
 
 
-def _check_text(command: str) -> list[Finding]:
+def _check_text(command: str, foreign: tuple[str, ...] = ()) -> list[Finding]:
     out: list[Finding] = []
     if _has_fork_bomb(command, 0):
         out.append(Finding("bash.fork-bomb", "fork bomb", "do not run this"))
     if _writes_raw_disk(command):
         out.append(Finding("bash.destructive-disk", "redirects output onto a raw disk device", "write to a file instead"))
-    if rce.is_rce(command):
-        out.append(Finding("bash.rce-pipe", "downloads and executes remote code without review",
+    if rce.is_rce(command) or any(rce.is_foreign_rce(body) for body in foreign):
+        out.append(Finding("bash.rce-pipe", "runs downloaded or encoded code without review",
                            "download to a file, read it, then run it"))
     return out
 

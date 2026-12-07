@@ -1,4 +1,8 @@
-"""Remote code execution: downloaded bytes reaching an interpreter. Works on parsed words, so quoting is normalized."""
+"""Remote code execution: downloaded (or encoded) bytes reaching an interpreter.
+
+Works on parsed words, so quoting (`"bash"`, `b''ash`), wrappers (`sudo -u root`, `command`, `exec`, `env`) and
+grouping (`{ curl x; } | sh`) are normalized before any rule looks at them.
+"""
 from __future__ import annotations
 
 import re
@@ -6,18 +10,29 @@ import re
 from . import shellparse as sp
 
 FETCHERS = frozenset({"curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"})
-_IEX = frozenset({"iex", "invoke-expression"})
-_SOURCE = frozenset({"source", "."})
-_INTERP = re.compile(r"python[0-9.]{0,8}|pypy[0-9.]{0,8}|perl|ruby|node|php")
-_STDIN_PATHS = frozenset({"-", "/dev/stdin", "/dev/fd/0"})
-
-
-_HINTS = ("curl", "wget", "iwr", "irm", "invoke-", "urlopen", "requests.get")
+# Every rule needs one of these words; when none is present the walk is skipped (quoting cannot hide them:
+# the text is built from words after quote removal).
+_HINTS = ("curl", "wget", "iwr", "irm", "invoke-", "urlopen", "requests.get", "base64", "downloadstring")
 
 
 def is_rce(command: str) -> bool:
-    text = sp.words_text(command)  # every rule needs a fetch word; skip the walk when none is present
+    text = sp.words_text(command)
     return any(h in text for h in _HINTS) and _scan(sp.parse(command), 0)
+
+
+_LITERAL = re.compile(r""""([^"\\\n]{1,2000})"|'([^'\\\n]{1,2000})'|`([^`\\\n]{1,2000})`""")
+
+
+def is_foreign_rce(body: str) -> bool:
+    """Python/node/... code fed by a heredoc: exec of a URL, or a string literal that is itself an RCE pipeline
+    (os.system("curl x | sh")). Only this check runs on such code: it is not shell, so shell rules would misfire."""
+    if _python_exec_url(body):
+        return True
+    if not any(h in body.lower() for h in _HINTS):
+        return False
+    literals = (m.group(m.lastindex) for m in _LITERAL.finditer(body))
+    shell = "\n".join(lit for lit in literals if any(h in lit.lower() for h in _HINTS))
+    return bool(shell) and is_rce(shell)
 
 
 def _scan(pipelines: list[sp.Pipeline], depth: int) -> bool:
@@ -25,13 +40,13 @@ def _scan(pipelines: list[sp.Pipeline], depth: int) -> bool:
 
 
 def _pipe_rce(pipe: sp.Pipeline, depth: int) -> bool:
-    fetched = False
+    untrusted = False
     for index, cmd in enumerate(pipe):
-        if index and fetched and _runs_stdin(cmd):
+        if index and untrusted and sp.reads_code_from_stdin(cmd):
             return True
         if _cmd_rce(cmd, depth):
             return True
-        fetched = fetched or has_fetcher([[cmd]])
+        untrusted = untrusted or has_fetcher([[cmd]]) or _decodes([[cmd]])
     return False
 
 
@@ -39,53 +54,16 @@ def has_fetcher(pipelines: list[sp.Pipeline]) -> bool:
     return any(c.tool in FETCHERS for c in sp.walk(pipelines))
 
 
-def is_interpreter(tool: str) -> bool:
-    return len(tool) < 16 and bool(_INTERP.fullmatch(tool))
-
-
-def _runs_stdin(cmd: sp.Command) -> bool:
-    """True when this command executes what arrives on its standard input."""
-    if cmd.body:
-        return any(pipe and _runs_stdin(pipe[0]) for pipe in cmd.body)
-    words, tool = cmd.argv, cmd.tool
-    if tool in sp.SHELLS:
-        return _shell_reads_stdin(words[1:])
-    if is_interpreter(tool):
-        return _interp_reads_stdin(words[1:])
-    return tool in _IEX
-
-
-def _shell_reads_stdin(args: list[str]) -> bool:
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        flags = arg[1:] if arg.startswith(("-", "+")) and not arg.startswith("--") else ""
-        if "c" in flags:
-            return False
-        if "s" in flags:
+def _decodes(pipelines: list[sp.Pipeline]) -> bool:
+    """base64 -d / --decode / -D (and openssl base64 -d): encoded code piped onward is as opaque as a download."""
+    for cmd in sp.walk(pipelines):
+        args = cmd.argv[1:]
+        if cmd.tool == "openssl":
+            if args[:1] in (["base64"], ["enc"]) and "-d" in args:
+                return True
+        elif cmd.tool == "base64" and any(a == "--decode" or (a.startswith("-") and not a.startswith("--") and set(a[1:]) & {"d", "D"}) for a in args):
             return True
-        if arg in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file"):
-            i += 2
-        elif arg == "--":
-            i += 1
-            break
-        elif arg.startswith(("-", "+")) and arg != "-":
-            i += 1
-        else:
-            break
-    return i >= len(args) or args[i] in _STDIN_PATHS
-
-
-def _interp_reads_stdin(args: list[str]) -> bool:
-    for arg in args:
-        if arg == "-":
-            return True
-        if arg.startswith("-"):
-            if not arg.startswith("--") and set(arg[1:3]) & set("cmeEr"):
-                return False
-            continue
-        return False
-    return True
+    return False
 
 
 def _cmd_rce(cmd: sp.Command, depth: int) -> bool:
@@ -93,29 +71,45 @@ def _cmd_rce(cmd: sp.Command, depth: int) -> bool:
         return True
     if any(_scan(sub.pipelines, depth) for sub in cmd.subs):
         return True
-    words, tool = cmd.argv, cmd.tool
-    if tool in sp.SHELLS or tool in _SOURCE:
+    if depth < sp.MAX_DEPTH and any(_scan(sp.parse(script), depth + 1) for script in sp.scripts(cmd)):
+        return True
+    tool = cmd.tool
+    if tool in sp.SHELLS or tool in sp.SOURCE:
         if any(sub.kind == "<(" and has_fetcher(sub.pipelines) for sub in cmd.subs):
             return True
-    if tool in sp.SHELLS or is_interpreter(tool):
-        code = sp.code_arg(words)
-        if code is not None and _code_fetches(code, cmd, depth):
-            return True
-        if is_interpreter(tool) and code and _python_exec_url(code):
-            return True
-    if tool in _IEX and any(has_fetcher(sub.pipelines) for sub in cmd.subs):
+    if any(_fetches(code, cmd) for code in _code_strings(cmd)):
         return True
+    if sp.is_interpreter(tool):
+        code = sp.code_arg(cmd.argv)
+        if code and _python_exec_url(code):
+            return True
+    if tool in sp.IEX:
+        return any(has_fetcher(sub.pipelines) for sub in cmd.subs) or any("downloadstring" in w.lower() for w in cmd.argv)
     return False
 
 
-def _code_fetches(code: str, cmd: sp.Command, depth: int) -> bool:
+def _code_strings(cmd: sp.Command) -> list[str]:
+    """What this command runs as code: `sh -c CODE`, `eval ARGS`, here-strings to a shell."""
+    words, tool = cmd.argv, cmd.tool
+    found: list[str] = []
+    if tool in sp.SHELLS or sp.is_interpreter(tool):
+        code = sp.code_arg(words)
+        if code is not None:
+            found.append(code)
+    if tool in sp.SHELLS:
+        found.extend(target for op, target in cmd.redirs if op == "<<<")
+    if cmd.evals:
+        found.extend(words)
+    return found
+
+
+def _fetches(code: str, cmd: sp.Command) -> bool:
+    """The code is (or contains) a substitution whose output comes from a fetcher: eval "$(curl x)"."""
     if code == sp.SUB:
         return any(has_fetcher(sub.pipelines) for sub in cmd.subs)
-    if depth >= sp.MAX_DEPTH:
+    if "$(" not in code and "`" not in code:
         return False
-    if any(has_fetcher(sub.pipelines) for c in sp.walk(sp.parse(code)) for sub in c.subs):
-        return True
-    return _scan(sp.parse(code), depth + 1)
+    return any(has_fetcher(sub.pipelines) for c in sp.walk(sp.parse(code)) for sub in c.subs)
 
 
 def _python_exec_url(code: str) -> bool:

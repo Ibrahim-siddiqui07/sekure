@@ -310,6 +310,7 @@ def clear_cache() -> None:
     lex.cache_clear()
     _parse_cached.cache_clear()
     words_text.cache_clear()
+    split_heredocs.cache_clear()
 
 
 def walk(pipelines: list[Pipeline] | tuple) -> Iterator[Command]:
@@ -467,31 +468,104 @@ def plain_text(command: str) -> str:
     return " ".join('""' if t.quoted else t.text for t in lex(command))
 
 
+# ---------- code read from standard input ----------
+
+_INTERP = re.compile(r"python[0-9.]{0,8}|pypy[0-9.]{0,8}|perl|ruby|node|php")
+_STDIN_PATHS = frozenset({"-", "/dev/stdin", "/dev/fd/0"})
+SOURCE = frozenset({"source", "."})
+IEX = frozenset({"iex", "invoke-expression"})
+
+
+def is_interpreter(tool: str) -> bool:
+    return len(tool) < 16 and bool(_INTERP.fullmatch(tool))
+
+
+def _shell_reads_stdin(args: list[str]) -> bool:
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        flags = arg[1:] if arg.startswith(("-", "+")) and not arg.startswith("--") else ""
+        if "c" in flags:
+            return False
+        if "s" in flags:
+            return True
+        if arg in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file"):
+            i += 2
+        elif arg == "--":
+            i += 1
+            break
+        elif arg.startswith(("-", "+")) and arg != "-":
+            i += 1
+        else:
+            break
+    return i >= len(args) or args[i] in _STDIN_PATHS
+
+
+def _interp_reads_stdin(args: list[str]) -> bool:
+    for arg in args:
+        if arg == "-":
+            return True
+        if arg.startswith("-"):
+            if not arg.startswith("--") and set(arg[1:3]) & set("cmeEr"):
+                return False
+            continue
+        return False
+    return True
+
+
+def reads_code_from_stdin(cmd: Command) -> bool:
+    """True when this command executes what arrives on its standard input (sh, python -, iex, source /dev/stdin)."""
+    if cmd.body:
+        return any(pipe and reads_code_from_stdin(pipe[0]) for pipe in cmd.body)
+    args, tool = cmd.argv[1:], cmd.tool
+    if tool in SHELLS:
+        return _shell_reads_stdin(args)
+    if is_interpreter(tool):
+        return _interp_reads_stdin(args)
+    if tool in SOURCE:
+        return bool(args) and args[0] in _STDIN_PATHS
+    return tool in IEX
+
+
 # ---------- heredocs ----------
 
-def _feeds_code(line: str) -> bool:
-    for pipe in parse(line):
-        if pipe and pipe[0].tool in SHELLS:
-            return True
-    return False
+def _heredoc_consumer(line: str) -> str:
+    """"shell" when the heredoc on this line feeds a shell, "interpreter" for python/node/..., else "" (data)."""
+    for cmd in walk(parse(line)):
+        if reads_code_from_stdin(cmd):
+            return "interpreter" if is_interpreter(cmd.tool) or cmd.tool in IEX else "shell"
+    return ""
 
 
-def strip_heredocs(command: str) -> str:
-    """Drop heredoc bodies (data, e.g. a script being written) unless the heredoc feeds a shell."""
+@lru_cache(maxsize=64)
+def split_heredocs(command: str) -> tuple[str, tuple[str, ...]]:
+    """(shell text, bodies fed to other interpreters). A heredoc feeding a shell stays in the text as code;
+    one feeding python/node/... is returned separately (it is code, but not shell); any other body is data."""
     if "<<" not in command:
-        return command
+        return command, ()
     lines = command.split("\n")
     out: list[str] = []
+    foreign: list[str] = []
     i = 0
     while i < len(lines):
         line = lines[i]
         out.append(line)
         i += 1
         match = _HEREDOC.search(line)
-        if not match or _feeds_code(line[: match.start()]):
-            continue  # a kept body is scanned as commands; no terminator search needed (stays linear)
-        tag = match.group(2)
+        if not match:
+            continue
+        consumer = _heredoc_consumer(line)
+        if consumer == "shell":
+            continue  # the body is scanned as commands; no terminator search needed (stays linear)
+        tag, start = match.group(2), i
         while i < len(lines) and lines[i].strip() != tag:
             i += 1
+        if consumer:
+            foreign.append("\n".join(lines[start:i]))
         i += 1
-    return "\n".join(out)
+    return "\n".join(out), tuple(foreign)
+
+
+def strip_heredocs(command: str) -> str:
+    """The command with heredoc bodies removed, except bodies that feed a shell."""
+    return split_heredocs(command)[0]

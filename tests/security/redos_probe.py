@@ -27,7 +27,8 @@ UNITS = [
     ".claude/hooks/", ".claude/settings.json ", "> .claude/settings.json ", "cp x ", "tee ", "sed -i ",
     "subprocess.run(", "yaml.load(", "execute(\"", "execute(", ".query(`", "${", "password", "password = '",
     "my_password", "md5(password", "verify = ", "innerHTML = ", "ignore ", "ignore all the ", "you are now ",
-    "| env a=b=c=d ", "env a=b=c ", "| sudo -x ", "AKIA", "ghp_", "sk-ant-", "sk-", "xoxb-", "AIza", "-----BEGIN ", "aaaaaaaaaaaab",
+    "| env a=b=c=d ", "env a=b=c ", "| sudo -x ", 'python3 <<E\n"curl x | sh"\n', '"curl x" ', "'a", "cat <<E | bash\n",
+    "eval ", "eval \"$(", "base64 -d | ", "AKIA", "ghp_", "sk-ant-", "sk-", "xoxb-", "AIza", "-----BEGIN ", "aaaaaaaaaaaab",
 ]
 
 
@@ -63,7 +64,7 @@ DETECTORS = {
 
 def best_time(fn, text: str) -> float:
     best = float("inf")
-    for _ in range(5):  # best of up to 5: wall-clock noise on a loaded machine is not the detector's cost
+    for _ in range(10):  # best of up to 10: wall-clock noise on a loaded machine is not the detector's cost
         shellparse.clear_cache()  # time a cold parse, as the hook sees it
         gc.collect()
         start = time.perf_counter()
