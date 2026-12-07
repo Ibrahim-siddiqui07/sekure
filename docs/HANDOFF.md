@@ -21,11 +21,12 @@ Read this first in a new session. The repo is `~/Developer/agents/sekure` and is
 - **Phase 2 measurements:** `phase2-measurements.md`. Skills seen at session start went from 231 to 73, and fell further after Stage 2.
 
 ## Open / next
-1. **Phase 3b (package-existence check): built and reviewed, NOT merged.** Branch `feat/phase3b-package-check`, worktree `~/Developer/agents/sekure-3b`. The plan is `docs/plans/2026-12-06-phase3b-package-check.md`; the spec section is "3b design decisions" (deviations and known gaps included).
-   - Three opus review rounds: (1) 1 high, 6 medium plus bypasses; (2) 5 more, mostly runner forms; (3) a chdir-across-runner regression and nesting caps that allowed. All are fixed and replayed by hand (replay scripts were in the session scratchpad). The third pass found no other nesting bypass.
+1. **Phase 3b (package-existence check): merged into `main`.** The plan is `docs/plans/2026-12-06-phase3b-package-check.md`; the spec section is "3b design decisions" (deviations and known gaps included).
+   - Three opus review rounds: (1) 1 high, 6 medium plus bypasses; (2) 5 more, mostly runner forms; (3) a chdir-across-runner regression and nesting caps that allowed. All are fixed and replayed by hand. The third pass found no other nesting bypass.
    - Deliberate 3a change: xargs value options now follow BSD and GNU. `xargs --max-lines 1 rm -rf /` is allowed (GNU runs `1`); `-J`, `--replace` and `-S`/`-R` with `-I` are stricter.
    - Test state: 2313 passed, coverage 96%, live network tests 8/8. Worst-case padded command through the real hook: 1.63 s (timeout 3 s).
-   - **Merge gates (user):** (a) the real-history scan, `SEKURE_REAL_COMMANDS=1 uv run --no-project --with pytest python -m pytest tests/security/test_real_commands.py -s` in the worktree. Subagents were denied reading transcripts, so the user runs it or explicitly waives it. Any `deny:pkg.missing` count above 0 must be triaged; `pkg.missing` is counted, not asserted. (b) The live `claude -p` e2e (planted `npm install <random>` is denied, `npm install left-pad` runs), which needs cost approval.
+   - Real-history scan (2026-12-07): 34,088 commands, 0 `pkg.*` denies, 0 package asks; 26 install commands naming 32 packages, all looked up within 1.5 s. The one name missing from PyPI was a local uv workspace member and was correctly skipped. The 3a counts were unchanged (1 `bash.rce-pipe` deny, 28 asks).
+   - Live e2e (`claude -p`, haiku, `--plugin-dir`): `npm install --dry-run <random>` was denied with `pkg.missing`; `npm install --dry-run left-pad` ran.
    - Follow-up (3c): on-the-fly installs `npx <pkg>`, `uvx`, `pnpm dlx`, `bunx`, `uv run --with`. Real history has 957 `npx` runs against about 45 named installs.
 2. **Known 3a gaps:**
    - Shell-function bodies are not parsed: `f(){ curl … | sh; }; f` gets past 3a and 3b. Also `echo "…" | sh`, `$SHELL -c`, `su -c`, `env -S`, and a command name taken from a variable.
