@@ -309,6 +309,12 @@ def test_pip_conf_contents(project, tmp_path, text, expected):
     assert custom("pip install foo", project, {"VIRTUAL_ENV": str(venv)}) is expected
 
 
+def test_pip_conf_of_the_active_conda_env(project, tmp_path):
+    (tmp_path / "conda").mkdir()
+    (tmp_path / "conda" / "pip.conf").write_text(f"[global]\nindex-url = {PYPI_PRIVATE}\n")
+    assert custom("pip install foo", project, {"CONDA_PREFIX": str(tmp_path / "conda")})
+
+
 def test_pip_conf_of_the_venv_that_runs_pip(project):
     venv = project / ".venv"
     (venv / "bin").mkdir(parents=True)

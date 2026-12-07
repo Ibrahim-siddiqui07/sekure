@@ -159,7 +159,7 @@ class _Npm:
 
 _NPM_FILE_ENV = ("xdg_config_home", "npm_config_userconfig", "npm_config_globalconfig", "npm_config_prefix",
                  "prefix", "path")
-_PYPI_FILE_ENV = ("xdg_config_home", "pip_config_file", "virtual_env", "uv_config_file")
+_PYPI_FILE_ENV = ("xdg_config_home", "pip_config_file", "virtual_env", "conda_prefix", "uv_config_file")
 
 
 class Registries:
@@ -344,8 +344,9 @@ class Registries:
         files = []
         if env.get("pip_config_file") and env["pip_config_file"] != os.devnull:
             files.append(self._user_path(env["pip_config_file"]))
-        if env.get("virtual_env"):
-            files.append(Path(env["virtual_env"]) / "pip.conf")
+        for key in ("virtual_env", "conda_prefix"):  # pip's site config lives in the active environment
+            if env.get(key):
+                files.append(Path(env[key]) / "pip.conf")
         if venv is not None:
             files.append(venv / "pip.conf")
         for config in self._config_dirs(env):

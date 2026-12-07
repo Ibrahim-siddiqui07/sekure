@@ -244,8 +244,3 @@ def lookup_all(requests: list[tuple[str, str]], budget_s: float, now: datetime) 
         thread.join(max(0.0, deadline - time.monotonic()))
     late = Lookup("error", f"registry did not answer within {budget_s:g} s")
     return {key: slot[0] if slot else late for key, slot in slots.items()}
-
-
-def running() -> bool:
-    """A lookup thread is still alive (its socket or DNS call outlived the deadline)."""
-    return any(t.name.startswith("sekure-pkg-") and t.is_alive() for t in threading.enumerate())
