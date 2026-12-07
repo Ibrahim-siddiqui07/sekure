@@ -1,6 +1,6 @@
 from sekure.slop import scan
 
-from .helpers import commit_all, git, init_repo, install_fake_ruff, ruff_item, write
+from .helpers import commit_all, git, init_repo, install_fake_ruff, install_fake_tool, ruff_item, write
 
 BASE_PY = "import os\n\n\ndef f(a):\n    return a\n"
 
@@ -11,12 +11,13 @@ def test_repo_scan_combines_ruff_and_comments(tmp_path, monkeypatch):
     write(root, "web/b.ts", "const x = 1;\n")
     commit_all(root)
     install_fake_ruff(tmp_path / "bin", monkeypatch, [ruff_item(src.resolve(), 1, "F401")])
+    install_fake_tool(tmp_path / "bin", monkeypatch, "biome", {"diagnostics": []}, exit_code=0)
     result = scan.scan(root, [])
     assert result.files == 2
     assert result.logical_lines == 4  # import, def, return, const
     assert [(f.path, f.line, f.signal) for f in result.findings] == [
         ("pkg/a.py", 1, "unused-code"), ("pkg/a.py", 6, "chat-residue")]
-    assert result.measured == ["comments", "ruff"]
+    assert result.measured == ["biome", "comments", "ruff"]
 
 
 def test_ruff_findings_are_filtered_by_context(tmp_path, monkeypatch):
@@ -50,7 +51,8 @@ def test_no_python_files_means_ruff_is_not_needed(tmp_path, monkeypatch):
     commit_all(root)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     result = scan.scan(root, [])
-    assert "ruff" not in result.not_measured and "unused-code" not in result.signals
+    assert "ruff" not in result.not_measured and "ruff" not in result.measured
+    assert result.not_measured == {"biome": "biome not installed (run: sekure setup)"}
 
 
 def test_diff_mode_counts_changed_lines_only(tmp_path, monkeypatch):

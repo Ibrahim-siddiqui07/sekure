@@ -34,19 +34,22 @@ def write(root: Path, rel: str, text: str) -> Path:
     return path
 
 
-def install_fake_ruff(bin_dir: Path, monkeypatch, output: object = (), exit_code: int = 1,
-                      record: Path | None = None) -> Path:
-    """A `ruff` that prints canned JSON (or raw text) and records its argv. Prepended to PATH (git stays reachable)."""
+def install_fake_tool(bin_dir: Path, monkeypatch, name: str, output: object = (), exit_code: int = 1) -> Path:
+    """A fake `name` that prints canned output and records argv, cwd and the cwd's biome.json, one JSON line per call.
+    Prepended to PATH, so git stays reachable."""
     bin_dir.mkdir(parents=True, exist_ok=True)
-    payload = output if isinstance(output, str) else json.dumps(list(output))
-    data = bin_dir / "ruff-output.txt"
+    payload = output if isinstance(output, str) else json.dumps(output if isinstance(output, dict) else list(output))
+    data = bin_dir / f"{name}-output.txt"
     data.write_text(payload, encoding="utf-8")
-    record = record or bin_dir / "ruff-argv.json"
-    script = bin_dir / "ruff"
+    record = bin_dir / f"{name}-argv.json"
+    script = bin_dir / name
     script.write_text(
         f"#!{sys.executable}\n"
-        "import json, sys\n"
-        f"with open({str(record)!r}, 'a') as f: f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "import json, os, sys\n"
+        "cfg = os.path.join(os.getcwd(), 'biome.json')\n"
+        "entry = {'argv': sys.argv[1:], 'cwd': os.getcwd(),\n"
+        "         'config': open(cfg).read() if os.path.exists(cfg) else None}\n"
+        f"with open({str(record)!r}, 'a') as f: f.write(json.dumps(entry) + '\\n')\n"
         f"sys.stdout.write(open({str(data)!r}).read())\n"
         f"sys.exit({exit_code})\n",
         encoding="utf-8",
@@ -56,5 +59,20 @@ def install_fake_ruff(bin_dir: Path, monkeypatch, output: object = (), exit_code
     return record
 
 
+def calls(record: Path) -> list[list[str]]:
+    return [json.loads(line)["argv"] for line in record.read_text().splitlines()]
+
+
+def install_fake_ruff(bin_dir: Path, monkeypatch, output: object = (), exit_code: int = 1) -> Path:
+    return install_fake_tool(bin_dir, monkeypatch, "ruff", output, exit_code)
+
+
 def ruff_item(path: Path, row: int, code: str, message: str = "msg") -> dict:
     return {"code": code, "filename": str(path), "location": {"row": row, "column": 1}, "message": message}
+
+
+def rdjson(*items: tuple[Path, int, str]) -> dict:
+    return {"source": {"name": "Biome"}, "diagnostics": [
+        {"code": {"value": rule if "/" in rule else f"lint/suspicious/{rule}"}, "message": "msg", "severity": "ERROR",
+         "location": {"path": str(path), "range": {"start": {"line": line, "column": 1}}}}
+        for path, line, rule in items]}

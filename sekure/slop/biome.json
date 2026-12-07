@@ -1,0 +1,31 @@
+{
+  "root": true,
+  "vcs": { "enabled": false },
+  "files": { "ignoreUnknown": true },
+  "formatter": { "enabled": false },
+  "assist": { "enabled": false },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "none",
+      "complexity": {
+        "noUselessCatch": "error",
+        "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 15 } }
+      },
+      "correctness": {
+        "noUnusedVariables": "error",
+        "noUnusedImports": "error",
+        "noUnusedFunctionParameters": "error"
+      },
+      "suspicious": {
+        "noEmptyBlockStatements": "error",
+        "noExplicitAny": "error",
+        "noConsole": "error",
+        "noShadowRestrictedNames": "error",
+        "noShadow": "error",
+        "noVar": "error",
+        "noDoubleEquals": "error"
+      }
+    }
+  }
+}

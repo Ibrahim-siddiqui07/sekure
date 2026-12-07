@@ -38,5 +38,8 @@ def scan(root: Path, targets: list[str], base: str | None = None) -> Score:
     python = [path for path, src in sources.items() if src.lang == "python"]
     if python:
         runs.append(kept(runners.run_ruff(root, python)))
+    scripts = [path for path, src in sources.items() if src.lang == "js"]
+    if scripts:
+        runs.append(kept(runners.run_biome(root, scripts)))
     logical = sum(1 for path, lex in lexed.items() for line in lex.code_lines if in_scope(path, line))
     return score(runs, logical, len(sources))

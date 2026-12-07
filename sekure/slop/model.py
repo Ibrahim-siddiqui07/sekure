@@ -9,7 +9,7 @@ SIGNAL_TIERS = {
     "error-handling": "A", "unused-code": "A", "undefined-name": "A", "stub": "A", "debug-output": "A",
     "chat-residue": "A",
     "unused-argument": "B", "commented-out-code": "B", "footgun": "B", "too-many-params": "B", "complexity": "B",
-    "narrating-comment": "B",
+    "narrating-comment": "B", "type-escape": "B", "shadowing": "B",
 }
 
 

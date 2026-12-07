@@ -1,4 +1,3 @@
-import json
 import shutil
 import subprocess
 
@@ -6,7 +5,7 @@ import pytest
 
 from sekure.slop import runners
 
-from .helpers import install_fake_ruff, ruff_item, write
+from .helpers import calls, install_fake_ruff, ruff_item, write
 
 
 def test_rule_table_maps_every_selected_rule():
@@ -32,7 +31,7 @@ def test_fake_ruff_findings_are_mapped_and_relative(tmp_path, monkeypatch):
     assert run.measured and run.tool == "ruff"
     assert [(f.path, f.line, f.signal, f.tier, f.rule) for f in run.findings] == [
         ("pkg/a.py", 1, "unused-code", "A", "F401")]
-    argv = json.loads(record.read_text().splitlines()[0])
+    argv = calls(record)[0]
     assert argv[:3] == ["check", "--isolated", "--no-cache"]
     assert argv[argv.index("--") + 1:] == ["pkg/a.py"]
     assert "--output-format" in argv and argv[argv.index("--output-format") + 1] == "json"
@@ -43,7 +42,7 @@ def test_paths_starting_with_dash_stay_after_double_dash(tmp_path, monkeypatch):
     write(root, "-rf.py", "x = 1\n")
     record = install_fake_ruff(tmp_path / "bin", monkeypatch, [], exit_code=0)
     assert runners.run_ruff(root, ["-rf.py"]).measured
-    argv = json.loads(record.read_text())
+    argv = calls(record)[0]
     assert argv[-2:] == ["--", "-rf.py"] and argv.count("--") == 1
 
 
@@ -54,8 +53,7 @@ def test_huge_path_lists_are_chunked(tmp_path, monkeypatch):
     monkeypatch.setattr(runners, "MAX_CHUNK_FILES", 3)
     rels = [f"f{i}.py" for i in range(8)]
     assert runners.run_ruff(root, rels).measured
-    calls = [json.loads(line) for line in record.read_text().splitlines()]
-    assert [c[c.index("--") + 1:] for c in calls] == [rels[0:3], rels[3:6], rels[6:8]]
+    assert [c[c.index("--") + 1:] for c in calls(record)] == [rels[0:3], rels[3:6], rels[6:8]]
 
 
 def test_chunks_respect_the_argv_byte_budget():

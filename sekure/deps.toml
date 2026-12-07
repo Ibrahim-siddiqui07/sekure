@@ -26,6 +26,13 @@ license = "MIT"
 used_by = ["slop"]
 tested_version = "0.17.6"
 
+[tools.biome]
+check = ["biome", "--version"]
+install = [["npm", "install", "-g", "@biomejs/biome@2.6.10"]]
+license = "MIT OR Apache-2.0"
+used_by = ["slop"]
+tested_version = "2.6.10"
+
 [tools.osv-scanner]
 check = ["osv-scanner", "--version"]
 install = [["brew", "install", "osv-scanner"]]

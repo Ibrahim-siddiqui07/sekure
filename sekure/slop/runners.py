@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
+from typing import Callable
 
 from .files import is_script, is_test_path
 from .model import Finding, ToolRun
@@ -35,6 +38,24 @@ RUFF_RULES: dict[str, tuple[str, str]] = {
 RUFF_SELECT = tuple(RUFF_RULES)
 RUFF_SIGNALS = tuple(sorted({signal for signal, _ in RUFF_RULES.values()}))
 
+# Biome rule name -> (signal, tier). Enabled by Sekure's own config (biome.json next to this file).
+BIOME_RULES: dict[str, tuple[str, str]] = {
+    "noUselessCatch": ("error-handling", "A"),
+    "noEmptyBlockStatements": ("error-handling", "A"),  # kept only for an empty catch (see keep)
+    "noUnusedVariables": ("unused-code", "A"),
+    "noUnusedImports": ("unused-code", "A"),
+    "noUnusedFunctionParameters": ("unused-argument", "B"),
+    "noConsole": ("debug-output", "A"),
+    "noExplicitAny": ("type-escape", "B"),
+    "noExcessiveCognitiveComplexity": ("complexity", "B"),
+    "noShadow": ("shadowing", "B"),
+    "noShadowRestrictedNames": ("shadowing", "B"),
+    "noVar": ("footgun", "B"),
+    "noDoubleEquals": ("footgun", "B"),
+}
+BIOME_SIGNALS = tuple(sorted({signal for signal, _ in BIOME_RULES.values()}))
+_CATCH = re.compile(r"\bcatch\b")
+
 
 def ruff_signal(rule: str) -> tuple[str, str] | None:
     if rule in RUFF_RULES:
@@ -42,12 +63,32 @@ def ruff_signal(rule: str) -> tuple[str, str] | None:
     return RUFF_RULES["ARG"] if rule.startswith("ARG") and rule[3:].isdigit() else None
 
 
+def biome_signal(category: str) -> tuple[str, str] | None:
+    """`lint/<group>/<rule>` -> (signal, tier). Parse errors and file errors (`parse`, `fs/...`) map to None."""
+    parts = category.split("/")
+    return BIOME_RULES.get(parts[-1]) if len(parts) == 3 and parts[0] == "lint" else None
+
+
+def biome_config_text() -> str:
+    return (Path(__file__).with_name("biome.json")).read_text(encoding="utf-8")
+
+
+def _line(text: str, number: int) -> str:
+    lines = text.splitlines()
+    return lines[number - 1] if 0 < number <= len(lines) else ""
+
+
 def keep(finding: Finding, text: str) -> bool:
-    """Drop known false-positive contexts: pytest fixtures look like unused arguments; scripts and tests print."""
+    """Drop known false-positive contexts: pytest fixtures look like unused arguments; scripts and tests print;
+    an empty function is often a deliberate no-op, so only an empty catch counts, and only once."""
     if finding.rule.startswith("ARG"):
         return not is_test_path(finding.path)
-    if finding.rule == "T201":
+    if finding.rule in ("T201", "noConsole"):
         return not (is_test_path(finding.path) or is_script(text))
+    if finding.rule == "noEmptyBlockStatements":
+        return bool(_CATCH.search(_line(text, finding.line)))
+    if finding.rule == "noUnusedVariables":  # an unused catch binding is the empty catch counted twice
+        return not _CATCH.search(_line(text, finding.line))
     return True
 
 
@@ -90,8 +131,50 @@ def _parse_ruff(stdout: str, root: Path) -> list[Finding]:
     return found
 
 
+def _parse_rdjson(stdout: str, root: Path) -> list[Finding]:
+    """Reviewdog Diagnostic Format (Biome `--reporter=rdjson`): a fixed external format, unlike Biome's experimental
+    `json` reporter. Lines are 1-based."""
+    data = json.loads(stdout)
+    diagnostics = data.get("diagnostics") if isinstance(data, dict) else None
+    if not isinstance(diagnostics, list):
+        raise ValueError("expected an rdjson object with a diagnostics list")
+    found: list[Finding] = []
+    for item in diagnostics:
+        category = str((item.get("code") or {}).get("value", ""))
+        mapped = biome_signal(category)
+        location = item.get("location") or {}
+        rel = _relative(str(location.get("path", "")), root)
+        line = ((location.get("range") or {}).get("start") or {}).get("line")
+        if mapped and rel and isinstance(line, int):
+            found.append(Finding(rel, line, mapped[0], mapped[1], category.rsplit("/", 1)[-1],
+                                 str(item.get("message", ""))))
+    return found
+
+
 def _first_line(text: str) -> str:
     return next((line.strip() for line in text.splitlines() if line.strip()), "")[:200]
+
+
+def _run_chunks(tool: str, signals: tuple[str, ...], base: list[str], paths: list[str], cwd: Path,
+                parse: Callable[[str, Path], list[Finding]], root: Path) -> ToolRun:
+    """Run `base + chunk` per chunk of paths. Exit 0 or 1 ("findings found") is normal; anything else, a timeout or
+    unreadable output means the tool's signals are not measured."""
+    findings: list[Finding] = []
+    for chunk in chunked(paths):
+        try:
+            out = subprocess.run([*base, *chunk], cwd=cwd, capture_output=True, text=True,
+                                 timeout=TOOL_TIMEOUT_S, check=False)
+        except subprocess.TimeoutExpired:
+            return ToolRun(tool, signals, error=f"{tool} timed out after {TOOL_TIMEOUT_S}s")
+        except OSError as exc:
+            return ToolRun(tool, signals, error=f"{tool} could not start: {exc}")
+        if out.returncode not in (0, 1):
+            return ToolRun(tool, signals, error=f"{tool} exited {out.returncode}: {_first_line(out.stderr)}")
+        try:
+            findings.extend(parse(out.stdout, root))
+        except (ValueError, AttributeError, TypeError) as exc:
+            return ToolRun(tool, signals, error=f"unreadable {tool} output: {exc}")
+    return ToolRun(tool, signals, tuple(findings))
 
 
 def run_ruff(root: Path, rels: list[str]) -> ToolRun:
@@ -100,22 +183,24 @@ def run_ruff(root: Path, rels: list[str]) -> ToolRun:
     exe = shutil.which("ruff")
     if exe is None:
         return ToolRun("ruff", RUFF_SIGNALS, error="ruff not installed (run: sekure setup)")
+    # --isolated: a repo's ruff config cannot silence rules. --no-cache: never write .ruff_cache into the repo.
     base = [exe, "check", "--isolated", "--no-cache", "--config", f"lint.mccabe.max-complexity = {MAX_COMPLEXITY}",
             "--select", ",".join(RUFF_SELECT), "--output-format", "json", "--"]
+    return _run_chunks("ruff", RUFF_SIGNALS, base, rels, root, _parse_ruff, root.resolve())
+
+
+def run_biome(root: Path, rels: list[str]) -> ToolRun:
+    if not rels:
+        return ToolRun("biome", BIOME_SIGNALS)
+    exe = shutil.which("biome")
+    if exe is None:
+        return ToolRun("biome", BIOME_SIGNALS, error="biome not installed (run: sekure setup)")
     resolved = root.resolve()
-    findings: list[Finding] = []
-    for chunk in chunked(rels):
-        try:
-            out = subprocess.run([*base, *chunk], cwd=root, capture_output=True, text=True,
-                                 timeout=TOOL_TIMEOUT_S, check=False)
-        except subprocess.TimeoutExpired:
-            return ToolRun("ruff", RUFF_SIGNALS, error=f"ruff timed out after {TOOL_TIMEOUT_S}s")
-        except OSError as exc:
-            return ToolRun("ruff", RUFF_SIGNALS, error=f"ruff could not start: {exc}")
-        if out.returncode not in (0, 1):  # 1 means "findings found"; anything else is a failure
-            return ToolRun("ruff", RUFF_SIGNALS, error=f"ruff exited {out.returncode}: {_first_line(out.stderr)}")
-        try:
-            findings.extend(_parse_ruff(out.stdout, resolved))
-        except (ValueError, AttributeError, TypeError) as exc:
-            return ToolRun("ruff", RUFF_SIGNALS, error=f"unreadable ruff output: {exc}")
-    return ToolRun("ruff", RUFF_SIGNALS, tuple(findings))
+    # Run from a Sekure-owned directory holding only Sekure's config, on absolute paths: verified on Biome 2.6.10
+    # that neither the repo's root biome.json nor a nested `root: false` one can then change the rules.
+    with tempfile.TemporaryDirectory(prefix="sekure-biome-") as config_dir:
+        (Path(config_dir) / "biome.json").write_text(biome_config_text(), encoding="utf-8")
+        base = [exe, "lint", f"--config-path={config_dir}", "--reporter=rdjson", "--max-diagnostics=none",
+                "--colors=off", "--"]
+        return _run_chunks("biome", BIOME_SIGNALS, base, [str(resolved / rel) for rel in rels], Path(config_dir),
+                           _parse_rdjson, resolved)
