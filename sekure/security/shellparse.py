@@ -409,8 +409,10 @@ _WRAPPERS: dict[str, _Wrapper] = {
     "builtin": _Wrapper(),
     "exec": _Wrapper("a"),
     "time": _Wrapper("fo", frozenset({"--format", "--output"})),
-    "xargs": _Wrapper("InPLdsEa", frozenset({"--max-args", "--max-procs", "--max-lines", "--delimiter", "--max-chars",
-                                             "--eof", "--arg-file", "--replace"})),
+    # BSD xargs (macOS `man xargs`): -E -I -J -L -n -P -R -S -s take a value. GNU findutils adds -a -d and the long
+    # forms; GNU's --eof, --replace and --max-lines take an optional `=value` only, so they never take the next word.
+    "xargs": _Wrapper("adEIJLnPRSs", frozenset({"--max-args", "--max-procs", "--delimiter", "--max-chars",
+                                                "--arg-file", "--process-slot-var"})),
     "stdbuf": _Wrapper("ioe", frozenset({"--input", "--output", "--error"})),
     "eval": _Wrapper(),
 }

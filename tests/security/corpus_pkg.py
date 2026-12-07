@@ -38,6 +38,14 @@ CASES = [
     ("xargs -n1 pip install < reqs.txt", [("pypi", "pip", (), 1, True)]),
     ("echo foo | xargs npm i bar", [("npm", "npm", ("bar",), 1, True)]),
     ("echo foo | sudo xargs -0 npm i", [("npm", "npm", (), 1, True)]),
+    # xargs options that take a value, BSD and GNU
+    ("xargs -J % npm install %", [("npm", "npm", (), 2, True)]),
+    ("xargs -R 1 -I % npm i x", [("npm", "npm", ("x",), 1, True)]),
+    ("xargs -S 255 -I % npm i x", [("npm", "npm", ("x",), 1, True)]),
+    ("xargs -L 1 -n 2 -P 4 -s 99 -E end npm i x", [("npm", "npm", ("x",), 1, True)]),
+    ("xargs --max-args 2 --max-procs=4 --process-slot-var V npm i x", [("npm", "npm", ("x",), 1, True)]),
+    ("xargs --replace npm i x", [("npm", "npm", ("x",), 1, True)]),
+    ("xargs --eof npm i x", [("npm", "npm", ("x",), 1, True)]),
     # runners: the command they run is parsed as usual; options they do not know make it non-confident
     ("uv run npm i foo", [("npm", "npm", ("foo",), 0, True)]),
     ("uv run --with x -- pip install foo", [("pypi", "pip", ("foo",), 0, True)]),
