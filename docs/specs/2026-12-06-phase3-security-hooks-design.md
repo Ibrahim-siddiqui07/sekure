@@ -1,7 +1,7 @@
 # Sekure Phase 3: Security Hooks Design
 
 - **Date:** 2026-12-06
-- **Status:** 3a implemented (no-network hooks, branch `feat/phase3-security-hooks`); 3b not started. Approved in conversation ("do stage 2 and 3"); tier decisions come from the parent spec section 7
+- **Status:** 3a implemented (no-network hooks, branch `feat/phase3-security-hooks`); 3b designed (branch `feat/phase3b-package-check`, decisions below). Approved in conversation ("do stage 2 and 3"); tier decisions come from the parent spec section 7
 - **3a deviations:** `.env` copied with `scp`/`rsync`/`ssh` is an ask (`ask.env-transfer`), not a deny, because mining real history showed deploys; `.env` sent by `curl`/`wget`/`nc` and credential files (`~/.ssh/id_*`, `~/.aws/credentials`, netrc, gh hosts, keychain) sent by anything are still denied. Exfil is matched per statement (`;`, `&&`, newline), not across the whole command line. Heredoc bodies are data unless they feed a shell (`bash <<EOF`, `cat <<EOF | sh`), which is scanned as commands; a body fed to python/node/perl is checked only for remote code execution (exec of a URL, or a string literal that is itself an RCE pipeline), because shell rules misfire on other languages. `ssh -i <key>` and `--netrc-file` are not exfil. `rm -rf ..`, `../` and `../*` are denied, as are any direct child of `/` (`/tmp`, `/usr`), listed system directories, `*`/`./*`/`.` when the cwd is the repo root or home, and `find` from `/`, home, system directories or a parent with `-delete` or `-exec rm` (an unfiltered `find .` at the repo root too). Allowed calls emit no output (an explicit `allow` would bypass the user permission prompt).
 - **Parent:** `2026-12-06-sekure-design.md`
 
@@ -21,7 +21,7 @@ Spike on Claude Code 2.1.296, recorded in `docs/research/research-claude-code-fa
 | A detector raises on this input | **Deny**, with "sekure check error, rerun or report"; only this action is blocked |
 | Environment broken (package won't import, Python < 3.11, `python3` missing) | **Fail open** (exit 0). SessionStart says "security hooks DISABLED: <cause>" |
 | Hook exceeds the internal deadline (250 ms; network checks have their own budget) | Detectors stop at the deadline. Block-tier checks are pure and fast; if a deadline still passes, **ask** (never silently allow). A deny already found is returned first: the deadline only turns "not decided yet" into ask |
-| Bash command over 64 KB, or more than 8,000 tokens (16,000 counting `sh -c`/eval strings re-parsed as code; real history peaks near 1,200) | Over 64 KB: **ask** (`sekure.oversized`) before any regex runs, so padding cannot push the hook past its 2 s timeout (which fails open). Over the token budget: the part that fits is checked, a deny found there stands, otherwise **ask** (`sekure.oversized`); padding can never turn a deny into ask or allow. Every detector is linear: the shell is parsed by a bounded lexer/parser, regexes have no unbounded adjacent quantifiers, and a test times each detector on adversarial 64 KB input |
+| Bash command over 64 KB, or more than 8,000 tokens (16,000 counting `sh -c`/eval strings re-parsed as code; real history peaks near 1,200) | Over 64 KB: **ask** (`sekure.oversized`) before any regex runs, so padding cannot push the hook past its timeout (2 s, 3 s for PreToolUse since 3b; a timeout fails open). Over the token budget: the part that fits is checked, a deny found there stands, otherwise **ask** (`sekure.oversized`); padding can never turn a deny into ask or allow. Every detector is linear: the shell is parsed by a bounded lexer/parser, regexes have no unbounded adjacent quantifiers, and a test times each detector on adversarial 64 KB input |
 
 `onFailure: "block"` is **not** used. It would turn an environment problem (python3 missing, an old Python on another machine) into a total lockout of Bash, Edit and Write.
 
@@ -89,8 +89,20 @@ PreToolUse on `npm|pnpm|yarn|bun add/install <pkg>`, `pip install <pkg>`, `uv ad
 - **Ask** on network failure, unparseable forms (`-r requirements.txt`, git or file URLs, local paths), or a package younger than 14 days.
 - Results are cached in `~/.sekure/pkgcache.json` for 24 hours. The network budget is 1.5 s total per command.
 
+### 3b design decisions (2026-12-06)
+- **Scope:** only commands that name packages. Bare lockfile installs (`npm install`, `pnpm install`, `uv sync`, `uv add` with no names) are **not checked**; they introduce no new name. `npx`/`bunx`/`uvx`/`pnpm dlx` are out of scope for 3b (957 `npx` runs in real history against ~45 named installs; a follow-up).
+- **Rule IDs:** deny `pkg.missing`; ask `ask.pkg-young` (created < 14 days ago), `ask.pkg-unverified` (network failure, timeout, TLS failure with its own reason, unparseable form, more packages than the budget allows).
+- **A deny needs a confident parse.** Every option on the command is known for that tool (with its value arity); otherwise a 404 becomes `ask.pkg-unverified`. A wrong parse can never produce a false deny.
+- **Private npm scopes:** npmjs.org answers 404 (not 401) for a private package fetched without auth. A **scoped** npm 404 asks instead of denying when an npmjs auth token is configured (`//registry.npmjs.org/:_authToken` in a `.npmrc`, presence only, never read the value). Unscoped npm and all PyPI 404s deny.
+- **Custom registry:** any non-public registry signal for that ecosystem (command flag, inline or process env var, config file between cwd and the git root, user and system config) skips the check for the affected packages (npm `@scope:registry` and yarn `npmScopes` only for scoped packages). Public mirrors `registry.npmjs.org`, `registry.yarnpkg.com`, `pypi.org/simple` and `pypi.python.org/simple` count as public.
+- **Age:** npm: a `Last-Modified` header older than 14 days settles it without reading the body; otherwise the gzip body is streamed (bounded) until `"time":{"created":"…"`. PyPI: the PEP 691 simple JSON (`/simple/<normalized>/`) is streamed until the first `upload-time` older than 14 days. Unknown age (stream ends or cap hit) asks. Measured: `next` (31 MB packument) streams in 0.57 s.
+- **Cache TTLs** (deviation from the flat 24 h): established (≥ 14 days) 7 days, since age only grows; young 1 hour; missing 1 hour, so a just-published package is not blocked for a day; errors never cached. The cache lives at `<passwd home>/.sekure/pkgcache.json` with the allow-list trust checks (not a symlink, owned by the user, not inside the project); an untrusted cache is ignored and not written.
+- **Budget:** lookups run in daemon threads joined against one 1.5 s deadline per command (no `ThreadPoolExecutor`, whose workers are joined at exit), so a hang in DNS cannot hold the hook past its timeout. The package step runs after the fast detectors, only when they found no deny, and outside the 250 ms detector deadline. Every network, TLS and parse error inside it becomes `ask.pkg-unverified`, never the engine's `sekure.check-error` deny.
+- **Hook timeout:** PreToolUse goes from 2 s to 3 s to fit 1.5 s of network plus interpreter start.
+- **Accepted residual risk:** a repo can turn the check off by configuring a registry (`.npmrc`, `pyproject.toml` indexes, an `env` block with `npm_config_registry`, `HTTPS_PROXY`). That is the same as a legitimate private registry and gains nothing beyond skipping this check. A malicious package older than 14 days, or one already on the public registry, is not caught; this check targets names that do not exist yet (slopsquatting).
+
 ## Performance budgets (wall clock, including interpreter start)
-- PreToolUse: ≤150 ms typical, 250 ms internal deadline. 3b network checks: ≤1.5 s, cached.
+- PreToolUse: ≤150 ms typical, 250 ms internal deadline. 3b network checks: ≤1.5 s, cached; the PreToolUse hook timeout is 3 s.
 - PostToolUse: ≤150 ms. Content beyond 512 KB is skipped.
 
 ## Testing
