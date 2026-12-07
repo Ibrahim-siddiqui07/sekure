@@ -30,10 +30,19 @@ def check_path(path: str) -> list[Finding]:
 
 
 def check_bash(command: str) -> list[Finding]:
+    with shellparse.bounded() as budget:
+        found = _check_bash(command)
+    if budget.skipped:
+        raise shellparse.TooComplex("part of the command was too large to check")
+    return found
+
+
+def _check_bash(command: str) -> list[Finding]:
     out: list[Finding] = []
     command = shellparse.strip_heredocs(command)  # heredoc bodies are data unless they feed a shell
     pipelines = shellparse.parse(command)
-    if any(_writes_config(cmd) for pipe in pipelines for cmd in shellparse.pipeline_commands(pipe)):
+    seen: set[str] = set()  # a write target stands alone, so each script string is checked once overall
+    if any(_writes_config(cmd) for pipe in pipelines for cmd in shellparse.pipeline_commands(pipe, 0, seen)):
         out.append(Finding("ask.agent-config", "shell command writes agent, hook, MCP or CI configuration", _CONFIG_HINT))
     if any(_is_install(words) for words in shellparse.commands(command)):
         out.append(Finding("ask.extension-install", "installs an agent extension that can run code",

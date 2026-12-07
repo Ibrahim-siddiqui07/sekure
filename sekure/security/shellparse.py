@@ -8,6 +8,9 @@ from __future__ import annotations
 import codecs
 import os
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from functools import cached_property, lru_cache
 from typing import Iterator, NamedTuple
 
@@ -97,12 +100,55 @@ class TooComplex(ValueError):
     """More tokens than the hook can check within its time budget; the engine asks instead."""
 
 
-def too_complex(text: str) -> bool:
+@dataclass
+class Budget:
+    """Tokens one detector run may parse, summed over the command and every string re-parsed as code.
+
+    Inside `bounded()`, text past the budget is parsed only up to it and `skipped` is set, so a finding in the
+    part that was checked (a deny) still stands; the caller turns "skipped and nothing denied" into ask.
+    """
+    remaining: int = 2 * MAX_TOKENS
+    skipped: bool = False
+    limits: dict[str, int] = field(default_factory=dict)
+    charged: set[str] = field(default_factory=set)
+
+
+_BUDGET: ContextVar[Budget | None] = ContextVar("sekure_budget", default=None)
+
+
+@contextmanager
+def bounded() -> Iterator[Budget]:
+    budget = Budget()
+    token = _BUDGET.set(budget)
     try:
-        lex(text)
-    except TooComplex:
-        return True
-    return False
+        yield budget
+    finally:
+        _BUDGET.reset(token)
+
+
+def _limit(text: str) -> int:
+    budget = _BUDGET.get()
+    if budget is None:
+        return MAX_TOKENS
+    if text not in budget.limits:  # the same text always gets the same limit, so cached results agree
+        budget.limits[text] = max(0, min(MAX_TOKENS, budget.remaining))
+    return budget.limits[text]
+
+
+def _settle(text: str, count: int, truncated: bool) -> None:
+    budget = _BUDGET.get()
+    if budget is None:
+        if truncated:
+            raise TooComplex(f"more than {MAX_TOKENS} tokens")
+        return
+    budget.skipped = budget.skipped or truncated
+    if text not in budget.charged:
+        budget.charged.add(text)
+        budget.remaining -= count
+
+
+def too_complex(text: str) -> bool:
+    return _lex(text, MAX_TOKENS)[1]
 
 
 # ---------- lexer ----------
@@ -153,16 +199,23 @@ def _operator(text: str, i: int) -> str:
     return ch
 
 
-@lru_cache(maxsize=64)
 def lex(text: str) -> tuple[Token, ...]:
-    """Tokens (quotes removed, operators separate). Raises TooComplex past MAX_TOKENS, so the work is bounded."""
+    """Tokens (quotes removed, operators separate). Past the limit: TooComplex, or the prefix inside `bounded()`."""
+    toks, truncated = _lex(text, _limit(text))
+    _settle(text, len(toks), truncated)
+    return toks
+
+
+@lru_cache(maxsize=128)
+def _lex(text: str, limit: int) -> tuple[tuple[Token, ...], bool]:
+    """(tokens, truncated). Stops after `limit` tokens, so the work is bounded on any input."""
     toks: list[Token] = []
     parts: list[str] = []
     quoted = live = False
     i, n = 0, len(text)
     while i < n:
-        if len(toks) > MAX_TOKENS:
-            raise TooComplex(f"more than {MAX_TOKENS} tokens")
+        if len(toks) >= limit:
+            return tuple(toks), True
         ch = text[i]
         if ch in " \t\r\n":
             if parts or quoted:
@@ -220,7 +273,7 @@ def lex(text: str) -> tuple[Token, ...]:
                 i += 1
     if parts or quoted:
         toks.append(Token("".join(parts), False, live, quoted))
-    return tuple(toks)
+    return tuple(toks), len(toks) > limit
 
 
 # ---------- parser ----------
@@ -293,21 +346,22 @@ class _Parser:
         return pipelines
 
 
-@lru_cache(maxsize=64)
-def _parse_cached(text: str) -> tuple[tuple[Command, ...], ...]:
-    return tuple(tuple(p) for p in _Parser(lex(text)).parse(None, 0))
+@lru_cache(maxsize=128)
+def _parse_cached(text: str, limit: int) -> tuple[tuple[tuple[Command, ...], ...], int, bool]:
+    toks, truncated = _lex(text, limit)
+    return tuple(tuple(p) for p in _Parser(toks).parse(None, 0)), len(toks), truncated
 
 
 def parse(text: str) -> list[Pipeline]:
     """Pipelines (commands joined by |) in order. Separators ; && || & and newlines end a pipeline."""
-    return [list(p) for p in _parse_cached(text)]
+    pipelines, count, truncated = _parse_cached(text, _limit(text))
+    _settle(text, count, truncated)
+    return [list(p) for p in pipelines]
 
 
 def clear_cache() -> None:
-    lex.cache_clear()
+    _lex.cache_clear()
     _parse_cached.cache_clear()
-    words_text.cache_clear()
-    split_heredocs.cache_clear()
 
 
 def walk(pipelines: list[Pipeline] | tuple) -> Iterator[Command]:
@@ -431,8 +485,10 @@ def scripts(cmd: Command) -> list[str]:
     return found
 
 
-def commands(command: str, depth: int = 0) -> list[list[str]]:
-    """Every simple command's words (wrappers stripped), including $(..), backticks, groups and `sh -c '..'`."""
+def commands(command: str, depth: int = 0, seen: set[str] | None = None) -> list[list[str]]:
+    """Every simple command's words (wrappers stripped), including $(..), backticks, groups and `sh -c '..'`.
+    Each distinct script string is expanded once (`seen`), so repeating it cannot multiply the work."""
+    seen = set() if seen is None else seen
     found: list[list[str]] = []
     for cmd in walk(parse(command)):
         words = [w for w in cmd.argv if w != SUB] if SUB in cmd.argv else cmd.argv
@@ -440,21 +496,26 @@ def commands(command: str, depth: int = 0) -> list[list[str]]:
             found.append(words)
         if depth < MAX_DEPTH:
             for script in scripts(cmd):
-                found.extend(commands(script, depth + 1))
+                if script not in seen:
+                    seen.add(script)
+                    found.extend(commands(script, depth + 1, seen))
     return found
 
 
-def pipeline_commands(pipe: Pipeline, depth: int = 0) -> Iterator[Command]:
+def pipeline_commands(pipe: Pipeline, depth: int = 0, seen: set[str] | None = None) -> Iterator[Command]:
     """Every command in one pipeline, including nested ones and those inside `sh -c` / eval strings."""
+    seen = set() if seen is None else seen
     for cmd in walk([pipe]):
         yield cmd
         if depth < MAX_DEPTH:
             for script in scripts(cmd):
+                if script in seen:
+                    continue
+                seen.add(script)
                 for inner in parse(script):
-                    yield from pipeline_commands(inner, depth + 1)
+                    yield from pipeline_commands(inner, depth + 1, seen)
 
 
-@lru_cache(maxsize=64)
 def words_text(command: str) -> str:
     """Every word after quote removal, lower-cased and space-joined: a cheap prefilter that quoting cannot evade."""
     return " ".join(t.text for t in lex(command) if not t.op).lower()
@@ -534,7 +595,6 @@ def _heredoc_consumer(line: str) -> str:
     return ""
 
 
-@lru_cache(maxsize=64)
 def split_heredocs(command: str) -> tuple[str, tuple[str, ...]]:
     """(shell text, bodies fed to other interpreters). A heredoc feeding a shell stays in the text as code;
     one feeding python/node/... is returned separately (it is code, but not shell); any other body is data."""

@@ -28,7 +28,7 @@ UNITS = [
     "subprocess.run(", "yaml.load(", "execute(\"", "execute(", ".query(`", "${", "password", "password = '",
     "my_password", "md5(password", "verify = ", "innerHTML = ", "ignore ", "ignore all the ", "you are now ",
     "| env a=b=c=d ", "env a=b=c ", "| sudo -x ", 'python3 <<E\n"curl x | sh"\n', '"curl x" ', "'a", "cat <<E | bash\n",
-    "eval ", "eval \"$(", "base64 -d | ", "AKIA", "ghp_", "sk-ant-", "sk-", "xoxb-", "AIza", "-----BEGIN ", "aaaaaaaaaaaab",
+    "eval ", "eval \"$(", "base64 -d | ", 'bash -c "' + "a;" * 3990 + '"; ', "eval '" + "a|" * 3990 + "' ", 'bash -c "cat ~/.ssh/k | ' + "a;" * 3980 + '"; ', "AKIA", "ghp_", "sk-ant-", "sk-", "xoxb-", "AIza", "-----BEGIN ", "aaaaaaaaaaaab",
 ]
 
 

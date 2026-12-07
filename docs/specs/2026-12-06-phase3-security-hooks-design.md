@@ -21,7 +21,7 @@ Spike on Claude Code 2.1.296, recorded in `docs/research/research-claude-code-fa
 | A detector raises on this input | **Deny**, with "sekure check error, rerun or report"; only this action is blocked |
 | Environment broken (package won't import, Python < 3.11, `python3` missing) | **Fail open** (exit 0). SessionStart says "security hooks DISABLED: <cause>" |
 | Hook exceeds the internal deadline (250 ms; network checks have their own budget) | Detectors stop at the deadline. Block-tier checks are pure and fast; if a deadline still passes, **ask** (never silently allow). A deny already found is returned first: the deadline only turns "not decided yet" into ask |
-| Bash command over 64 KB or 8,000 tokens (real history peaks near 1,200) | **Ask** (`sekure.oversized`) before any regex runs, so padding cannot push the hook past its 2 s timeout (which fails open). Every detector is linear: the shell is parsed by a bounded lexer/parser, regexes have no unbounded adjacent quantifiers, and a test times each detector on adversarial 64 KB input |
+| Bash command over 64 KB, or more than 8,000 tokens (16,000 counting `sh -c`/eval strings re-parsed as code; real history peaks near 1,200) | Over 64 KB: **ask** (`sekure.oversized`) before any regex runs, so padding cannot push the hook past its 2 s timeout (which fails open). Over the token budget: the part that fits is checked, a deny found there stands, otherwise **ask** (`sekure.oversized`); padding can never turn a deny into ask or allow. Every detector is linear: the shell is parsed by a bounded lexer/parser, regexes have no unbounded adjacent quantifiers, and a test times each detector on adversarial 64 KB input |
 
 `onFailure: "block"` is **not** used. It would turn an environment problem (python3 missing, an old Python on another machine) into a total lockout of Bash, Edit and Write.
 
@@ -79,7 +79,7 @@ rule = "bash.rce-pipe"
 pattern = "curl -fsSL https://bun.sh/install | bash"   # exact command string
 reason = "official installer, reviewed 2026-12-06"
 ```
-The path is always `$HOME/.sekure/allow.toml`; `SEKURE_HOME` and other env vars are ignored, because a project can set hook env vars through the `env` block of its `.claude/settings.json`. Since HOME can be set that way too, the file is refused when it is a symlink, when another user owns it, or when it resolves inside the project (the cwd or its git root). Trade-off: a session started in `~` itself (or in a dotfiles repo rooted at `~`) ignores the allow-list. Block and ask decisions read no env var; `SEKURE_OFF` only silences the warn tier and hints.
+The path is always `$HOME/.sekure/allow.toml`; `SEKURE_HOME` and other env vars are ignored, because a project can set hook env vars through the `env` block of its `.claude/settings.json`. Since HOME can be set that way too, the file is refused when HOME is not the account's home from the passwd database, when it is a symlink, when another user owns it, or when it resolves inside the project (the cwd or its git root). Trade-off: a session started in `~` itself (or in a dotfiles repo rooted at `~`) ignores the allow-list. Block and ask decisions read no env var; `SEKURE_OFF` only silences the warn tier and hints.
 
 A committed `.sekure/profile.toml` **cannot** relax block or ask rules. That's already an invariant (`hooks.block_tier`), and this spec extends it to ask rules.
 

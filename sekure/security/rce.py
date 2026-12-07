@@ -17,7 +17,7 @@ _HINTS = ("curl", "wget", "iwr", "irm", "invoke-", "urlopen", "requests.get", "b
 
 def is_rce(command: str) -> bool:
     text = sp.words_text(command)
-    return any(h in text for h in _HINTS) and _scan(sp.parse(command), 0)
+    return any(h in text for h in _HINTS) and _scan(sp.parse(command), 0, set())
 
 
 _LITERAL = re.compile(r""""([^"\\\n]{1,2000})"|'([^'\\\n]{1,2000})'|`([^`\\\n]{1,2000})`""")
@@ -35,16 +35,17 @@ def is_foreign_rce(body: str) -> bool:
     return bool(shell) and is_rce(shell)
 
 
-def _scan(pipelines: list[sp.Pipeline], depth: int) -> bool:
-    return any(_pipe_rce(pipe, depth) for pipe in pipelines)
+def _scan(pipelines: list[sp.Pipeline], depth: int, seen: set[str]) -> bool:
+    """`seen`: script strings already scanned (and found clean), so a repeated one is not scanned again."""
+    return any(_pipe_rce(pipe, depth, seen) for pipe in pipelines)
 
 
-def _pipe_rce(pipe: sp.Pipeline, depth: int) -> bool:
+def _pipe_rce(pipe: sp.Pipeline, depth: int, seen: set[str]) -> bool:
     untrusted = False
     for index, cmd in enumerate(pipe):
         if index and untrusted and sp.reads_code_from_stdin(cmd):
             return True
-        if _cmd_rce(cmd, depth):
+        if _cmd_rce(cmd, depth, seen):
             return True
         untrusted = untrusted or has_fetcher([[cmd]]) or _decodes([[cmd]])
     return False
@@ -66,13 +67,17 @@ def _decodes(pipelines: list[sp.Pipeline]) -> bool:
     return False
 
 
-def _cmd_rce(cmd: sp.Command, depth: int) -> bool:
-    if cmd.body and _scan(cmd.body, depth):
+def _cmd_rce(cmd: sp.Command, depth: int, seen: set[str]) -> bool:
+    if cmd.body and _scan(cmd.body, depth, seen):
         return True
-    if any(_scan(sub.pipelines, depth) for sub in cmd.subs):
+    if any(_scan(sub.pipelines, depth, seen) for sub in cmd.subs):
         return True
-    if depth < sp.MAX_DEPTH and any(_scan(sp.parse(script), depth + 1) for script in sp.scripts(cmd)):
-        return True
+    if depth < sp.MAX_DEPTH:
+        for script in sp.scripts(cmd):
+            if script not in seen:
+                seen.add(script)
+                if _scan(sp.parse(script), depth + 1, seen):
+                    return True
     tool = cmd.tool
     if tool in sp.SHELLS or tool in sp.SOURCE:
         if any(sub.kind == "<(" and has_fetcher(sub.pipelines) for sub in cmd.subs):

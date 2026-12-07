@@ -24,10 +24,20 @@ _DD_OF = re.compile(r"\bof=/dev/(?!(?:" + "|".join(_NO_NETWORK_DEV) + r")(?:\W|$
 _PUSH_REFSPEC = re.compile(r"^\+?(?:[^:]+:)?(?:refs/heads/)?(?:main|master)$")
 _NETWORK_SENDERS = frozenset({"curl", "wget", "nc", "ncat", "netcat", "socat"})
 _COPY_SENDERS = frozenset({"scp", "sftp", "rsync", "ssh"})
+_FORMATTER = re.compile(r"mkfs(?:\.\w{1,16})?|newfs(?:_\w{1,16})?")
 _KEYCHAIN_READS = frozenset({"find-generic-password", "find-internet-password"})
 
 def check(command: str, cwd: Path) -> list[Finding]:
-    """All block-tier findings for one Bash command."""
+    """All block-tier findings for one Bash command. A deny found in the checked part stands even when the rest
+    was too large to check; otherwise an unchecked remainder raises TooComplex (the engine asks)."""
+    with shellparse.bounded() as budget:
+        findings = _check(command, cwd)
+    if budget.skipped and all(f.rule_id.startswith("ask.") for f in findings):
+        raise shellparse.TooComplex("part of the command was too large to check")
+    return findings
+
+
+def _check(command: str, cwd: Path) -> list[Finding]:
     command, foreign = shellparse.split_heredocs(command)
     findings: list[Finding] = []
     for words in shellparse.commands(command):
@@ -51,7 +61,7 @@ def _check_words(words: list[str], cwd: Path) -> list[Finding]:
         out.extend(delete_rules.check_find(words[1:], cwd))
     elif name == "chmod":
         out.extend(delete_rules.check_chmod(words[1:], cwd))
-    elif re.fullmatch(r"mkfs(?:\.\w+)?|newfs(?:_\w+)?", name):
+    elif name.startswith(("mkfs", "newfs")) and _FORMATTER.fullmatch(name):
         out.append(Finding("bash.destructive-disk", "formats a filesystem", "run it by hand if you really mean it"))
     elif name == "diskutil" and len(words) > 1 and re.match(r"(?i)(erase|partition|zero|secureerase|reformat)", words[1]):
         out.append(Finding("bash.destructive-disk", "erases or repartitions a disk", "run it by hand if you really mean it"))
@@ -98,13 +108,19 @@ def _check_text(command: str, foreign: tuple[str, ...] = ()) -> list[Finding]:
     return out
 
 
-def _has_fork_bomb(command: str, depth: int) -> bool:
+def _has_fork_bomb(command: str, depth: int, seen: set[str] | None = None) -> bool:
     if _FORK_BOMB.search(shellparse.plain_text(command)):
         return True
     if depth >= shellparse.MAX_DEPTH:
         return False
-    return any(_has_fork_bomb(script, depth + 1)
-               for cmd in shellparse.walk(shellparse.parse(command)) for script in shellparse.scripts(cmd))
+    seen = set() if seen is None else seen
+    for cmd in shellparse.walk(shellparse.parse(command)):
+        for script in shellparse.scripts(cmd):
+            if script not in seen:
+                seen.add(script)
+                if _has_fork_bomb(script, depth + 1, seen):
+                    return True
+    return False
 
 
 def _writes_raw_disk(command: str) -> bool:
@@ -120,13 +136,14 @@ def _check_exfil(command: str) -> list[Finding]:
     text = shellparse.words_text(command)
     if not any(h in text for h in _EXFIL_HINTS):
         return found
+    memo: dict[str, _Summary] = {}
     for pipe in shellparse.parse(command):
-        cmds = list(shellparse.pipeline_commands(pipe))
-        text = _IDENTITY_USE.sub(" ", " " + " ".join(_all_words(cmds)))
-        strong, env = _sensitive_kinds(text, cmds)
+        words, tools, keychain = _pipeline_summary(pipe, memo, 0)
+        text = _IDENTITY_USE.sub(" ", " " + " ".join(words))
+        strong, env = _sensitive_kinds(text, keychain)
         if not (strong or env):
             continue
-        sender = _sender_kind(text, cmds)
+        sender = _sender_kind(text, tools)
         if sender and (strong or sender == "network"):
             return [Finding("bash.cred-exfil", "reads credentials and sends them over the network in one command",
                             "do not pipe secrets to the network; use the provider's own CLI login")]
@@ -136,6 +153,32 @@ def _check_exfil(command: str) -> list[Finding]:
 
 
 _SSH_ARG_FLAGS = "BbcDEeFIiJLlmOoPpQRSWw"
+_Summary = tuple[list[str], set[str], bool]  # (local words and redirect targets, command names, reads the keychain)
+
+
+def _pipeline_summary(pipe: shellparse.Pipeline, memo: dict[str, _Summary], depth: int) -> _Summary:
+    """Everything one pipeline touches, including `sh -c` / eval strings. A script's summary is computed once per
+    command (memo) and added to every pipeline it appears in, so its outer context is never lost."""
+    words: list[str] = []
+    tools: set[str] = set()
+    keychain = False
+    for cmd in shellparse.walk([pipe]):
+        words.extend(w for w in _local_words(cmd) if w != shellparse.SUB)
+        words.extend(t for _, t in cmd.redirs if t != shellparse.SUB)
+        tools.add(cmd.tool)
+        keychain = keychain or _reads_keychain(cmd)
+        if depth >= shellparse.MAX_DEPTH:
+            continue
+        for script in shellparse.scripts(cmd):
+            if script not in memo:
+                memo[script] = ([], set(), False)  # placeholder: a script cannot include itself
+                parts = [_pipeline_summary(p, memo, depth + 1) for p in shellparse.parse(script)]
+                memo[script] = ([w for p in parts for w in p[0]], {t for p in parts for t in p[1]}, any(p[2] for p in parts))
+            inner = memo[script]
+            words.extend(inner[0])
+            tools |= inner[1]
+            keychain = keychain or inner[2]
+    return words, tools, keychain
 
 
 def _local_words(cmd: shellparse.Command) -> list[str]:
@@ -152,29 +195,18 @@ def _local_words(cmd: shellparse.Command) -> list[str]:
     return cmd.words[: i + 1]  # options and the host; the rest runs remotely
 
 
-def _all_words(cmds: list[shellparse.Command]) -> list[str]:
-    words: list[str] = []
-    for cmd in cmds:
-        words.extend(w for w in _local_words(cmd) if w != shellparse.SUB)
-        words.extend(t for _, t in cmd.redirs if t != shellparse.SUB)
-    return words
+def _reads_keychain(cmd: shellparse.Command) -> bool:
+    words = cmd.argv
+    if cmd.tool != "security" or len(words) < 2:
+        return False
+    if words[1] == "dump-keychain":
+        return True
+    return words[1] in _KEYCHAIN_READS and any(set(shellparse._short_flags(w)) & {"w", "g"} for w in words[2:])
 
 
-def _reads_keychain(cmds: list[shellparse.Command]) -> bool:
-    for cmd in cmds:
-        words = cmd.argv
-        if cmd.tool != "security" or len(words) < 2:
-            continue
-        if words[1] == "dump-keychain":
-            return True
-        if words[1] in _KEYCHAIN_READS and any(set(shellparse._short_flags(w)) & {"w", "g"} for w in words[2:]):
-            return True
-    return False
-
-
-def _sensitive_kinds(text: str, cmds: list[shellparse.Command]) -> tuple[bool, bool]:
+def _sensitive_kinds(text: str, keychain: bool) -> tuple[bool, bool]:
     """(has a credential file or keychain read, has a .env file)."""
-    strong = _reads_keychain(cmds)
+    strong = keychain
     env = False
     for match in _SENSITIVE_PATHS.finditer(text):
         found = match.group(0)
@@ -187,11 +219,10 @@ def _sensitive_kinds(text: str, cmds: list[shellparse.Command]) -> tuple[bool, b
     return strong, env
 
 
-def _sender_kind(text: str, cmds: list[shellparse.Command]) -> str:
+def _sender_kind(text: str, names: set[str]) -> str:
     """"network" (curl, wget, nc, /dev/tcp), "copy" (scp, rsync, ssh, sftp) or "" when there is no sender command."""
     if "/dev/tcp/" in text or "/dev/udp/" in text:
         return "network"
-    names = {c.tool for c in cmds}
     if names & _NETWORK_SENDERS:
         return "network"
     return "copy" if names & _COPY_SENDERS else ""
