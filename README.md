@@ -73,9 +73,36 @@ sekure skills disable penetration-testing-with-strix
 
 `balanced` (default) · `ship-fast` · `fortress` · `perf-first` · `prototype` · `regulated`. Add your own in `~/.sekure/presets/<name>.toml` with `extends = "<preset>"`.
 
+## Security hooks
+
+Sekure installs a PreToolUse hook (Bash, Edit, Write, MultiEdit, NotebookEdit) and a PostToolUse hook (Edit, Write, MultiEdit, WebFetch). Both are local and make no network calls.
+
+| Tier | What | Hook output | `sekure off` / profile |
+|---|---|---|---|
+| **Block** | `rm -rf` on `/`, `~`, `..`, repo root; `mkfs`, `dd of=/dev/*`, fork bombs; `curl \| sh` and friends; reading credentials and sending them out in one command; force-push to `main`/`master`; provider secrets (AWS, GitHub, Anthropic, OpenAI, Stripe live, Slack, Google, PEM private keys) in written content | `deny` with `sekure blocked (<rule_id>): ...` | Ignored. Cannot be relaxed by a preset or a repo profile |
+| **Ask** | Edits to `.claude/settings*.json`, `.claude/hooks/`, `.mcp.json`, `.github/workflows/`, plugin `hooks/hooks.json`; `claude plugin install`, `claude mcp add`, `npx skills add`, `gemini extensions install`; `sudo`; copying a `.env` with scp/rsync/ssh | `ask` (you confirm) | Always on |
+| **Warn** | XSS sinks, `eval`, shell/deserialization, SQL built from strings, weak hashes, disabled TLS, hardcoded passwords; prompt-injection markers in WebFetch results | `additionalContext`, at most 5 lines per edit | Honours `sekure off` and `hooks.warn_tier` |
+
+Allowed calls produce no output, so Claude Code's normal permission flow still applies. If a hook can't run (broken install, Python older than 3.11) it fails open and SessionStart says `sekure: security hooks DISABLED: <cause>`. A detector that crashes on an input denies that one action as `sekure.check-error`.
+
+### Allowing a reviewed command
+
+Add an exact match to `~/.sekure/allow.toml` (user level; a repo can never ship one):
+
+```toml
+[[allow]]
+rule = "bash.rce-pipe"
+pattern = "curl -fsSL https://bun.sh/install | bash"   # the exact command string
+reason = "official installer, reviewed 2026-12-06"
+```
+
+For file-edit rules (`ask.agent-config`, `secret.*`), `pattern` is the exact file path. Only the rule id named in the entry is relaxed.
+
+Package-existence checks (3b) are not part of this release.
+
 ## Status
 
-This is Phase 1 (Foundation). Later phases: migration off overlapping plugins → tiered security hooks → deterministic slop scanner → automatic 4by1 triggers and model routing → vault learning loop and integrations registry. The design is in [`docs/specs/`](docs/specs/), and the research behind every choice, with sources, is in [`docs/research/`](docs/research/).
+Phases 1 (foundation), 2 (migration) and 3a (no-network security hooks) are in. Later phases: package-existence checks (3b) → deterministic slop scanner → automatic 4by1 triggers and model routing → vault learning loop and integrations registry. The design is in [`docs/specs/`](docs/specs/), and the research behind every choice, with sources, is in [`docs/research/`](docs/research/).
 
 Known limitations: the live routing eval is a single run of 32 held-out prompts, so expect some variance. `research` routes least reliably (1 of 3). Details are in `docs/research/research-claude-code-facts.md`.
 
