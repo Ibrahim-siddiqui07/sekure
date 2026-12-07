@@ -61,8 +61,11 @@ CASES = [
     ("pnpm exec --frob npm i foo", [("npm", "npm", ("foo",), 0, False)]),
     ("corepack pnpm add foo", [("npm", "pnpm", ("foo",), 0, True)]),
     ("corepack yarn@1.22.22 add foo", [("npm", "yarn", ("foo",), 0, True)]),
-    ("pipenv run pip install foo", [("pypi", "pip", ("foo",), 0, True)]),
-    ("pipenv --python 3.12 run --system pip install foo", [("pypi", "pip", ("foo",), 0, True)]),
+    ("pipenv run pip install foo", [("pypi", "pip", ("foo",), 0, False)]),  # pipenv run loads .env
+    ("pipenv --python 3.12 run --system pip install foo", [("pypi", "pip", ("foo",), 0, False)]),
+    ("uv run --env-file .env pip install foo", [("pypi", "pip", ("foo",), 0, False)]),
+    ("npm x -- npm i foo", [("npm", "npm", ("foo",), 0, True)]),
+    ("npm --registry https://r.example exec -- npm i foo", [("npm", "npm", ("foo",), 0, True)]),
     ("pipenv run --frob pip install foo", [("pypi", "pip", ("foo",), 0, False)]),
     ("uv run poetry run npx --no -- npm i foo", [("npm", "npm", ("foo",), 0, True)]),
     # pipx install and uv tool install (PyPI)
@@ -254,6 +257,7 @@ VALUED_OPTION_PREFIXES = {
 }
 # The command a runner runs follows its options: `<runner> <option> [value] pip install realpkg`.
 RUNNER_PREFIXES = {"uv-run": "uv run", "npm-exec": "npm exec", "pnpm-exec": "pnpm exec", "pipenv": "pipenv run"}
+RUNNERS_THAT_ADD_DOUBT = {"pipenv"}  # loads the project's .env, which can set an index
 FLAGS_THAT_ADD_DOUBT = {("bun", "analyze"), ("pnpm-exec", "shell-mode"), ("pnpm-exec", "recursive"),
                         ("pnpm-exec", "workspace-root"), ("npm-exec", "workspaces"),
                         ("npm-exec", "include-workspace-root")}

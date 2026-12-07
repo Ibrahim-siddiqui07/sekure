@@ -285,3 +285,17 @@ def test_cache_written_behind_a_proxy_is_not_used_without_it(project, registry):
     assert check("npm i left-pad", project) == []
     assert registry.calls == [NPM + "left-pad"]
     assert ids(check("npm i left-pad", project, proxy)) == ["pkg.missing"]
+
+
+def test_registry_given_to_a_runner_skips_the_check(project, registry):
+    registry.routes[NPM + "ghost"] = MISSING
+    assert check("npm --registry https://r.example exec -- npm i ghost", project) == []
+    assert ids(check("npm exec -- npm i ghost", project)) == ["pkg.missing"]
+
+
+def test_uv_env_file_makes_uv_run_installs_custom(project, registry):
+    registry.routes[PYPI + "ghost/"] = MISSING
+    assert ids(check("uv run pip install ghost", project)) == ["pkg.missing"]
+    assert check("uv run pip install ghost", project, {"UV_ENV_FILE": ".env"}) == []
+    assert check("UV_ENV_FILE=.env uv run pip install ghost", project) == []
+    assert ids(check("pip install ghost", project, {"UV_ENV_FILE": ".env"})) == ["pkg.missing"]

@@ -3,7 +3,8 @@ import pytest
 
 from sekure.security import pkg_parse, shellparse
 
-from .corpus_pkg import CASES, FLAGS_THAT_ADD_DOUBT, NO_REQUEST, RUNNER_PREFIXES, VALUED_OPTION_PREFIXES
+from .corpus_pkg import (CASES, FLAGS_THAT_ADD_DOUBT, NO_REQUEST, RUNNER_PREFIXES, RUNNERS_THAT_ADD_DOUBT,
+                         VALUED_OPTION_PREFIXES)
 
 
 def summary(requests):
@@ -79,7 +80,8 @@ def test_runner_options_end_before_the_command(key, prefix, option, valued):
     assert request.names == ("realpkg",), (key, option)
     table = pkg_parse.OPTIONS[key]
     name = table.aliases.get(option.lstrip("-"), option.lstrip("-"))
-    expect_doubt = name in table.dirs or name in table.opaque or (key, name) in FLAGS_THAT_ADD_DOUBT
+    expect_doubt = (name in table.dirs or name in table.opaque or (key, name) in FLAGS_THAT_ADD_DOUBT
+                    or key in RUNNERS_THAT_ADD_DOUBT)
     assert request.confident is not expect_doubt, (key, option, request.doubt)
 
 
@@ -192,3 +194,8 @@ def test_repeated_names_are_deduplicated_before_the_cap():
     (request,) = pkg_parse.parse("npm i " + "a " * 40 + " ".join(f"p{i}" for i in range(15)))
     assert request.names == ("a", *(f"p{i}" for i in range(15)))
     assert not request.unverifiable
+
+
+def test_runner_options_are_kept_for_registry_checks():
+    (request,) = pkg_parse.parse("npm --registry https://r.example exec -- npm i foo")
+    assert ("registry", "https://r.example") in request.options

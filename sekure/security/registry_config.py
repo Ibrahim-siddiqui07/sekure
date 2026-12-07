@@ -17,7 +17,7 @@ from typing import Any, Iterable, Mapping
 
 from .. import fsutil
 from . import allow
-from .pkg_parse import InstallRequest, normalize_pypi
+from .pkg_parse import UV_RUN_MARK, InstallRequest, normalize_pypi
 
 MAX_CONFIG_BYTES = 256 * 1024
 MAX_PROJECT_DEPTH = 64
@@ -471,6 +471,8 @@ class Registries:
     # ----- public -----
 
     def custom(self, request: InstallRequest, name: str) -> bool:
+        if UV_RUN_MARK in request.options and self._env(request).get("uv_env_file"):
+            return True  # `uv run` loads $UV_ENV_FILE, which can set any registry variable
         if request.ecosystem == "npm":
             return self._npm_custom(request, name)
         return self._pypi_custom(request, name)

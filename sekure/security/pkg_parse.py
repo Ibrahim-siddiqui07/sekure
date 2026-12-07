@@ -260,7 +260,7 @@ UV_RUN = Options(
     """),
     short_valued="wPCpif", short_flags="msUnqvh",
     aliases={**_UV_ALIASES, "w": "with", "m": "module", "s": "script"},
-    dirs=_set("directory project"),
+    dirs=_set("directory project"), opaque=_set("env-file"),
 )
 
 # npm 11: `npm exec --help` (npx takes the same options).
@@ -606,21 +606,27 @@ def _after(args: list[str], opts: Options, scan: _Scan) -> list[str]:
     return args[scan.end - 1:] if len(scan.positionals) > head else args[scan.end + 1:]
 
 
-_RUNNER_VERB = {"uv": ("run", UV_GLOBAL, UV_RUN), "poetry": ("run", POETRY, POETRY),
-                "pipenv": ("run", PIPENV, PIPENV), "npm": ("exec", NPM, NPM_EXEC),
-                "pnpm": ("exec", PNPM_EXEC, PNPM_EXEC)}
+# tool -> (verbs, options before the verb, options after it). npm's `x` is its alias for exec (`cmd-list.js`).
+_RUNNER_VERB = {"uv": ({"run"}, UV_GLOBAL, UV_RUN), "poetry": ({"run"}, POETRY, POETRY),
+                "pipenv": ({"run"}, PIPENV, PIPENV), "npm": ({"exec", "x"}, NPM, NPM_EXEC),
+                "pnpm": ({"exec"}, PNPM_EXEC, PNPM_EXEC)}
+UV_RUN_MARK = ("runner", "uv run")  # recorded on installs run by `uv run`, which also loads $UV_ENV_FILE
 _COREPACK_TOOL = re.compile(r"(npm|pnpm|yarn)(?:@[^/\s]*)?")
 
 
-def _runner(argv: list[str]) -> tuple[list[str], str] | None:
-    """(the command run, doubt) when argv is a runner (`uv run`, `npx --no --`, `corepack pnpm`), else None."""
+def _runner(argv: list[str]) -> tuple[list[str], _Scan] | None:
+    """(the command run, the runner's own scan) when argv is a runner (`uv run`, `npx --no --`, `corepack pnpm`)."""
     tool, args, scan = shellparse.name(argv), argv[1:], _Scan()
     if tool in _RUNNER_VERB:
-        verb, outer, inner = _RUNNER_VERB[tool]
+        verbs, outer, inner = _RUNNER_VERB[tool]
         _scan(args, outer, scan, stop=1)
-        if scan.positionals != [verb]:
+        if len(scan.positionals) != 1 or scan.positionals[0] not in verbs:
             return None
         command = _after(args[scan.end:], inner, scan)
+        if tool == "pipenv":
+            scan.doubt_once("`pipenv run` loads the project's .env, which can set the index")
+        if tool == "uv":
+            scan.options.append(UV_RUN_MARK)
         if tool == "uv" and command:
             if any(name == "module" for name, _ in scan.options):
                 command = ["python", "-m", *command]
@@ -637,23 +643,25 @@ def _runner(argv: list[str]) -> tuple[list[str], str] | None:
     stripped = shellparse.strip_wrappers(command)
     if any(shellparse.is_assignment(word) for word in command[: len(command) - len(stripped)]):
         scan.doubt_once("the runner sets environment variables first")
-    return stripped, scan.doubt
+    return stripped, scan
 
 
 def _request(argv: list[str], fed: bool = False) -> InstallRequest | None:
-    """The install in argv, looking through runners. `fed`: xargs appends names we cannot see."""
-    doubt = ""
+    """The install in argv, looking through runners. `fed`: xargs appends names we cannot see. A runner's own
+    options are kept with the install's (`npm --registry X exec -- npm i`): they can only add custom signals."""
+    doubt, options = "", []
     for _ in range(_RUNNER_DEPTH):
         unwrapped = _runner(argv)
         if unwrapped is None:
             break
-        argv, why = unwrapped
-        doubt = doubt or why
+        argv, scan = unwrapped
+        doubt = doubt or scan.doubt
+        options += scan.options
         if not argv:
             return None
     request = _install(argv, fed)
-    if request is not None and doubt and not request.doubt:
-        request = replace(request, doubt=doubt)
+    if request is not None and (doubt or options):
+        request = replace(request, doubt=request.doubt or doubt, options=request.options + tuple(options))
     return request
 
 
