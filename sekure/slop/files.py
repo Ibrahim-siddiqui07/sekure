@@ -176,16 +176,22 @@ _STRINGISH = frozenset({tokenize.STRING} | {getattr(tokenize, n) for n in ("FSTR
                         "FSTRING_END", "TSTRING_START", "TSTRING_MIDDLE", "TSTRING_END") if hasattr(tokenize, n)})
 
 
+def _joined(parts: dict[int, list[str]]) -> dict[int, str]:
+    return {line: "".join(chunks) for line, chunks in parts.items()}  # lists, not str +=: linear on long lines
+
+
 def _lex_python(text: str) -> Lexed:
     lexed = Lexed()
+    parts: dict[int, list[str]] = {}
     for tok in tokenize.generate_tokens(io.StringIO(text).readline):
         row = tok.start[0]
         if tok.type == tokenize.COMMENT:
-            lexed.comments.append(Comment(row, tok.string[1:].strip(), bool(lexed.code.get(row, "").strip())))
+            lexed.comments.append(Comment(row, tok.string[1:].strip(), row in parts))
         elif tok.type in _STRINGISH:
-            lexed.code[row] = lexed.code.get(row, "") + ' "" '
+            parts.setdefault(row, []).append(' "" ')
         elif tok.type not in _SKIP:
-            lexed.code[row] = lexed.code.get(row, "") + " " + tok.string
+            parts.setdefault(row, []).extend((" ", tok.string))
+    lexed.code = _joined(parts)
     return lexed
 
 
@@ -213,13 +219,14 @@ class _JsLexer:
         self.i = 0
         self.line = 1
         self.out = Lexed()
+        self.parts: dict[int, list[str]] = {}
         self.last = ";"  # last significant code character ("a" after an identifier, literal or closing quote)
         self.word = ""  # last identifier, to tell a regex from a division after `return` and friends
         self.depth = 0  # brace depth
         self.templates: list[int] = []  # brace depth at which each open `${` hands back to its template
 
     def code(self, chars: str) -> None:
-        self.out.code[self.line] = self.out.code.get(self.line, "") + chars
+        self.parts.setdefault(self.line, []).append(chars)
 
     def skip_to(self, end: int) -> str:
         chunk = self.text[self.i:end]
@@ -228,7 +235,7 @@ class _JsLexer:
         return chunk
 
     def comment(self, start_line: int, body: str) -> None:
-        trailing = bool(self.out.code.get(start_line, "").strip())
+        trailing = start_line in self.parts  # every code chunk is non-blank
         self.out.comments.append(Comment(start_line, body.strip(), trailing))
 
     def run(self) -> Lexed:
@@ -273,6 +280,7 @@ class _JsLexer:
                 self.code(ch)
                 self.last, self.word = ch, ""
                 self.i += 1
+        self.out.code = _joined(self.parts)
         return self.out
 
     def string(self, quote: str) -> None:

@@ -12,6 +12,7 @@ from pathlib import Path
 if __name__ == "__main__":
     sys.path.insert(0, sys.argv[1])
 
+from sekure.slop import comments as slop_comments  # noqa: E402
 from sekure.security import ask_rules, bash_rules, engine, pkg_parse, pkg_registry, secret_rules, shellparse, warn_rules  # noqa: E402,E501
 
 
@@ -33,7 +34,7 @@ UNITS = [
     "uv add ", "uv pip install a==", "poetry add a@", "yarn workspace a add ", "pnpm --filter a add b ", "--a ", "-ab ",
     "npm i -wD ", "python3 -m pip install a ", "@", "a@npm:", "a@1 ", "a==1.* ", "bash -c 'npm i a';",
     '{"time":{"created":"2015-01-01T00:00:00Z"}},', '"time":{"created":"', '{"a":"\\\\', '\\"', '{[', ']}',
-    "eval ", "eval \"$(", "base64 -d | ", 'bash -c "' + "a;" * 3990 + '"; ', "eval '" + "a|" * 3990 + "' ", 'bash -c "cat ~/.ssh/k | ' + "a;" * 3980 + '"; ', "AKIA", "ghp_", "sk-ant-", "sk-", "xoxb-", "AIza", "-----BEGIN ", "aaaaaaaaaaaab",
+    "eval ", "eval \"$(", "base64 -d | ", 'bash -c "' + "a;" * 3990 + '"; ', "eval '" + "a|" * 3990 + "' ", 'bash -c "cat ~/.ssh/k | ' + "a;" * 3980 + '"; ', "a/**/", "`${", "${`", "x // y\n", "# rest of ", "// ... rest of the code ", "i += 1  # increment i\n", "# x\n", "// x\n", "AKIA", "ghp_", "sk-ant-", "sk-", "xoxb-", "AIza", "-----BEGIN ", "aaaaaaaaaaaab",
 ]
 
 
@@ -71,6 +72,8 @@ DETECTORS = {
     "warn_rules.scan_code": warn_rules.scan_code,
     "warn_rules.fetched": lambda s: warn_rules.check("WebFetch", {}, {"result": s}),
     "engine.write": lambda s: engine.evaluate_pre("Write", {"file_path": "a.py", "content": s}, Path("/nonexistent")),
+    "slop.comments.python": lambda s: slop_comments.scan_text(s, "python"),
+    "slop.comments.js": lambda s: slop_comments.scan_text(s, "js"),
     "engine.bash": lambda s: engine.evaluate_pre("Bash", {"command": s}, Path("/nonexistent"), deadline_s=10),
 }
 

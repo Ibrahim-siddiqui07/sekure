@@ -1,0 +1,147 @@
+"""Stdlib comment scanner: elision and chat residue (tier A) and narrating comments (tier B, unvalidated heuristic).
+
+Comments come from the lexer (Python `tokenize`, the TS/JS lexer in `files`), so text inside strings never counts.
+Linear time: each comment is cut to MAX_COMMENT_CHARS before any regex, and the regexes have no nested repeats.
+"""
+from __future__ import annotations
+
+import re
+
+from .files import Comment, Lexed, Source, lex
+from .model import Finding
+
+MAX_COMMENT_CHARS = 300
+MIN_NARRATING_WORDS = 2
+MAX_NARRATING_WORDS = 6
+
+_RESIDUE = re.compile("|".join([
+    r"\.\.\.\s*(?:rest|remainder|existing|previous|other|remaining)\b",
+    r"\b(?:rest|remainder) of (?:the )?(?:\w+ ){0,3}(?:is |are |remains? |stays? )?"
+    r"(?:unchanged|the same|as before|as is|omitted|elided)\b",
+    r"\b(?:existing|previous|other|remaining|original) (?:code|implementation|logic|methods|functions)"
+    r"(?: \w+){0,2}? (?:unchanged|here|goes here|omitted|as before)\b",
+    r"\b(?:unchanged|same) (?:from|as) (?:before|above|the original|the previous)\b",
+    r"\bhere(?:'s| is) (?:the |your )?(?:updated|modified|revised|complete|full|corrected|fixed|refactored)\b",
+    r"\bas an ai\b",
+    r"\bas a (?:large )?language model\b",
+    r"\b(?:your|the) (?:code|logic|implementation) goes here\b",
+    r"\b(?:add|insert|put|implement) (?:your|the) (?:own )?(?:code|logic|implementation) here\b",
+    r"\b(?:omitted|elided|truncated|abbreviated) for brevity\b",
+    r"\bi hope this helps\b",
+    r"\blet me know if\b",
+    r"\bi(?:'ve| have) (?:updated|changed|modified|added|removed|fixed|refactored) (?:the|this|your)\b",
+]), re.IGNORECASE)
+
+_PRAGMA = re.compile(r"^(?:!|noqa\b|type:|pylint:|pyright:|mypy:|fmt:|isort:|ruff:|pragma\b|coding[:=]|-\*-|"
+                     r"eslint|@ts-|istanbul\b|prettier-ignore|biome-ignore|c8\b|jshint|global\b|#region|#endregion)",
+                     re.IGNORECASE)
+_CODE_CHARS = re.compile(r"[=(){};\[\]<>]|https?://|`")
+_WORD = re.compile(r"[A-Za-z][A-Za-z']*|\d+")
+_IDENT = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
+_CAMEL = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+")
+
+STOPWORDS = frozenset({
+    "the", "a", "an", "to", "of", "and", "or", "this", "that", "it", "its", "is", "are", "be", "we", "our", "for",
+    "in", "on", "with", "by", "from", "into", "then", "now", "here", "over", "all", "each", "every", "if", "whether",
+    "as", "at", "up", "out", "new", "current", "given", "some", "any", "value", "variable", "var",
+})
+# A comment that gives a reason or a constraint is never narration.
+EXPLAINS = frozenset({
+    "because", "since", "why", "so", "otherwise", "avoid", "ensure", "ensures", "must", "should", "never", "always",
+    "note", "todo", "fixme", "hack", "xxx", "workaround", "until", "unless", "but", "however", "instead", "only",
+    "don't", "doesn't", "can't", "won't", "isn't", "not", "may", "might", "could", "would", "assume", "assumes",
+    "keep", "careful", "important", "warning", "see", "per", "fallback", "legacy",
+})
+# Words a statement's shape implies, keyed by a token in the code.
+SHAPES: dict[str, tuple[str, ...]] = {
+    "return": ("return",), "yield": ("return", "yield"),
+    "import": ("import",), "require": ("import",), "from": ("import",),
+    "for": ("loop", "iterate", "go"), "while": ("loop", "iterate"), "forEach": ("loop", "iterate"),
+    "if": ("check", "test"), "elif": ("check", "test", "otherwise"),
+    "def": ("define", "function", "method", "helper"), "function": ("define", "function", "method", "helper"),
+    "class": ("define", "class", "create"),
+    "raise": ("raise", "throw", "error", "exception"), "throw": ("raise", "throw", "error", "exception"),
+    "try": ("try",), "except": ("catch", "handle", "exception", "error"), "catch": ("catch", "handle", "error"),
+    "print": ("print", "log", "output"), "console": ("print", "log", "output"),
+    "await": ("wait", "await"), "async": ("async",), "new": ("create", "instantiate", "make", "construct"),
+    "append": ("add", "append", "push"), "push": ("add", "append", "push"), "extend": ("add", "append"),
+    "len": ("length", "count", "size"), "length": ("length", "count", "size"),
+    "None": ("none", "null"), "null": ("null", "none"), "undefined": ("null", "undefined"),
+    "True": ("true",), "False": ("false",), "true": ("true",), "false": ("false",),
+}
+ASSIGN_WORDS = ("set", "assign", "store", "save", "initialize", "init", "create", "define", "declare", "get",
+                "compute", "calculate", "make", "update")
+CALL_WORDS = ("call", "invoke", "run", "execute", "get", "fetch", "create", "make", "compute")
+
+
+def _stem(word: str) -> str:
+    word = word.lower().strip("'")
+    for suffix in ("ing", "ed", "es", "s"):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            return word[: -len(suffix)]
+    return word
+
+
+def _code_vocabulary(code: str) -> set[str]:
+    words: set[str] = set()
+    for ident in _IDENT.findall(code):
+        words.add(_stem(ident))
+        words.update(_stem(part) for part in _CAMEL.findall(ident.replace("$", "")))
+        words.update(_stem(part) for part in ident.split("_") if part)
+        words.update(SHAPES.get(ident, ()))
+    if re.search(r"\+=\s*1\b|\+\+", code):
+        words.update(("increment", "add", "increase", "bump"))
+    if re.search(r"-=\s*1\b|--", code):
+        words.update(("decrement", "subtract", "decrease"))
+    if "+=" in code:
+        words.update(("add", "append", "accumulate"))
+    if re.search(r"(?<![=!<>])=(?![=>])", code):
+        words.update(ASSIGN_WORDS)
+    if "(" in code:
+        words.update(CALL_WORDS)
+    if "=>" in code:
+        words.update(SHAPES["function"])
+    return {_stem(w) for w in words}
+
+
+def _content_words(text: str) -> list[str] | None:
+    """Content words of a comment, or None when it explains, is a pragma, or looks like code or prose."""
+    if "\n" in text or _PRAGMA.match(text) or _CODE_CHARS.search(text):
+        return None
+    words = [w.lower() for w in _WORD.findall(text)]
+    if any(w in EXPLAINS for w in words) or text.rstrip().endswith("?"):
+        return None
+    content = [_stem(w) for w in words if w not in STOPWORDS]
+    return content if MIN_NARRATING_WORDS <= len(content) <= MAX_NARRATING_WORDS else None
+
+
+def _narrates(comment: Comment, lexed: Lexed, comment_lines: set[int]) -> bool:
+    if comment.trailing:
+        code = lexed.code.get(comment.line, "")
+    else:
+        if comment.line - 1 in comment_lines or comment.line + 1 in comment_lines:
+            return False  # part of a comment block: prose, not narration
+        code = lexed.code.get(comment.line + 1, "")
+    if not code.strip():
+        return False
+    words = _content_words(comment.text[:MAX_COMMENT_CHARS])
+    return bool(words) and set(words) <= _code_vocabulary(code)
+
+
+def scan(source: Source, lexed: Lexed) -> list[Finding]:
+    standalone = {c.line for c in lexed.comments if not c.trailing}
+    found: list[Finding] = []
+    for comment in lexed.comments:
+        head = comment.text[:MAX_COMMENT_CHARS]
+        residue = _RESIDUE.search(head)
+        if residue:
+            found.append(Finding(source.path, comment.line, "chat-residue", "A", "sekure.chat-residue",
+                                 f"elision or chat residue: {residue.group(0)!r}"))
+        elif _narrates(comment, lexed, standalone):
+            found.append(Finding(source.path, comment.line, "narrating-comment", "B", "sekure.narrating-comment",
+                                 "comment restates the code it labels; delete it or say why"))
+    return found
+
+
+def scan_text(text: str, lang: str, path: str = "<text>") -> list[Finding]:
+    return scan(Source(path, lang, text), lex(text, lang))
