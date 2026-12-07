@@ -22,9 +22,9 @@ Read this first in a new session. The repo is `~/Developer/agents/sekure` and is
 
 ## Open / next
 1. **Phase 3b (package-existence check): built and reviewed, NOT merged.** Branch `feat/phase3b-package-check`, worktree `~/Developer/agents/sekure-3b`. The plan is `docs/plans/2026-12-06-phase3b-package-check.md`; the spec section is "3b design decisions" (deviations and known gaps included).
-   - Two opus review rounds. The first found 1 high, 6 medium and bypasses; the second found 5 more. All are fixed and replayed by hand.
-   - Test state: 2216 passed, coverage 96%, live network tests 8/8. Worst-case padded command through the real hook: 1.63 s (timeout 3 s).
-   - A third, scoped review of the round-2 diff (runner recursion, xargs table) was requested; check its result before merging.
+   - Three opus review rounds: (1) 1 high, 6 medium plus bypasses; (2) 5 more, mostly runner forms; (3) a chdir-across-runner regression and nesting caps that allowed. All are fixed and replayed by hand (replay scripts were in the session scratchpad). The third pass found no other nesting bypass.
+   - Deliberate 3a change: xargs value options now follow BSD and GNU. `xargs --max-lines 1 rm -rf /` is allowed (GNU runs `1`); `-J`, `--replace` and `-S`/`-R` with `-I` are stricter.
+   - Test state: 2313 passed, coverage 96%, live network tests 8/8. Worst-case padded command through the real hook: 1.63 s (timeout 3 s).
    - **Merge gates (user):** (a) the real-history scan, `SEKURE_REAL_COMMANDS=1 uv run --no-project --with pytest python -m pytest tests/security/test_real_commands.py -s` in the worktree. Subagents were denied reading transcripts, so the user runs it or explicitly waives it. Any `deny:pkg.missing` count above 0 must be triaged; `pkg.missing` is counted, not asserted. (b) The live `claude -p` e2e (planted `npm install <random>` is denied, `npm install left-pad` runs), which needs cost approval.
    - Follow-up (3c): on-the-fly installs `npx <pkg>`, `uvx`, `pnpm dlx`, `bunx`, `uv run --with`. Real history has 957 `npx` runs against about 45 named installs.
 2. **Known 3a gaps:**
