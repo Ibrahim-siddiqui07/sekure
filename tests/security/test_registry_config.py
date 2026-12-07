@@ -120,12 +120,50 @@ def test_npm_files_above_the_git_root_are_ignored(tmp_path, project):
     assert not custom("npm i foo", project / "app")
 
 
-def test_npm_without_git_root_reads_only_cwd(tmp_path):
+def test_npm_without_git_root_reads_parents(tmp_path):
     outer = tmp_path / "outer"
     (outer / "inner").mkdir(parents=True)
     (outer / ".npmrc").write_text(f"registry={PRIVATE}\n")
-    assert not custom("npm i foo", outer / "inner")
-    assert custom("npm i foo", outer)
+    assert custom("npm i foo", outer / "inner")
+
+
+def test_without_git_root_the_walk_stops_at_the_account_home(tmp_path):
+    (Path.home() / "proj" / "src").mkdir(parents=True)
+    above = Path.home().parent / ".npmrc"
+    assert not above.exists()
+    assert registry_config.project_dirs(Path.home() / "proj" / "src")[-1] == Path.home()
+
+
+def test_without_git_root_the_walk_is_bounded(tmp_path):
+    deep = tmp_path.joinpath(*["d"] * 80)
+    deep.mkdir(parents=True)
+    assert len(registry_config.project_dirs(deep)) == registry_config.MAX_PROJECT_DEPTH
+
+
+def test_no_git_root_project_config_in_a_parent(tmp_path):
+    root = tmp_path / "app"
+    (root / "src").mkdir(parents=True)
+    (root / "package.json").write_text('{"name": "app"}')
+    (root / ".npmrc").write_text(f"registry={PRIVATE}\n")
+    (root / "pyproject.toml").write_text('[[tool.uv.index]]\nname = "corp"\nurl = "https://pypi.corp/simple"\n')
+    assert custom("npm i foo", root / "src")
+    assert custom("uv add foo", root / "src")
+
+
+def test_no_git_root_workspace_member(tmp_path):
+    root = tmp_path / "mono"
+    member = root / "packages" / "a"
+    member.mkdir(parents=True)
+    (root / "package.json").write_text('{"workspaces": ["packages/*"]}')
+    (member / "package.json").write_text('{"name": "a"}')
+    assert registry_config.local_workspace(request("npm i internal-b"), member)
+    uv_root = tmp_path / "uvmono"
+    (uv_root / "pkgs" / "a").mkdir(parents=True)
+    (uv_root / "pyproject.toml").write_text('[tool.uv.workspace]\nmembers = ["pkgs/*"]\n')
+    (uv_root / "pkgs" / "a" / "pyproject.toml").write_text('[project]\nname = "a"\n')
+    assert registry_config.local_workspace(request("uv add internal-b"), uv_root / "pkgs" / "a")
+    (uv_root / "pyproject.toml").write_text('[tool.uv.sources]\ninternal-b = { workspace = true }\n')
+    assert custom("uv add internal-b", uv_root / "pkgs" / "a")
 
 
 @pytest.mark.parametrize("relative,text", [

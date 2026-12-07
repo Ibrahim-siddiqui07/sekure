@@ -20,6 +20,7 @@ from . import allow
 from .pkg_parse import InstallRequest, normalize_pypi
 
 MAX_CONFIG_BYTES = 256 * 1024
+MAX_PROJECT_DEPTH = 64
 SYSTEM_NPMRC = (Path("/opt/homebrew/etc/npmrc"), Path("/usr/local/etc/npmrc"))
 SYSTEM_PIP = (Path("/etc/pip.conf"), Path("/etc/xdg/pip/pip.conf"), Path("/Library/Application Support/pip/pip.conf"))
 SYSTEM_UV = (Path("/etc/uv/uv.toml"), Path("/etc/xdg/uv/uv.toml"))
@@ -75,15 +76,19 @@ def _scope(name: str) -> str:
 
 
 def project_dirs(cwd: Path) -> list[Path]:
-    """cwd and its parents up to the git root; only cwd when there is no git root."""
+    """cwd and its parents up to the git root. Without a git root: up to the account home, or up to `/` when cwd
+    is outside it, at most MAX_PROJECT_DEPTH directories (a project's .npmrc or pyproject.toml often sits above
+    cwd even when the project is not a git checkout)."""
     start = Path(os.path.abspath(cwd))
-    chain = [start]
-    for directory in (start, *start.parents):
-        if directory != start:
-            chain.append(directory)
+    chain = [start, *start.parents][:MAX_PROJECT_DEPTH]
+    for index, directory in enumerate(chain):
         if (directory / ".git").exists():
-            return chain
-    return [start]
+            return chain[: index + 1]
+    try:
+        home = Path(os.path.abspath(allow.account_home()))
+    except Exception:  # noqa: BLE001 - no passwd entry: walk the bounded chain
+        return chain
+    return chain[: chain.index(home) + 1] if home in chain else chain
 
 
 def _lower_env(env: Mapping[str, str]) -> dict[str, str]:
@@ -171,6 +176,7 @@ class Registries:
         self._texts: dict[Path, str | None | _Unreadable] = {}
         self._npm: dict[tuple, tuple[_Npm, bool]] = {}
         self._pypi: dict[tuple, tuple[bool, frozenset[str], bool]] = {}
+        self._dirs: list[Path] | None = None
 
     def _env(self, request: InstallRequest | None) -> dict[str, str]:
         """Hook environment plus the command's own assignments (`VAR=x npm i`, `export VAR=x; ...`)."""
@@ -178,6 +184,11 @@ class Registries:
         return _lower_env(merged)
 
     # ----- files -----
+
+    def _project(self) -> list[Path]:
+        if self._dirs is None:
+            self._dirs = project_dirs(self.cwd)
+        return self._dirs
 
     def _text(self, path: Path) -> str | None | _Unreadable:
         if path not in self._texts:
@@ -212,7 +223,7 @@ class Registries:
     # ----- npm -----
 
     def _npm_files(self, env: Mapping[str, str]) -> Iterable[tuple[str, Path]]:
-        for directory in project_dirs(self.cwd):
+        for directory in self._project():
             yield "npmrc", directory / ".npmrc"
             yield "yarnrc", directory / ".yarnrc"
             yield "yml", directory / ".yarnrc.yml"
@@ -286,7 +297,7 @@ class Registries:
         return any(env.get(key) for key in _NPM_TOKEN_ENV) or self._npm_facts(env)[0].auth
 
     def _npm_workspace(self) -> bool:
-        for directory in project_dirs(self.cwd):
+        for directory in self._project():
             if (directory / "pnpm-workspace.yaml").exists() or (directory / "lerna.json").exists():
                 return True
             text = self._text(directory / "package.json")
@@ -357,7 +368,7 @@ class Registries:
         return files + list(SYSTEM_PIP)
 
     def _uv_files(self, env: Mapping[str, str]) -> list[Path]:
-        files = [d / "uv.toml" for d in project_dirs(self.cwd)]
+        files = [d / "uv.toml" for d in self._project()]
         files += [c / "uv" / "uv.toml" for c in self._config_dirs(env)]
         if env.get("uv_config_file"):
             files.append(self._user_path(env["uv_config_file"]))
@@ -378,7 +389,7 @@ class Registries:
             if isinstance(data, _Unreadable) or isinstance(data, dict) and \
                     (self._uv_table(data) or self._uv_table(data.get("pip"))):
                 custom = True
-        for directory in project_dirs(self.cwd):
+        for directory in self._project():
             data = self._toml(directory / "pyproject.toml")
             if isinstance(data, _Unreadable):
                 custom = True
