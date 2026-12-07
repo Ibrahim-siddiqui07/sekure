@@ -82,13 +82,21 @@ def project_dirs(cwd: Path) -> list[Path]:
     start = Path(os.path.abspath(cwd))
     chain = [start, *start.parents][:MAX_PROJECT_DEPTH]
     for index, directory in enumerate(chain):
-        if (directory / ".git").exists():
+        if _exists(directory / ".git"):
             return chain[: index + 1]
     try:
         home = Path(os.path.abspath(allow.account_home()))
     except Exception:  # noqa: BLE001 - no passwd entry: walk the bounded chain
         return chain
     return chain[: chain.index(home) + 1] if home in chain else chain
+
+
+def _exists(path: Path) -> bool:
+    """Path.exists that treats an unanswerable question (a NUL byte, a permission error) as yes."""
+    try:
+        return path.exists()
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def _lower_env(env: Mapping[str, str]) -> dict[str, str]:
@@ -190,18 +198,24 @@ class Registries:
             self._dirs = project_dirs(self.cwd)
         return self._dirs
 
-    def _text(self, path: Path) -> str | None | _Unreadable:
+    def _text(self, path: Path | None) -> str | None | _Unreadable:
+        """A config file's text. Any failure, or a path that could not even be built (None), is UNREADABLE."""
+        if path is None:
+            return UNREADABLE
         if path not in self._texts:
-            self._texts[path] = _read(path)
+            try:
+                self._texts[path] = _read(path)
+            except Exception:  # noqa: BLE001 - never a deny built on config we could not read
+                self._texts[path] = UNREADABLE
         return self._texts[path]
 
-    def _toml(self, path: Path) -> dict[str, Any] | None | _Unreadable:
+    def _toml(self, path: Path | None) -> dict[str, Any] | None | _Unreadable:
         text = self._text(path)
         if text is None or isinstance(text, _Unreadable):
             return text
         try:
             return tomllib.loads(text)
-        except (tomllib.TOMLDecodeError, RecursionError):  # deep nesting recurses in the stdlib parser
+        except Exception:  # noqa: BLE001 - TOMLDecodeError, RecursionError (deep nesting), ValueError (huge ints)
             return UNREADABLE
 
     def _homes(self) -> list[Path]:
@@ -217,8 +231,12 @@ class Registries:
         found = [Path(env["xdg_config_home"])] if env.get("xdg_config_home") else []
         return found + [home / ".config" for home in self._homes()]
 
-    def _user_path(self, value: str) -> Path:
-        return self.cwd / Path(value).expanduser()
+    def _user_path(self, value: str) -> Path | None:
+        """A path from the environment, `~` expanded; None when it cannot be built (`~nosuchuser`)."""
+        try:
+            return self.cwd / Path(value).expanduser()
+        except Exception:  # noqa: BLE001 - counts as an unreadable config file
+            return None
 
     # ----- npm -----
 
@@ -298,7 +316,7 @@ class Registries:
 
     def _npm_workspace(self) -> bool:
         for directory in self._project():
-            if (directory / "pnpm-workspace.yaml").exists() or (directory / "lerna.json").exists():
+            if _exists(directory / "pnpm-workspace.yaml") or _exists(directory / "lerna.json"):
                 return True
             text = self._text(directory / "package.json")
             if text is None:
@@ -307,7 +325,7 @@ class Registries:
                 return True
             try:
                 data = json.loads(text)
-            except (ValueError, RecursionError):
+            except Exception:  # noqa: BLE001 - unreadable: assume a workspace
                 return True
             if not isinstance(data, dict) or "workspaces" in data:
                 return True
@@ -317,11 +335,15 @@ class Registries:
 
     @staticmethod
     def _pip_conf(text: str) -> bool:
-        parser = configparser.ConfigParser(interpolation=None, strict=False)
         try:
-            parser.read_string(text)
-        except configparser.Error:
+            return Registries._pip_conf_custom(text)
+        except Exception:  # noqa: BLE001 - never a deny built on config we could not read
             return True
+
+    @staticmethod
+    def _pip_conf_custom(text: str) -> bool:
+        parser = configparser.ConfigParser(interpolation=None, strict=False)
+        parser.read_string(text)
         for section in parser.sections():
             for key, value in parser.items(section):
                 key = key.replace("_", "-")

@@ -25,12 +25,20 @@ _YOUNG_HINT = "new packages are a common malware vector; review it before instal
 _UNVERIFIED_HINT = "confirm the package and where it comes from before approving"
 
 
+def _asked(question, *args) -> bool:
+    """A config question; any failure answers yes, so a config we could not read never turns into a deny."""
+    try:
+        return bool(question(*args))
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _missing(request: pkg_parse.InstallRequest, name: str, view) -> Finding:
     label = _LABEL[request.ecosystem]
     doubt = request.doubt
-    if not doubt and request.ecosystem == "npm" and name.startswith("@") and view.npm_auth(request):
+    if not doubt and request.ecosystem == "npm" and name.startswith("@") and _asked(view.npm_auth, request):
         doubt = "an npm login is configured, so it may be a private package"
-    if not doubt and view.workspace(request):
+    if not doubt and _asked(view.workspace, request):
         doubt = "a local workspace may provide it"
     if doubt:
         return Finding("ask.pkg-unverified",
@@ -71,7 +79,7 @@ def check(command: str, cwd: Path, env: Mapping[str, str] | None = None, budget_
                                     f"cannot check {_LABEL[request.ecosystem]} package {plural} {specs}",
                                     _UNVERIFIED_HINT))
         for name in request.names:
-            if not view.custom(request, name):
+            if not _asked(view.custom, request, name):
                 targets.setdefault((request.ecosystem, name), []).append(request)
     if targets:
         cache = pkg_cache.Cache(cwd, now.timestamp())

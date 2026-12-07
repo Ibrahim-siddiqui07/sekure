@@ -463,3 +463,40 @@ def test_adversarial_config_is_bounded_and_never_raises(project, filename, text)
         view.workspace(req)
     view.npm_auth()
     assert time.perf_counter() - start < 1.0  # generous: coverage tracing is on
+
+
+BIGINT = "x = " + "9" * 5000 + "\n"  # tomllib raises ValueError (int digit limit), not TOMLDecodeError
+
+
+@pytest.mark.parametrize("where,command", [("project", "pip install foo"), ("project", "uv add foo"),
+                                           ("bunfig", "npm i foo"), ("project-bunfig", "bun add foo")])
+def test_any_config_parse_error_counts_as_custom(project, where, command):
+    if where == "project":
+        (project / "pyproject.toml").write_text(BIGINT)
+    elif where == "bunfig":
+        (Path.home() / ".bunfig.toml").write_text(BIGINT)
+    else:
+        (project / "bunfig.toml").write_text(BIGINT)
+    assert custom(command, project)
+
+
+@pytest.mark.parametrize("key,command", [("npm_config_userconfig", "npm i foo"),
+                                         ("npm_config_globalconfig", "npm i foo"),
+                                         ("PIP_CONFIG_FILE", "pip install foo"),
+                                         ("UV_CONFIG_FILE", "uv add foo")])
+def test_unexpandable_config_path_counts_as_custom(project, key, command):
+    assert custom(command, project, {key: "~nosuchuser-sekure/x"})
+
+
+@pytest.mark.parametrize("key", ["npm_config_userconfig", "PIP_CONFIG_FILE", "UV_CONFIG_FILE", "VIRTUAL_ENV"])
+def test_config_path_with_a_nul_byte_counts_as_custom_or_is_ignored(project, key):
+    custom("pip install foo" if key != "npm_config_userconfig" else "npm i foo", project, {key: "a\x00b"})
+
+
+def test_engine_never_check_errors_on_config(project, monkeypatch):
+    from sekure.security import engine, pkg_registry
+    from .pkg_fakes import FakeRegistry
+    monkeypatch.setattr(pkg_registry, "_open", FakeRegistry(default=(404, {}, [b""])))
+    (project / "pyproject.toml").write_text(BIGINT)
+    decision = engine.evaluate_pre("Bash", {"command": "pip install ghost"}, project)
+    assert decision.kind == "allow"  # custom: skipped, never a check-error deny

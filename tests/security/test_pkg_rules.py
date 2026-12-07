@@ -267,3 +267,12 @@ def test_live_engine_denies_a_random_name_and_allows_real_packages(project):
     assert pre(f"npm install {ghost}", project).rule_id == "pkg.missing"
     assert pre(f"pip install {ghost}", project).rule_id == "pkg.missing"
     assert pre("npm install left-pad @types/node && pip install requests", project).kind == "allow"
+
+
+@pytest.mark.parametrize("method", ["custom", "workspace", "npm_auth"])
+def test_a_config_failure_never_becomes_a_deny(project, registry, monkeypatch, method):
+    def boom(*args, **kwargs):
+        raise RuntimeError("config")
+    monkeypatch.setattr(registry_config.Registries, method, boom)
+    registry.routes[NPM + "@a%2fghost"] = MISSING
+    assert "pkg.missing" not in ids(check("npm i @a/ghost", project))
