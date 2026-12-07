@@ -168,6 +168,18 @@ def cmd_migrate_list(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_slop(args: argparse.Namespace) -> int:
+    from .slop import report, scan  # deferred: only `sekure slop` pays for the scanner imports
+
+    result = scan.scan(_root(args), args.paths, base=args.diff)
+    scope = "diff" if args.diff is not None else "repo"
+    render = report.to_json if args.json else report.render_text
+    print(render(result, scope=scope, base=args.diff), end="" if not args.json else "\n")
+    if args.fail_under and result.grade and result.grade > args.fail_under:
+        return 1
+    return 0
+
+
 def cmd_skills_list(args: argparse.Namespace) -> int:
     skills_dir = _root(args) / ".claude" / "skills"
     for name in library.list_library():
@@ -247,6 +259,11 @@ def build_parser() -> argparse.ArgumentParser:
     step.add_argument("name")
     add("match", cmd_match, "debug: which skill a prompt routes to").add_argument("prompt")
     add("statusline", cmd_statusline, "status line command (reads Claude Code JSON on stdin)")
+    slop = add("slop", cmd_slop, "slop grade and fix list (uncalibrated)", root=True)
+    slop.add_argument("paths", nargs="*", help="files or directories (default: the whole project)")
+    slop.add_argument("--diff", metavar="BASE", help="only lines changed since BASE, plus untracked files")
+    slop.add_argument("--json", action="store_true")
+    slop.add_argument("--fail-under", choices=list("ABCDE"), help="exit 1 when the grade is worse than this")
     _add_migrate(sub)
     _add_skills(sub)
     return parser
