@@ -66,7 +66,8 @@ def _pipeline_words(pipe: shellparse.Pipeline) -> list[str]:
 
 
 def _runs_sudo(cmd: shellparse.Command) -> bool:
-    return bool(cmd.words) and os.path.basename(cmd.words[0]) == "sudo"
+    prefix = cmd.words[: len(cmd.words) - len(cmd.argv)]
+    return any(w.rpartition("/")[2].lower() in ("sudo", "doas") for w in prefix)
 
 
 def _is_install(words: list[str]) -> bool:

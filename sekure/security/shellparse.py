@@ -335,24 +335,67 @@ def is_assignment(word: str) -> bool:
     return bool(eq) and head.isidentifier()
 
 
-# `eval a b` runs `a b`: treating it as a wrapper finds the command without re-parsing plain words.
-_WRAPPERS = frozenset({"sudo", "env", "command", "nice", "time", "nohup", "exec", "builtin", "xargs", "doas", "eval"})
+class _Wrapper(NamedTuple):
+    arg_flags: str = ""  # short options that take a value (-u root, or glued -uroot)
+    arg_longs: frozenset[str] = frozenset()  # long options that take a separate value (--user root)
+    positional: int = 0  # leading operands before the command (timeout DURATION)
+
+
+# Commands that run another command. `eval a b` runs `a b`: treating it as a wrapper finds the command
+# without re-parsing plain words.
+_WRAPPERS: dict[str, _Wrapper] = {
+    "sudo": _Wrapper("ugChprtUDRT", frozenset({"--user", "--group", "--close-from", "--host", "--prompt", "--role",
+                                               "--type", "--other-user", "--chdir", "--chroot", "--command-timeout"})),
+    "doas": _Wrapper("uC"),
+    "env": _Wrapper("uCPS", frozenset({"--unset", "--chdir", "--split-string"})),
+    "timeout": _Wrapper("sk", frozenset({"--signal", "--kill-after"}), positional=1),
+    "nice": _Wrapper("n", frozenset({"--adjustment"})),
+    "nohup": _Wrapper(),
+    "command": _Wrapper(),
+    "builtin": _Wrapper(),
+    "exec": _Wrapper("a"),
+    "time": _Wrapper("fo", frozenset({"--format", "--output"})),
+    "xargs": _Wrapper("InPLdsEa", frozenset({"--max-args", "--max-procs", "--max-lines", "--delimiter", "--max-chars",
+                                             "--eof", "--arg-file", "--replace"})),
+    "stdbuf": _Wrapper("ioe", frozenset({"--input", "--output", "--error"})),
+    "eval": _Wrapper(),
+}
 _SYNTAX = re.compile(r"[\s|&;()<>$`'\"\\]")
 
 
+def _skip_options(words: list[str], i: int, spec: _Wrapper) -> int:
+    """Index after the wrapper's options (and their values) and leading operands."""
+    while i < len(words):
+        word = words[i]
+        if word == "--":
+            i += 1
+            break
+        if word.startswith("--"):
+            i += 2 if "=" not in word and word in spec.arg_longs else 1
+            continue
+        if word.startswith("-") and len(word) > 1:
+            i += 1
+            for pos, flag in enumerate(word[1:], start=2):
+                if flag in spec.arg_flags:
+                    i += pos == len(word)  # the value is the next word unless it is glued on (-uroot)
+                    break
+            continue
+        break
+    return min(i + spec.positional, len(words))
+
+
 def wrapper_prefix(words: list[str]) -> int:
-    """Index of the first word after leading wrappers (sudo, env, ...), their flags and VAR=x assignments."""
+    """Index of the first word after leading wrappers (sudo, env, timeout, ...), their options and VAR=x assignments."""
     if not words or ("=" not in words[0] and words[0].rpartition("/")[2].lower() not in _WRAPPERS):
         return 0
     i = 0
     while i < len(words):
         word = words[i]
+        spec = _WRAPPERS.get(word.rpartition("/")[2].lower())
         if is_assignment(word):
             i += 1
-        elif word.rpartition("/")[2].lower() in _WRAPPERS:
-            i += 1
-            while i < len(words) and (words[i].startswith("-") or is_assignment(words[i])):
-                i += 1
+        elif spec is not None:
+            i = _skip_options(words, i + 1, spec)
         else:
             break
     return i
