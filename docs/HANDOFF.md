@@ -1,6 +1,6 @@
 # Handoff: Sekure (2026-12-07)
 
-Read this first in a new session. The repo is `~/Developer/agents/sekure` and is published at github.com/Ibrahim-siddiqui07/sekure. `main` is at 8f04b07 or later and CI is green.
+Read this first in a new session. The repo is `~/Developer/agents/sekure` and is published at github.com/Ibrahim-siddiqui07/sekure. `main` is at dbee74a or later and CI is green.
 
 ## Done
 - **Phase 1 (Foundation):** core rules (`sekure/templates/agents_core.md`), 13 skills (including `plan`), 5 agents (scout plus the 4by1 panel), profiles and presets, onboarding (`sekure detect/init`), doctor/setup (reuses tools already on PATH and the system Chrome), status line, off switch, routing hint, and a CLI shim at `bin/sekure`. Always-on cost is about 1.9k tokens.
@@ -43,7 +43,8 @@ Read this first in a new session. The repo is `~/Developer/agents/sekure` and is
 5. **UI pipeline (Phase 7, moved ahead of 5 and 6): UI-1 merged (8f04b07).** Spec `docs/specs/2026-12-07-ui-pipeline-design.md`, plan `docs/plans/2026-12-07-ui-1-match-mode.md`.
    - `sekure ui roots|capture|tokens|check`; opt-in skill in `library/ui/` (`sekure skills enable ui`).
    - Proof on one public SaaS landing-page section: score 100 and all gates passed after 5 rounds. The layout matched, but the result looks like a wireframe (generic placeholder widgets, fallback font).
-   - Proposed UI-1.5, awaiting a go-ahead: real widgets of the same kind, closest free font, a judge check against box-only cards, and the threshold fixes in the spec's "Threshold notes".
+   - **UI-1.5 merged (dbee74a):** a content-density gate fails box-only regions, a 16 px cap sits on top of the % limits, colours merge by perceptual ΔE, and a free font is matched (same family if it's free, else a look-alike) and loaded from the run dir. Proofs: the same section now reads as a designed section (97, pass), and a pricing-card section passed at 99, where the 16 px cap caught a 27 px height miss the UI-1 limits would have passed.
+   - Known weak spots: a font chosen by name can be the wrong cut (check names against captured metrics), and the "rows" kind is satisfied by any list tag.
    - Then UI-2: port to the repo's stack, gated by a pixel diff of at most 1% against the master.
 6. **Later phases:** 5 (automatic 4by1 triggers and model routing; also the deferred "starter prompts" and "prompt nudge" ideas), 6 (vault learning loop and integrations registry).
 7. **User actions pending:**
