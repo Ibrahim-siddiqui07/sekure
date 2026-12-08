@@ -66,11 +66,15 @@ Density is measured, so a box with a few chips fails. Rebuild each widget as the
   - content density for each non-decorative pair: the master needs at least 40% of the reference's descendant elements (when the reference has 5 or more), plus every kind of content the reference has (text, graphic for svg or img, control, rows of repeated items);
   - the type scale (each size needs a partner within 10%);
   - spacing rhythm (recurring paddings and gaps, within 15% or 2 px);
-  - column counts, which must be equal.
+  - column counts, which must be equal;
+  - **type thickness** for each region's main text sizes, measured on canvas: font-weight and italic equal, letter-spacing within 0.01em, advance width within 2%, ink density and stem width within 6%. A finding says "heavier" or "lighter" and by how much. Fix it with the font (re-run `tokens`), never by faking weight;
+  - **region style**: background and text colour (ΔE ≤ 3), border width and colour, radius (1 px), shadow on both or neither, opacity, and icon size (1 px);
+  - **region similarity**: blurred grayscale SSIM of each region crop, which must be at least 0.75. This catches a wrong widget shape, a missing divider or a misplaced icon. Text-only and mostly-photo regions are reported but not gated.
 - The 0–100 score is context only; pass/fail is the gate.
 
 ## 6. Judge
 - View `compare-1440.png` first. It shows the reference on the left and the master on the right, about 1000 px wide. View 768 and 390 only when the round changed the responsive layout or the numbers fail there.
+- Then view the `zoom-1440-*.png` crops `check` lists: 2× side-by-sides of failing regions and the three least similar ones. Look there for small things the full view hides: font weight, icon style, border colour, alignment. These are still notes.
 - For each region, ask: does its content resemble the reference's kind of widget? For example, a slot picker should look like a slot picker, not a box with chips.
 - List taste issues the numbers miss: alignment, visual weight, hierarchy, density, spacing that is measured right but looks wrong, broken wrapping, orphans, and icon or placeholder sizes.
 - Write the judge notes apart from the score. They never change pass/fail.

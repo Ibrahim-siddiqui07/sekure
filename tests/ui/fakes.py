@@ -58,6 +58,9 @@ elif cmd == "eval":
         result = table[key].get(str(state["width"]), table[key].get("*"))
     elif "__SEKURE_ROOTS__" in script:
         result = json.load(open(env["FAKE_AB_ROOTS"]))
+    elif "__SEKURE_SSIM__" in script:
+        count = int(script.split("__SEKURE_SSIM__ ", 1)[1].split(" ", 1)[0])
+        result = [float(env.get("FAKE_AB_SSIM", "0.97"))] * count
     else:
         result = env.get("FAKE_AB_EVAL_RESULT", "true")
         result = json.loads(result)

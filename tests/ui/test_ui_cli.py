@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 
 import pytest
@@ -70,8 +71,22 @@ def test_capture_tokens_check_end_to_end(fake, tmp_path, capsys, monkeypatch):
         assert path.startswith(str(cap.run_dir(run))) and path.endswith(".png")
     compare = (cap.run_dir(run) / "rounds" / "01" / "compare-390.html").read_text()
     assert "reference 390px" in compare and (cap.run_dir(run) / "ref" / "390.png").as_uri() in compare
+    assert report["ssim"]["1440"]["card-1"] == {"ssim": 0.97, "gated": True}
+    assert [Path(z).name for z in report["zooms"]["1440"]][:1] == ["zoom-1440-card-1.png"]
+    assert "zoomed crops (2x, reference left):" in out
     assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run, "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["round"] == 2
+
+
+def test_check_fails_a_region_that_looks_different(fake, tmp_path, capsys, monkeypatch):
+    fake.set_captures({str(w): section(width=w) for w in WIDTHS}, {str(w): section(width=w, refs=True) for w in WIDTHS})
+    run = cap.capture("https://example.invalid/", "#s")
+    folder = make_master(tmp_path)
+    fake.env("FAKE_AB_SSIM", "0.4")
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 1
+    out = capsys.readouterr().out
+    assert "card-1 (e3): looks different from the reference (SSIM 0.40, limit 0.75)" in out
+    assert "title (e1): text-only region, SSIM 0.40 (reported, not gated)" in out
 
 
 def test_check_fails_with_exit_1_and_lists_findings(fake, tmp_path, capsys):

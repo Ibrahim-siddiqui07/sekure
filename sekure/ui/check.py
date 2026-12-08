@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from . import capture as cap
-from . import gates, match
+from . import gates, match, similarity
 from .browser import Session
 
 MASTER_ROOT = '[data-ref="root"]'
@@ -81,14 +81,25 @@ def check(master: Path, run_id: str, manifest: Path | None = None,
             key = str(width)
             images[key] = str(render_compare(session, Path(reference["widths"][key]["shot"]),
                                              Path(master_caps[key]["shot"]), key, directory))
+        matched = match.compare(reference["widths"], master_caps, regions)
+        sims, zooms = {}, {}
+        for key, result in matched["widths"].items():
+            ref_shot, master_shot = Path(reference["widths"][key]["shot"]), Path(master_caps[key]["shot"])
+            sims[key] = similarity.measure(session, directory, key, ref_shot, master_shot,
+                                           reference["widths"][key], master_caps[key], regions)
+            similarity.findings(result, sims[key])
+            zooms[key] = similarity.zoom(session, directory, key, ref_shot, master_shot, reference["widths"][key],
+                                         master_caps[key], regions, similarity.zoom_targets(result))
+        matched["passed"] = matched["passed"] and all(r["passed"] for r in matched["widths"].values())
+        matched["limits"]["ssim"] = similarity.SSIM_LIMIT
     result_gates = static + gates.capture_gates(master.name, master_caps)
-    matched = match.compare(reference["widths"], master_caps, regions)
     report = {
         "round": number, "limit": ROUND_LIMIT, "run": run_id, "master": str(master.resolve()),
         "manifest": str(manifest) if regions else None,
         "gates": [g.to_dict() for g in result_gates], "match": matched,
         "passed": all(g.passed for g in result_gates) and matched["passed"],
-        "images": images, "reference": {w: v["shot"] for w, v in reference["widths"].items()},
+        "images": images, "ssim": sims, "zooms": zooms,
+        "reference": {w: v["shot"] for w, v in reference["widths"].items()},
         "master_shots": {w: v["shot"] for w, v in master_caps.items()},
         "seconds": round(time.monotonic() - started, 1),
     }
@@ -128,4 +139,10 @@ def render(report: dict) -> str:
         lines.extend(f"    note: {n}" for n in result["notes"][:3])
     lines.append("side-by-side images for the judge pass (reference left, master right):")
     lines.extend(f"  {width}px: {path}" for width, path in report["images"].items())
+    zooms = report.get("zooms") or {}
+    if any(zooms.values()):
+        lines.append("zoomed crops (2x, reference left): failing regions and the 3 least similar; look here for "
+                     "weight, icon style, borders and alignment")
+        for width, paths in zooms.items():
+            lines.extend(f"  {width}px: {path}" for path in paths)
     return "\n".join(lines)
