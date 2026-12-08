@@ -192,3 +192,28 @@ def test_tokens_with_an_unknown_forced_font_is_a_usage_error(fake, tmp_path, cap
     assert "not in the font table" in capsys.readouterr().err
     assert cli.main(["ui", "tokens", run, "--no-font", "--font", "Inter Tight"]) == 0
     assert "Inter Tight (OFL-1.1, forced" in capsys.readouterr().out
+
+
+def test_font_unavailable_fails_until_the_gap_is_accepted(fake, tmp_path, capsys):
+    from sekure.ui import tokens
+
+    odd = {}
+    for w in WIDTHS:
+        odd[str(w)] = section(width=w)
+        odd[str(w)]["ts"] = [[0, 400, 0, 1, 30.0, 0.2265, 0.0948]]   # far wider than any font in the table
+    fake.set_captures(odd, {str(w): section(width=w, refs=True) for w in WIDTHS})
+    run = cap.capture("https://example.invalid/", "#s")
+    folder = make_master(tmp_path)
+    tokens.write_tokens(run, None)
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 1
+    out = capsys.readouterr().out
+    assert "font: FAIL" in out and "font-unavailable: no available font matches Inter within the limits" in out
+    assert "the closest is " in out and "advance -" in out and f"sekure ui tokens {run} --font <family>" in out
+    assert "--accept-font-gap" in out
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run, "--accept-font-gap"]) == 0
+    out = capsys.readouterr().out
+    assert "font: gap accepted by the user (--accept-font-gap)" in out
+    report = json.loads(sorted((cap.run_dir(run) / "rounds").glob("*/report.json"))[-1].read_text())
+    assert report["font"]["accepted"] and report["font"]["findings"]
+    notes = [n for r in report["match"]["widths"].values() for n in r["notes"]]
+    assert any(n.startswith("accepted font gap: ") and "narrower" in n for n in notes)

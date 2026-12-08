@@ -284,7 +284,8 @@ def cmd_ui_check(args: argparse.Namespace) -> int:
     from .ui import browser as uib, check as uck
 
     uib.require_tool()
-    report = uck.check(Path(args.master), args.run, Path(args.manifest) if args.manifest else None)
+    report = uck.check(Path(args.master), args.run, Path(args.manifest) if args.manifest else None,
+                       accept_gap=args.accept_font_gap)
     print(json.dumps(report, indent=1, sort_keys=True) if args.json else uck.render(report))
     return 0 if report["passed"] else 1
 
@@ -337,6 +338,8 @@ def _add_ui(sub: argparse._SubParsersAction) -> None:
     check_p.add_argument("--run", required=True)
     check_p.add_argument("--manifest", help="default: manifest.json next to the master")
     check_p.add_argument("--json", action="store_true")
+    check_p.add_argument("--accept-font-gap", action="store_true",
+                         help="accept a font-unavailable gap explicitly (the report records it)")
     check_p.set_defaults(fn=cmd_ui_check)
     port_p = actions.add_parser("port", help="detect the project's stack and write the run's tokens and fonts into it")
     port_p.add_argument("project")

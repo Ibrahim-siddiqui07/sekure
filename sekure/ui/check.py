@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from . import capture as cap
+from . import fonts as fontlib
 from . import gates, match, similarity
 from .browser import Session
 
@@ -15,6 +16,42 @@ ROUND_LIMIT = 5
 COMPARE_WIDTH = 1000
 COMPARE_HEIGHT = 600
 MAX_FINDINGS_SHOWN = 8
+FONT_GAP_FINDINGS = ("type heavier than", "type lighter than", "type wider than", "type narrower than")
+
+
+def font_findings(run_id: str) -> list[str]:
+    """font-unavailable: the run's chosen font cannot meet the stem and advance limits (from tokens.json)."""
+    path = cap.run_dir(run_id) / "tokens.json"
+    if not path.is_file():
+        return []
+    out = []
+    for font in json.loads(path.read_text(encoding="utf-8")).get("font", []):
+        gap = font.get("gap")
+        if not gap or gap.get("fits", True):
+            continue
+        named = next((n for n in font.get("captured", []) if n not in fontlib.GENERIC), font["family"])
+        how = ("the font chosen with --font is " + gap["family"] if font.get("reason") == "forced"
+               else f"no available font matches {named} within the limits; the closest is {gap['family']}")
+        out.append(f"font-unavailable: {how}: stem {gap['stem']:+.0%}, advance {gap['advance']:+.1%} at weight "
+                   f"{gap['weight']} (limits 6%, 2%; ink {gap['ink']:+.0%}, diagnostic). Fix: "
+                   f"`sekure ui tokens {run_id} --font <family>`, or supply the brand font's own licensed files; "
+                   "or accept the gap explicitly with --accept-font-gap.")
+    return out
+
+
+def accept_font_gap(matched: dict) -> None:
+    """The user accepted the font gap: stem and advance findings become notes; weight, style and the rest still gate."""
+    for result in matched["widths"].values():
+        kept = []
+        for finding in result["findings"]:
+            if any(kind in finding for kind in FONT_GAP_FINDINGS):
+                result["notes"].append(f"accepted font gap: {finding}")
+            else:
+                kept.append(finding)
+        result["findings"] = kept
+        result["passed"] = not kept
+    matched["passed"] = bool(matched["widths"]) and not matched["missing_widths"] and \
+        all(r["passed"] for r in matched["widths"].values())
 
 
 def next_round(run_id: str) -> tuple[int, Path]:
@@ -61,7 +98,7 @@ def capture_master(session: Session, master: Path, widths: list[int], out_dir: P
 
 
 def check(master: Path, run_id: str, manifest: Path | None = None,
-          session_factory: cap.SessionFactory = Session) -> dict:
+          session_factory: cap.SessionFactory = Session, accept_gap: bool = False) -> dict:
     started = time.monotonic()
     reference = cap.load_capture(run_id)
     manifest = manifest or master.parent / "manifest.json"
@@ -92,12 +129,16 @@ def check(master: Path, run_id: str, manifest: Path | None = None,
                                          master_caps[key], regions, similarity.zoom_targets(result))
         matched["passed"] = matched["passed"] and all(r["passed"] for r in matched["widths"].values())
         matched["limits"]["ssim"] = similarity.SSIM_LIMIT
+    font_gap = font_findings(run_id)
+    if font_gap and accept_gap:
+        accept_font_gap(matched)
     result_gates = static + gates.capture_gates(master.name, master_caps)
     report = {
         "round": number, "limit": ROUND_LIMIT, "run": run_id, "master": str(master.resolve()),
         "manifest": str(manifest) if regions else None,
         "gates": [g.to_dict() for g in result_gates], "match": matched,
-        "passed": all(g.passed for g in result_gates) and matched["passed"],
+        "font": {"findings": font_gap, "accepted": bool(font_gap and accept_gap)},
+        "passed": all(g.passed for g in result_gates) and matched["passed"] and (not font_gap or accept_gap),
         "images": images, "ssim": sims, "zooms": zooms,
         "reference": {w: v["shot"] for w, v in reference["widths"].items()},
         "master_shots": {w: v["shot"] for w, v in master_caps.items()},
@@ -124,6 +165,10 @@ def render(report: dict) -> str:
         if len(gate["findings"]) > len(shown):
             lines.append(f"  +{len(gate['findings']) - len(shown)} more {gate['name']} findings in report.json")
         lines.extend(f"  note: {n}" for n in gate["notes"][:3])
+    font = report.get("font", {"findings": []})
+    if font["findings"]:
+        lines.append("font: gap accepted by the user (--accept-font-gap)" if font["accepted"] else "font: FAIL")
+        lines.extend(f"  {f}" for f in font["findings"])
     matched = report["match"]
     lines.append(f"match: score {matched['score']}/100 (context only; the gate is pass/fail per width)"
                  + ("" if report["manifest"] else "; no manifest.json, so no region pairs were compared"))
