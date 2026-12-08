@@ -306,7 +306,7 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
     - Controls, bordered boxes and badges that contain text compare height and position, not width, because their width follows placeholder copy.
     - Painted, text-free boxes up to 48 px are `tile`s, with the icon tolerance (4 px).
     - Each capture records a capture code (`CAPTURE_CODE`, now 3), and `check` warns when the reference predates a measurement fix: border width from any side (f73be5f) and box-shadow rings. The warning says "recapture recommended" and does not fail the check.
-    - On Pythons whose `html.parser` is quadratic on unclosed tags, the ui gates refuse HTML over 256 KB and the linearity test skips. Measured with uv's builds: 3.11.13, 3.12.11 and 3.13.5 are slow (50 s on 64 KB); 3.11.14, 3.12.12 and 3.13.6 are linear. The global Python floor is unchanged.
+    - On Pythons whose `html.parser` is quadratic on unclosed tags, the ui gates refuse HTML over 16 KB and the linearity test skips. Hostile input on 3.11.0 takes 0.6 s at 8 KB, 2.6 s at 16 KB, 10 s at 32 KB and 50 s at 64 KB. Measured with uv's builds: 3.11.13, 3.12.11 and 3.13.5 are slow; 3.11.14, 3.12.12 and 3.13.6 are linear. The global Python floor is unchanged.
     - **Proofs after the decisions**, with both references captured again with schema 5:
       - Pricing: 1 finding per width, the real one: plan-2's reference pill is bordered and the master's is filled. The control-width finding is gone. One recapture returned a different variant of the page (280 elements, other boxes); the next one matched the manifest again.
       - cal.com round 3: 40/49/46 at 1440/768/390, because ring-outlined boxes now count on the reference side.

@@ -71,7 +71,7 @@ def test_parse_inline_and_errors():
 
 
 @pytest.mark.skipif(gates.QUADRATIC_PARSER, reason="this Python's html.parser is quadratic on unclosed tags (fixed in "
-                                                   "3.11.14, 3.12.12 and 3.13.6); the ui gates cap HTML at 256 KB here")
+                                                   "3.11.14, 3.12.12 and 3.13.6); the ui gates cap HTML at 16 KB here")
 def test_parsers_are_linear_on_adversarial_64kb():
     proc = subprocess.run([sys.executable, "-I", str(PROBE), str(ROOT)], capture_output=True, text=True, timeout=600)
     assert proc.returncode == 0, proc.stderr[-2000:]

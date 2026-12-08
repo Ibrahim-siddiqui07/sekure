@@ -179,10 +179,13 @@ def test_parser_internal_errors_become_a_parse_finding(monkeypatch):
 def test_old_html_parser_refuses_large_html_with_a_clear_message(monkeypatch, tmp_path):
     """Python 3.11.0-3.11.13, 3.12.0-3.12.11 and 3.13.0-3.13.5 have a quadratic html.parser (measured)."""
     page = tmp_path / "m.html"
-    page.write_text("<!doctype html><main>" + "<p>x</p>" * (300 * 1024 // 8) + "</main>")
+    page.write_text("<!doctype html><main>" + "<p>x</p>" * (17 * 1024 // 8) + "</main>")
     monkeypatch.setattr(gates, "QUADRATIC_PARSER", True)
     parse = next(g for g in gates.static_gates(page) if g.name == "parse")
-    assert len(parse.findings) == 1 and "over 256 KB" in parse.findings[0].message
+    assert len(parse.findings) == 1 and "over 16 KB" in parse.findings[0].message
+    small = tmp_path / "s.html"
+    small.write_text("<!doctype html><main>" + "<p>x</p>" * (15 * 1024 // 8) + "</main>")
+    assert next(g for g in gates.static_gates(small) if g.name == "parse").findings == []
     assert "quadratic" in parse.findings[0].message and "3.11.14" in parse.findings[0].message
     monkeypatch.setattr(gates, "QUADRATIC_PARSER", False)
     assert next(g for g in gates.static_gates(page) if g.name == "parse").findings == []

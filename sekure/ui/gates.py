@@ -10,10 +10,11 @@ from .. import fsutil
 from . import css
 
 MAX_HTML_BYTES = 2 * 1024 * 1024
-# html.parser is quadratic on unclosed tags ("<a <a <a…": 50 s on 64 KB) before these patch releases (measured with
-# uv's CPython builds: 3.11.13, 3.12.11 and 3.13.5 are slow; 3.11.14, 3.12.12 and 3.13.6 are linear)
+# html.parser is quadratic on unclosed tags ("<a <a <a…") before these patch releases (measured with uv's CPython
+# builds: 3.11.13, 3.12.11 and 3.13.5 are slow; 3.11.14, 3.12.12 and 3.13.6 are linear). On 3.11.0 hostile input
+# takes 0.6 s at 8 KB, 2.6 s at 16 KB, 10 s at 32 KB and 50 s at 64 KB, so slow Pythons parse at most 16 KB.
 PARSER_FIXED = {(3, 11): 14, (3, 12): 12, (3, 13): 6}
-SLOW_PARSER_MAX_BYTES = 256 * 1024
+SLOW_PARSER_MAX_BYTES = 16 * 1024
 
 
 def quadratic_parser(version: tuple = tuple(sys.version_info[:3])) -> bool:
@@ -275,7 +276,7 @@ def static_gates(master: Path) -> list[Gate]:
         raise FileNotFoundError(f"{master} not found")
     if QUADRATIC_PARSER and len(raw) > SLOW_PARSER_MAX_BYTES:
         version = ".".join(str(v) for v in sys.version_info[:3])
-        message = (f"{name} is {len(raw) // 1024} KB, over 256 KB: Python {version}'s html.parser is quadratic on "
+        message = (f"{name} is {len(raw) // 1024} KB, over 16 KB: Python {version}'s html.parser is quadratic on "
                    "unclosed tags, so the ui gates refuse large HTML here (fixed in Python 3.11.14, 3.12.12 and "
                    "3.13.6). Split the master or use a newer Python.")
         return [Gate("parse", [Finding(name, 0, message)])]
