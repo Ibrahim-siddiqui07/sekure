@@ -80,8 +80,10 @@ For paint the DOM data never shows (gradients, canvas, unusual pseudo-elements a
 3. **False-positive control.** The user called the pricing proof perfect.
    - The new checks must add **zero** findings on the pricing round-4 master. Its saved reference is schema 6 and the live page has changed.
    - So run the pixel check (C) on the stored screenshots. Run the DOM checks (A, B) on a fresh pricing capture only if the page can be rebuilt through the loop.
-4. **Held-out section.**
-   - Pick a third Saaspo section with dividers or bands, not looked at during development, and run it end to end.
+4. **Held-out section on a new website** (the user asked for one).
+   - Pick a section from a website not used before (not cal.com or Mintlify) that has dividers, bands or highlighted rows, from Saaspo or similar.
+   - Don't look at it during development. Run it end to end: capture, master, loop.
+   - Report rounds, the final findings, its mutation catch rate and the final side-by-side.
    - Report rounds, the final findings and its mutation catch rate.
 5. **Rerun the cal.com loop from its latest round,** to completion. The user's two misses must be found by the checks, then fixed by the loop.
 
