@@ -21,9 +21,9 @@ def test_modified_lines_only(repo):
 
 
 def test_untracked_file_is_fully_changed_and_deleted_file_ignored(repo):
-    write(repo, "new.py", "n = 1\n")
+    write(repo, "new.py", "n = 1\nm = 2\n")
     (repo / "gone.py").unlink()
-    assert diff.changed_lines(repo, "HEAD") == {"new.py": None}
+    assert diff.changed_lines(repo, "HEAD") == {"new.py": {1, 2}}
 
 
 def test_staged_new_file_counts_all_lines(repo):

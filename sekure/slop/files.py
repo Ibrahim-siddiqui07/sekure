@@ -6,6 +6,8 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import gitcmd
+
 LANGUAGES = {".py": "python", ".ts": "js", ".tsx": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js"}
 EXCLUDED_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__", ".tox",
                            ".mypy_cache", ".ruff_cache", ".pytest_cache", ".next", "coverage"})
@@ -17,7 +19,6 @@ HEADER_LINES = 5
 MINIFIED_LINE_CHARS = 1000
 MAX_FILE_BYTES = 1_000_000
 MAX_FILES = 20_000
-GIT_TIMEOUT_S = 60
 TEST_DIRS = frozenset({"tests", "test", "__tests__", "spec"})
 TEST_INFIXES = (".test.", ".spec.")
 
@@ -91,8 +92,7 @@ def _target_rel(root: Path, target: str) -> str:
 def _git_files(root: Path, rels: list[str]) -> list[str] | None:
     specs = [f":(literal){r}" for r in rels if r != "."] or ["."]
     try:
-        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard",
-                              "--", *specs], capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
+        out = gitcmd.run(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *specs)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if out.returncode != 0:
@@ -118,11 +118,10 @@ def _walk(root: Path, rels: list[str]) -> list[str]:
 
 def is_git_repo(root: Path) -> bool:
     try:
-        out = subprocess.run(["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
-                             capture_output=True, text=True, timeout=GIT_TIMEOUT_S, check=False)
+        out = gitcmd.run(root, "rev-parse", "--is-inside-work-tree")
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return out.returncode == 0 and out.stdout.strip() == "true"
+    return out.returncode == 0 and out.stdout.strip() == b"true"
 
 
 def candidate(root: Path, rel: str) -> bool:

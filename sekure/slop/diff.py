@@ -5,7 +5,9 @@ import re
 import subprocess
 from pathlib import Path
 
-GIT_TIMEOUT_S = 60
+from . import gitcmd
+from .gitcmd import DIFF_FLAGS
+
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 _ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
 
@@ -14,10 +16,9 @@ class DiffError(ValueError):
     """A usage error: BASE is not a commit, or the root is not a git work tree."""
 
 
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+def _git(root: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
     try:
-        return subprocess.run(["git", "-c", "core.quotePath=false", "-C", str(root), *args],
-                              capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
+        return gitcmd.run(root, *args, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise DiffError(f"git failed: {exc}") from exc
 
@@ -79,29 +80,30 @@ def parse_unified(text: str) -> dict[str, set[int]]:
     return changed
 
 
-def changed_lines(root: Path, base: str) -> dict[str, set[int] | None]:
-    """{path relative to root: changed new-side lines}; None means the whole file (untracked)."""
-    sha = resolve_base(root, base)
-    out = _git(root, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--relative",
-               "--src-prefix=a/", "--dst-prefix=b/", sha, "--")
+def _snapshot_diff(root: Path, sha: str, *args: str) -> bytes:
+    """`git diff --cached SHA` against a temp index holding the whole working state (see gitcmd.snapshot)."""
+    try:
+        with gitcmd.snapshot(root) as env:
+            out = _git(root, "diff", "--cached", *DIFF_FLAGS, "--relative", *args, sha, "--", env=env)
+    except OSError as exc:
+        raise DiffError(str(exc)) from exc
     if out.returncode != 0:
         raise DiffError(f"git diff failed: {out.stderr.decode('utf-8', 'replace').strip()[:200]}")
-    result: dict[str, set[int] | None] = dict(parse_unified(out.stdout.decode("utf-8", "surrogateescape")))
-    untracked = _git(root, "ls-files", "-z", "--others", "--exclude-standard")
-    if untracked.returncode == 0:
-        for rel in untracked.stdout.decode("utf-8", "surrogateescape").split("\0"):
-            if rel:
-                result[rel] = None
-    return result
+    return out.stdout
+
+
+def changed_lines(root: Path, base: str) -> dict[str, set[int] | None]:
+    """{path relative to root: changed new-side lines}. A new or untracked file is changed on every line."""
+    sha = resolve_base(root, base)
+    out = _snapshot_diff(root, sha, "-U0", "--no-color", "-M", "--src-prefix=a/", "--dst-prefix=b/")
+    return dict(parse_unified(out.decode("utf-8", "surrogateescape")))
 
 
 def changed_files(root: Path, sha: str) -> dict[str, str | None]:
     """{path now: path at `sha`} for files changed since `sha`; None for files new since then (added or untracked).
     Renames map to their old path; deleted files are left out."""
-    out = _git(root, "diff", "--name-status", "-z", "-M", "--relative", "--no-ext-diff", sha, "--")
-    if out.returncode != 0:
-        raise DiffError(f"git diff failed: {out.stderr.decode('utf-8', 'replace').strip()[:200]}")
-    tokens = out.stdout.decode("utf-8", "surrogateescape").split("\0")
+    out = _snapshot_diff(root, sha, "--name-status", "-z", "-M")
+    tokens = out.decode("utf-8", "surrogateescape").split("\0")
     result: dict[str, str | None] = {}
     i = 0
     while i < len(tokens) and tokens[i]:
@@ -113,13 +115,10 @@ def changed_files(root: Path, sha: str) -> dict[str, str | None]:
         if status != "D":
             result[tokens[i + 1]] = None if status == "A" else tokens[i + 1]
         i += 2
-    untracked = _git(root, "ls-files", "-z", "--others", "--exclude-standard")
-    if untracked.returncode == 0:
-        result.update((rel, None) for rel in untracked.stdout.decode("utf-8", "surrogateescape").split("\0") if rel)
     return result
 
 
 def show(root: Path, sha: str, path: str) -> str | None:
     """The file's text at `sha` (path relative to `root`), or None when it did not exist there."""
-    out = _git(root, "show", f"{sha}:./{path}")
+    out = _git(root, "show", *DIFF_FLAGS, f"{sha}:./{path}")
     return out.stdout.decode("utf-8", "replace") if out.returncode == 0 else None
