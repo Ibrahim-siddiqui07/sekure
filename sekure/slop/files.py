@@ -79,7 +79,7 @@ def _within(path: Path, root: Path) -> bool:
     return True
 
 
-def _target_rel(root: Path, target: str) -> str:
+def target_rel(root: Path, target: str) -> str:
     absolute = Path(os.path.abspath(target))
     for base in (Path(os.path.abspath(root)), root.resolve()):
         try:
@@ -138,7 +138,7 @@ def candidate(root: Path, rel: str) -> bool:
 
 def discover(root: Path, targets: list[str]) -> list[str]:
     """Relative paths of supported, non-excluded files under `targets` (default: the whole root)."""
-    rels = [_target_rel(root, t) or "." for t in targets]
+    rels = [target_rel(root, t) or "." for t in targets]
     listed = _git_files(root, rels) if is_git_repo(root) else None
     names = listed if listed is not None else _walk(root, rels)
     return sorted({rel for rel in names if candidate(root, rel)})[:MAX_FILES]

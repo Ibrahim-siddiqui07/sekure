@@ -8,6 +8,8 @@ from pathlib import Path
 from . import gitcmd
 from .gitcmd import DIFF_FLAGS
 
+RENAMES = "-M40%"  # below git's default 50%: an agent's rename usually comes with heavy edits
+
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 _ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
 
@@ -95,16 +97,22 @@ def _snapshot_diff(root: Path, sha: str, *args: str) -> bytes:
 def changed_lines(root: Path, base: str) -> dict[str, set[int] | None]:
     """{path relative to root: changed new-side lines}. A new or untracked file is changed on every line."""
     sha = resolve_base(root, base)
-    out = _snapshot_diff(root, sha, "-U0", "--no-color", "-M", "--src-prefix=a/", "--dst-prefix=b/")
+    out = _snapshot_diff(root, sha, "-U0", "--no-color", RENAMES, "--src-prefix=a/", "--dst-prefix=b/")
     return dict(parse_unified(out.decode("utf-8", "surrogateescape")))
 
 
 def changed_files(root: Path, sha: str) -> dict[str, str | None]:
     """{path now: path at `sha`} for files changed since `sha`; None for files new since then (added or untracked).
     Renames map to their old path; deleted files are left out."""
-    out = _snapshot_diff(root, sha, "--name-status", "-z", "-M")
+    return changes(root, sha)[0]
+
+
+def changes(root: Path, sha: str) -> tuple[dict[str, str | None], list[str]]:
+    """changed_files, plus the paths deleted since `sha` (without a rename partner)."""
+    out = _snapshot_diff(root, sha, "--name-status", "-z", RENAMES)
     tokens = out.decode("utf-8", "surrogateescape").split("\0")
     result: dict[str, str | None] = {}
+    deleted: list[str] = []
     i = 0
     while i < len(tokens) and tokens[i]:
         status = tokens[i][:1]
@@ -112,10 +120,12 @@ def changed_files(root: Path, sha: str) -> dict[str, str | None]:
             result[tokens[i + 2]] = tokens[i + 1]
             i += 3
             continue
-        if status != "D":
+        if status == "D":
+            deleted.append(tokens[i + 1])
+        else:
             result[tokens[i + 1]] = None if status == "A" else tokens[i + 1]
         i += 2
-    return result
+    return result, deleted
 
 
 def show(root: Path, sha: str, path: str) -> str | None:

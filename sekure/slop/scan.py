@@ -187,12 +187,21 @@ def _base_sources(root: Path, sha: str, paths: list[str], old_paths: dict[str, s
     return before, incomparable
 
 
+def _in_targets(path: str, targets: list[str], root: Path) -> bool:
+    """A deleted path (no longer on disk) is under one of the targets; no targets means the whole root."""
+    if not targets:
+        return files.language(path) is not None and not files.excluded(path)
+    rels = [files.target_rel(root, t) or "." for t in targets]
+    return files.language(path) is not None and not files.excluded(path) and any(
+        rel == "." or path == rel or path.startswith(rel.rstrip("/") + "/") for rel in rels)
+
+
 def ratchet(root: Path, targets: list[str], base: str) -> Ratchet:
     """Fail-only-if-worse: each changed file's per-signal finding counts now versus at `base`. Legacy slop a change
     didn't add is never blamed; a new file is compared with zero."""
     root = root.resolve()
     sha = diff.resolve_base(root, base)
-    old_paths = diff.changed_files(root, sha)
+    old_paths, deleted = diff.changes(root, sha)
     allowed = set(files.discover(root, targets))
     changed = sorted(path for path in old_paths if path in allowed)
     inspected = {path: files.inspect(root, path) for path in changed}
@@ -202,16 +211,28 @@ def ratchet(root: Path, targets: list[str], base: str) -> Ratchet:
     with tempfile.TemporaryDirectory(prefix="sekure-ratchet-") as scratch_dir:
         scratch = Path(scratch_dir).resolve()
         before, incomparable = _base_sources(root, sha, changed, old_paths, scratch)
+        gone, _ = _base_sources(root, sha, [p for p in deleted if _in_targets(p, targets, root)],
+                                {p: p for p in deleted}, scratch)
         corpus_before = {**{p: s for p, s in corpus_now.items() if p not in now}, **before}
         runs_now, _ = _runs(root, now, corpus_now)
-        runs_before, _ = _runs(scratch, before, corpus_before)
+        runs_before, _ = _runs(scratch, {**before, **gone}, corpus_before)
     broken_before = {s for run in runs_before if not run.measured for s in run.signals}
     measured = sorted({s for run in runs_now if run.measured for s in run.signals} - broken_before)
     was, is_now = _counts(runs_before), _counts(runs_now)
     compared = sorted(set(now) - set(incomparable))
-    worse = [Worse(path, signal, was.get((path, signal), 0), is_now.get((path, signal), 0))
-             for path in compared for signal in measured
-             if is_now.get((path, signal), 0) > was.get((path, signal), 0)]
+    # A rename git can't pair (heavy edits) is a delete plus an add: a new file's findings are first offset by what
+    # the deleted files had, per signal, so moved code is never blamed and the total can still not grow.
+    credit = {signal: sum(was.get((path, signal), 0) for path in gone) for signal in measured}
+    worse = []
+    for path in compared:
+        for signal in measured:
+            then, count = was.get((path, signal), 0), is_now.get((path, signal), 0)
+            if old_paths.get(path) is None and count > then and credit[signal]:
+                offset = min(credit[signal], count - then)
+                credit[signal] -= offset
+                then += offset
+            if count > then:
+                worse.append(Worse(path, signal, then, count))
     # A file that was ordinary at base and now carries a generated marker hides everything in it: worse.
     worse.extend(Worse(path, "became-generated", 0, 1) for path, reason in skipped.items()
                  if reason == "generated" and path in before)

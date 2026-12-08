@@ -174,3 +174,28 @@ def test_skipped_files_are_named(repo, monkeypatch):
     assert result.worse == []  # new files: nothing at base to have been
     assert result.skipped == {"big.py": "too large", "gen.py": "generated"}
     assert '"skipped"' in report.ratchet_json(result, "HEAD")
+
+
+def test_an_unstaged_move_is_compared_with_its_old_self(repo):
+    """Review case `move`: a plain `mv` looked like a new file blamed for legacy findings."""
+    (repo / "legacy.py").rename(repo / "moved.py")
+    result = scan.ratchet(repo, [], "HEAD")
+    assert result.files == ["moved.py"] and worse(result) == []
+    assert diff.changed_files(repo, diff.resolve_base(repo, "HEAD")) == {"moved.py": "legacy.py"}
+
+
+def test_a_rename_with_heavy_edits_is_not_blamed_for_legacy_findings(repo):
+    """Review case `rename`: below any similarity threshold, git sees a delete and an add. A new file's findings are
+    offset by what deleted files had at base, so moving code never fails; adding to it still does."""
+    git(repo, "mv", "legacy.py", "rewritten.py")
+    body = "".join(f"value_{i} = transform(item_{i}, scale={i})\n" for i in range(12))
+    write(repo, "rewritten.py", body + RESIDUE * 3)
+    assert worse(scan.ratchet(repo, [], "HEAD")) == []
+    write(repo, "rewritten.py", body + RESIDUE * 4)
+    assert worse(scan.ratchet(repo, [], "HEAD")) == [("rewritten.py", "chat-residue", 3, 4)]
+
+
+def test_deleted_files_do_not_offset_findings_in_existing_files(repo):
+    (repo / "legacy.py").unlink()
+    write(repo, "clean.py", "y = 2\n" + RESIDUE)
+    assert worse(scan.ratchet(repo, [], "HEAD")) == [("clean.py", "chat-residue", 0, 1)]
