@@ -1,0 +1,426 @@
+"""Clean-room capture of a page section: numbers and font-family names only, stored under sekure_home().
+
+The capture script runs inside an untrusted page, which can patch any browser API. So nothing it returns is trusted:
+every reply is rebuilt here from a strict numeric schema, and font names are cut down to a tight charset.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+import secrets
+import time
+from pathlib import Path
+from typing import Callable
+
+from .. import paths
+from .browser import Session
+
+WIDTHS = (1440, 768, 390)
+VIEWPORT_HEIGHTS = {1440: 900, 768: 1024, 390: 844}
+DEFAULT_HEIGHT = 900
+SAMPLES = 3
+SAMPLE_DELAY_MS = 300
+MAX_ELEMENTS = 2000
+STABLE_PX = 1.0
+CAPTURE_TIMEOUT = 60.0
+MAX_FONTS = 32
+MAX_FONT_STACK = 4
+MAX_ROOTS = 80
+LABEL_MIN_AREA = 0.004
+LABEL_MAX_DEPTH = 8
+MAX_LABELS = 90
+SCHEMA_VERSION = 1
+LIMIT = 1e6
+
+RUN_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
+FONT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 \-]{0,31}")
+REF_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
+FONT_WORDS = 3
+
+INT_KEYS = ("i", "p", "d", "v", "bi", "sh", "ds", "po", "cl", "t", "rp", "ff")
+NUM_KEYS = ("x", "y", "w", "h", "fs", "fw", "lh", "ls", "r", "op")
+LIST_KEYS = {"c": 4, "bg": 4, "eb": 3, "pd": 4, "mg": 4, "gp": 2}
+ELEMENT_KEYS = frozenset(INT_KEYS + NUM_KEYS + tuple(LIST_KEYS))
+COLOR_KEYS = ("c", "bg", "eb")
+
+CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
+(async (args) => {
+  if (args.delay) await new Promise(r => setTimeout(r, args.delay));
+  const root = args.selector ? document.querySelector(args.selector) : document.body;
+  if (!root) return {missing: 1};
+  const cv = document.createElement('canvas'); cv.width = 1; cv.height = 1;
+  const cx = cv.getContext('2d', {willReadFrequently: true});
+  const cache = new Map();
+  const rgba = (s) => {
+    if (cache.has(s)) return cache.get(s);
+    cx.clearRect(0, 0, 1, 1); cx.fillStyle = '#000'; cx.fillStyle = s; cx.fillRect(0, 0, 1, 1);
+    const d = cx.getImageData(0, 0, 1, 1).data;
+    const out = [d[0], d[1], d[2], Math.round(d[3] / 255 * 1000) / 1000];
+    cache.set(s, out); return out;
+  };
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const num = (s) => { const v = parseFloat(s); return Number.isFinite(v) ? r2(v) : 0; };
+  const DISPLAY = {none: 0, block: 1, inline: 2, 'inline-block': 3, flex: 4, 'inline-flex': 5, grid: 6, 'inline-grid': 7};
+  const POSITION = {static: 0, relative: 1, absolute: 2, fixed: 3, sticky: 4};
+  const REPLACED = new Set(['IMG', 'SVG', 'svg', 'VIDEO', 'CANVAS', 'PICTURE', 'IFRAME']);
+  const blend = (top, under) => [0, 1, 2].map(k => Math.round(top[k] * top[3] + under[k] * (1 - top[3])));
+  const chain = [];
+  for (let a = root.parentElement; a; a = a.parentElement) chain.push(a);
+  let rootUnder = [255, 255, 255], rootImg = 0;
+  for (let k = chain.length - 1; k >= 0; k--) {
+    const cs = getComputedStyle(chain[k]);
+    rootUnder = blend(rgba(cs.backgroundColor), rootUnder);
+    if (cs.backgroundImage !== 'none') rootImg = 1;
+  }
+  const rr = root.getBoundingClientRect();
+  const all = root.getElementsByTagName('*');
+  const nodes = [root];
+  for (let k = 0; k < all.length && nodes.length <= args.cap; k++) nodes.push(all[k]);
+  const index = new Map(), under = [], img = [], els = [], fonts = [], fontIdx = new Map(), refs = {};
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i];
+    index.set(el, i);
+    const p = i === 0 ? -1 : (index.has(el.parentElement) ? index.get(el.parentElement) : -1);
+    const cs = getComputedStyle(el);
+    const b = el.getBoundingClientRect();
+    const bg = rgba(cs.backgroundColor);
+    under[i] = blend(bg, p >= 0 ? under[p] : rootUnder);
+    img[i] = (p >= 0 ? img[p] : rootImg) || (cs.backgroundImage !== 'none' ? 1 : 0);
+    const v = cs.display !== 'none' && cs.visibility === 'visible' && b.width > 0 && b.height > 0 && num(cs.opacity) > 0 ? 1 : 0;
+    let t = 0;
+    for (const n of el.childNodes) { if (n.nodeType === 3 && /\S/.test(n.data)) { t = 1; break; } }
+    let ff = -1;
+    const fam = String(cs.fontFamily).slice(0, 200);
+    if (fontIdx.has(fam)) ff = fontIdx.get(fam);
+    else if (fonts.length < args.maxFonts) { ff = fonts.length; fontIdx.set(fam, ff); fonts.push(fam); }
+    const ds = Object.hasOwn(DISPLAY, cs.display) ? DISPLAY[cs.display] : 8;
+    let cl = 0;
+    if (v && ds >= 4 && ds <= 7) {
+      let top = Infinity; const tops = [];
+      for (const ch of el.children) {
+        const ccs = getComputedStyle(ch);
+        if (ccs.display === 'none' || ccs.position === 'absolute' || ccs.position === 'fixed') continue;
+        const cb = ch.getBoundingClientRect();
+        if (cb.width > 0 && cb.height > 0) { tops.push(cb.top); if (cb.top < top) top = cb.top; }
+      }
+      for (const tp of tops) if (Math.abs(tp - top) <= 2) cl++;
+    }
+    els.push({i, p, d: p >= 0 ? els[p].d + 1 : 0, v,
+      x: r2(b.left - rr.left), y: r2(b.top - rr.top), w: r2(b.width), h: r2(b.height),
+      c: rgba(cs.color), bg, eb: under[i], bi: img[i],
+      fs: num(cs.fontSize), fw: num(cs.fontWeight), lh: cs.lineHeight === 'normal' ? 0 : num(cs.lineHeight),
+      ls: cs.letterSpacing === 'normal' ? 0 : num(cs.letterSpacing),
+      pd: [num(cs.paddingTop), num(cs.paddingRight), num(cs.paddingBottom), num(cs.paddingLeft)],
+      mg: [num(cs.marginTop), num(cs.marginRight), num(cs.marginBottom), num(cs.marginLeft)],
+      gp: [cs.rowGap === 'normal' ? 0 : num(cs.rowGap), cs.columnGap === 'normal' ? 0 : num(cs.columnGap)],
+      r: num(cs.borderTopLeftRadius), sh: cs.boxShadow !== 'none' ? 1 : 0, ds,
+      po: Object.hasOwn(POSITION, cs.position) ? POSITION[cs.position] : 0, cl, t,
+      rp: REPLACED.has(el.tagName) ? 1 : 0, op: num(cs.opacity), ff});
+    if (args.withRefs && el.hasAttribute('data-ref')) refs[el.getAttribute('data-ref')] = i;
+  }
+  const de = document.documentElement;
+  const out = {v: 1, vp: {w: innerWidth, h: innerHeight, sw: de.scrollWidth, cw: de.clientWidth},
+    root: {x: r2(rr.left + scrollX), y: r2(rr.top + scrollY), w: r2(rr.width), h: r2(rr.height)},
+    total: all.length + 1, fonts, els};
+  if (args.withRefs) out.refs = refs;
+  return out;
+})(__ARGS__)"""
+
+ROOTS_JS = r"""/* __SEKURE_ROOTS__ */
+(() => {
+  const out = [], vw = innerWidth;
+  const near = (a, b) => Math.abs(a.top - b.top) <= 2 && Math.abs(a.height - b.height) <= 2 && Math.abs(a.width - b.width) <= 2;
+  const walk = (el, path, parent, depth) => {
+    if (depth > 6) return;
+    let k = 0;
+    for (const ch of el.children) {
+      k++;
+      if (out.length >= __MAX__) return;
+      const cs = getComputedStyle(ch), b = ch.getBoundingClientRect();
+      if (cs.display === 'none' || b.width <= 0 || b.height <= 0) continue;
+      const p = path.concat([k]);
+      const keep = b.width >= vw * 0.6 && b.height >= 120 && b.height <= 6000 && !(parent && near(b, parent));
+      if (keep) out.push({path: p, x: Math.round(b.left + scrollX), y: Math.round(b.top + scrollY), w: Math.round(b.width), h: Math.round(b.height)});
+      walk(ch, p, b, depth + 1);
+    }
+  };
+  walk(document.body, [], null, 1);
+  return {v: 1, roots: out};
+})()"""
+
+MAP_ON_JS = r"""((boxes) => {
+  const layer = document.createElement('div');
+  layer.id = '__sekure_ui_map';
+  layer.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none';
+  for (const [label, x, y, w, h, hue] of boxes) {
+    const box = document.createElement('div');
+    box.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;outline:2px solid hsl(${hue} 90% 45%);outline-offset:-2px`;
+    const tag = document.createElement('span');
+    tag.textContent = label;
+    tag.style.cssText = `position:absolute;left:0;top:0;font:700 11px/1.3 monospace;color:#fff;background:hsl(${hue} 90% 30%);padding:0 3px`;
+    box.appendChild(tag);
+    layer.appendChild(box);
+  }
+  document.documentElement.appendChild(layer);
+  return true;
+})(__BOXES__)"""
+
+MAP_OFF_JS = "(() => { const m = document.getElementById('__sekure_ui_map'); if (m) m.remove(); return true; })()"
+
+
+class CaptureError(ValueError):
+    """The page answered with something outside the numeric capture schema, or the section was not found."""
+
+
+# ---------- runs ----------
+
+def ui_home() -> Path:
+    return paths.sekure_home() / "ui"
+
+
+def new_run_id(now: float | None = None) -> str:
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(time.time() if now is None else now))
+    return f"{stamp}-{secrets.token_hex(3)}"
+
+
+def run_dir(run_id: str) -> Path:
+    if not RUN_ID.fullmatch(run_id):
+        raise CaptureError(f"invalid run id {run_id!r}")
+    return ui_home() / run_id
+
+
+def load_capture(run_id: str) -> dict:
+    path = run_dir(run_id) / "capture.json"
+    if not path.is_file():
+        raise CaptureError(f"run {run_id} has no capture; run `sekure ui capture` first")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_json(path: Path, data: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, separators=(",", ":"), sort_keys=True), encoding="utf-8")
+
+
+# ---------- sanitizing ----------
+
+def _number(value: object, low: float = -LIMIT, high: float = LIMIT) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise CaptureError("capture value is not a finite number")
+    if not low <= value <= high:
+        raise CaptureError("capture value out of range")
+    return value
+
+
+def _integer(value: object, low: float = -LIMIT, high: float = LIMIT) -> int:
+    number = _number(value, low, high)
+    if number != int(number):
+        raise CaptureError("capture value is not an integer")
+    return int(number)
+
+
+def _numbers(value: object, length: int, low: float = -LIMIT, high: float = LIMIT) -> list[float]:
+    if not isinstance(value, list) or len(value) != length:
+        raise CaptureError("capture list has the wrong shape")
+    return [_number(item, low, high) for item in value]
+
+
+def _color(value: object, length: int) -> list[float]:
+    numbers = _numbers(value, length, 0, 255)
+    if length == 4 and numbers[3] > 1:
+        raise CaptureError("alpha out of range")
+    return numbers
+
+
+def font_stack(raw: object) -> list[str]:
+    """Family names that survive a tight filter; anything else (quotes, punctuation, long phrases) is dropped."""
+    if not isinstance(raw, str):
+        return []
+    names: list[str] = []
+    for part in raw[:200].split(","):
+        name = part.strip().strip("'\"").strip()
+        if FONT_NAME.fullmatch(name) and len(name.split()) <= FONT_WORDS:
+            names.append(name)
+        if len(names) == MAX_FONT_STACK:
+            break
+    return names
+
+
+def _element(raw: object, count: int) -> dict:
+    if not isinstance(raw, dict) or set(raw) != ELEMENT_KEYS:
+        raise CaptureError("capture element has unexpected keys")
+    out: dict = {key: _integer(raw[key]) for key in INT_KEYS}
+    out.update({key: _number(raw[key]) for key in NUM_KEYS})
+    for key, length in LIST_KEYS.items():
+        out[key] = _color(raw[key], length) if key in COLOR_KEYS else _numbers(raw[key], length)
+    if not 0 <= out["i"] < count or not -1 <= out["p"] < count:
+        raise CaptureError("capture element index out of range")
+    return out
+
+
+def sanitize(raw: object, with_refs: bool = False) -> dict:
+    """Rebuild a capture from the page's reply, keeping only schema numbers, filtered font names and (for our own
+    master only) data-ref names. Raises CaptureError on anything else."""
+    if isinstance(raw, dict) and raw.get("missing") == 1 and len(raw) == 1:
+        raise CaptureError("the selector matched nothing on the page")
+    expected = {"v", "vp", "root", "total", "fonts", "els"} | ({"refs"} if with_refs else set())
+    if not isinstance(raw, dict) or set(raw) != expected or raw["v"] != SCHEMA_VERSION:
+        raise CaptureError("capture reply has unexpected keys")
+    vp, root, els, fonts = raw["vp"], raw["root"], raw["els"], raw["fonts"]
+    if not isinstance(vp, dict) or set(vp) != {"w", "h", "sw", "cw"}:
+        raise CaptureError("capture viewport has unexpected keys")
+    if not isinstance(root, dict) or set(root) != {"x", "y", "w", "h"}:
+        raise CaptureError("capture root has unexpected keys")
+    if not isinstance(els, list) or not 0 < len(els) <= MAX_ELEMENTS + 1:
+        raise CaptureError("capture element list has the wrong size")
+    if not isinstance(fonts, list) or len(fonts) > MAX_FONTS:
+        raise CaptureError("capture font list has the wrong size")
+    out = {
+        "vp": {key: _number(vp[key]) for key in ("w", "h", "sw", "cw")},
+        "root": {key: _number(root[key]) for key in ("x", "y", "w", "h")},
+        "total": _integer(raw["total"], 0),
+        "fonts": [font_stack(item) for item in fonts],
+        "els": [_element(item, len(els)) for item in els],
+    }
+    for index, element in enumerate(out["els"]):
+        if element["i"] != index:
+            raise CaptureError("capture elements are out of order")
+        element["u"] = 0
+    if with_refs:
+        refs = raw["refs"]
+        if not isinstance(refs, dict):
+            raise CaptureError("capture refs have the wrong shape")
+        out["refs"] = {str(k): _integer(v, 0, len(els) - 1) for k, v in refs.items() if REF_NAME.fullmatch(str(k))}
+    return out
+
+
+def stabilize(samples: list[dict]) -> dict:
+    """The first sample, with elements whose box moved between samples marked unstable (u=1)."""
+    base = json.loads(json.dumps(samples[0]))
+    for other in samples[1:]:
+        for element in base["els"]:
+            twin = other["els"][element["i"]] if element["i"] < len(other["els"]) else None
+            if twin is None or any(abs(element[k] - twin[k]) > STABLE_PX for k in ("x", "y", "w", "h")) \
+                    or element["v"] != twin["v"]:
+                element["u"] = 1
+    return base
+
+
+# ---------- browser orchestration ----------
+
+def _js(template: str, marker: str, value: object) -> str:
+    return template.replace(marker, json.dumps(value))
+
+
+def capture_args(selector: str | None, with_refs: bool, delay: int = 0) -> dict:
+    return {"selector": selector, "withRefs": with_refs, "cap": MAX_ELEMENTS, "maxFonts": MAX_FONTS, "delay": delay}
+
+
+def sample(session: Session, selector: str | None, with_refs: bool = False, delay: int = 0) -> dict:
+    raw = session.eval(_js(CAPTURE_JS, "__ARGS__", capture_args(selector, with_refs, delay)), timeout=CAPTURE_TIMEOUT)
+    return sanitize(raw, with_refs)
+
+
+def label_targets(cap: dict, prefix: str = "e") -> list[list]:
+    """Boxes worth labelling on the map: visible, not tiny, not a wrapper with its parent's exact box."""
+    root = cap["root"]
+    area = max(root["w"] * root["h"], 1.0)
+    els = cap["els"]
+    picked = []
+    for el in els[1:]:
+        if not el["v"] or el["d"] > LABEL_MAX_DEPTH or el["w"] * el["h"] < area * LABEL_MIN_AREA:
+            continue
+        parent = els[el["p"]] if el["p"] >= 0 else None
+        if parent and all(abs(el[k] - parent[k]) <= 1 for k in ("x", "y", "w", "h")):
+            continue
+        picked.append(el)
+    picked = sorted(picked, key=lambda e: -e["w"] * e["h"])[:MAX_LABELS]
+    picked.sort(key=lambda e: e["i"])
+    return [[f"{prefix}{el['i']}", round(root["x"] + el["x"], 1), round(root["y"] + el["y"], 1), round(el["w"], 1),
+             round(el["h"], 1), (el["i"] * 47) % 360] for el in picked]
+
+
+def draw_map(session: Session, boxes: list[list], shot: Path, selector: str | None, full: bool = False) -> Path:
+    session.eval(_js(MAP_ON_JS, "__BOXES__", boxes))
+    try:
+        session.screenshot(shot, selector=selector, full=full)
+    finally:
+        session.eval(MAP_OFF_JS)
+    return shot
+
+
+def capture_width(session: Session, width: int, selector: str | None, out: Path, with_refs: bool = False,
+                  samples: int = SAMPLES, prefix: str = "") -> dict:
+    """Viewport, settle, sample `samples` times with a screenshot diff between each, then the labelled map."""
+    session.viewport(width, VIEWPORT_HEIGHTS.get(width, DEFAULT_HEIGHT))
+    session.settle(selector)
+    shot = session.screenshot(out / f"{prefix}{width}.png", selector=selector)
+    taken = [sample(session, selector, with_refs)]
+    flake = []
+    for run in range(2, samples + 1):
+        taken.append(sample(session, selector, with_refs, delay=SAMPLE_DELAY_MS))
+        diff = session.diff(shot, out / f"{prefix}flake-{width}-{run}.png", selector=selector)
+        flake.append(diff.get("mismatchPercentage"))
+    cap = stabilize(taken)
+    cap["flake"] = [round(float(f), 4) if isinstance(f, (int, float)) and not isinstance(f, bool) else None
+                    for f in flake]
+    cap["shot"] = str(shot)
+    if not with_refs:
+        cap["map"] = str(draw_map(session, label_targets(cap), out / f"{prefix}map-{width}.png", selector))
+    return cap
+
+
+SessionFactory = Callable[[], Session]
+
+
+def capture(url: str, selector: str | None, widths: tuple[int, ...] = WIDTHS, run_id: str | None = None,
+            session_factory: SessionFactory = Session) -> str:
+    """Capture the reference section at each width into sekure_home()/ui/<run>/. Returns the run id."""
+    run_id = run_id or new_run_id()
+    directory = run_dir(run_id)
+    ref_dir = directory / "ref"
+    ref_dir.mkdir(parents=True, exist_ok=True)
+    result: dict = {"version": SCHEMA_VERSION, "url": url, "selector": selector, "widths": {}}
+    with session_factory() as session:
+        session.open(url)
+        session.reduced_motion()
+        for width in widths:
+            result["widths"][str(width)] = capture_width(session, width, selector, ref_dir)
+    write_json(directory / "capture.json", result)
+    return run_id
+
+
+def root_selector(path: list[int]) -> str:
+    return " > ".join(["body", *(f":nth-child({int(k)})" for k in path)])
+
+
+def sanitize_roots(raw: object) -> list[dict]:
+    if not isinstance(raw, dict) or set(raw) != {"v", "roots"} or not isinstance(raw["roots"], list):
+        raise CaptureError("roots reply has unexpected keys")
+    out = []
+    for item in raw["roots"][:MAX_ROOTS]:
+        if not isinstance(item, dict) or set(item) != {"path", "x", "y", "w", "h"} or not isinstance(item["path"], list):
+            raise CaptureError("roots entry has unexpected keys")
+        path = [_integer(k, 1, 100000) for k in item["path"]][:12]
+        out.append({"selector": root_selector(path), **{k: _number(item[k]) for k in ("x", "y", "w", "h")}})
+    return out
+
+
+def roots(url: str, width: int = WIDTHS[0], run_id: str | None = None,
+          session_factory: SessionFactory = Session) -> tuple[str, list[dict], Path]:
+    """Candidate section roots as structural selectors (no page text), plus a labelled full-page map."""
+    run_id = run_id or new_run_id()
+    directory = run_dir(run_id)
+    directory.mkdir(parents=True, exist_ok=True)
+    with session_factory() as session:
+        session.open(url)
+        session.reduced_motion()
+        session.viewport(width, VIEWPORT_HEIGHTS.get(width, DEFAULT_HEIGHT))
+        session.settle(None)
+        found = sanitize_roots(session.eval(ROOTS_JS.replace("__MAX__", str(MAX_ROOTS))))
+        for number, item in enumerate(found, 1):
+            item["label"] = f"r{number}"
+        boxes = [[r["label"], r["x"], r["y"], r["w"], r["h"], (n * 67) % 360] for n, r in enumerate(found)]
+        shot = draw_map(session, boxes, directory / "roots.png", None, full=True)
+    write_json(directory / "roots.json", {"url": url, "width": width, "roots": found})
+    return run_id, found, shot
