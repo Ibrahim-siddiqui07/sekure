@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import fsutil
+from . import precision
 from .tokens import SPACE_ABS, SPACE_REL, TEXT_ABS, TEXT_REL, cluster
 
 POSITION_LIMIT_PCT = 2.0  # % of the section's width/height...
@@ -221,7 +222,7 @@ def _pair(region: Region, ref: dict, master: dict) -> tuple[dict, list[str], lis
     label, index, ident = region.label, region.index, region.id
     name = f"{ident} ({label})"
     pair = {"id": ident, "ref": label, "pos": None, "size": None, "pos_px": None, "size_px": None, "cols": None,
-            "density": None, "decorative": region.decorative, "passed": True}
+            "density": None, "type": None, "style": None, "decorative": region.decorative, "passed": True}
     findings: list[str] = []
     notes: list[str] = []
     if index >= len(ref["els"]):
@@ -261,6 +262,14 @@ def _pair(region: Region, ref: dict, master: dict) -> tuple[dict, list[str], lis
         pair["density"], density_findings, density_scores = _density(name, ref, index, master, m_index)
         findings += density_findings
         scores += density_scores
+        pair["type"], type_findings, type_notes, type_scores = precision.thickness(name, ref, index, master, m_index)
+        findings += type_findings
+        notes += type_notes
+        scores += type_scores
+    pair["style"], style_findings, style_scores = precision.style(name, ref, index, master, m_index,
+                                                                  region.decorative)
+    findings += style_findings
+    scores += style_scores
     pair["passed"] = not findings
     return pair, findings, notes, scores
 

@@ -30,6 +30,37 @@ GENERIC = frozenset({"serif", "sans-serif", "monospace", "cursive", "fantasy", "
 # Metrics: canvas width of METRIC_SAMPLE at 1px (em units), x-height and cap height per em, weight 400.
 # Measured in Chrome from Google Fonts on 2026-12-08. The sample string is Sekure's own, never page text.
 METRIC_SAMPLE = "Sekure 0123456789 Hamburgefonstiv"
+MEASURE_PX = 96
+# Thickness of one font style, measured on Sekure's own string: [web font matched, advance (em), ink density
+# (inked pixels / advance x size), stem (median inked run at half x-height, em)]. Shared by the capture script and
+# the free-font table measurement, so both sides use exactly the same numbers.
+MEASURE_JS = r"""const sekureMeasure = async (fam, weight, italic, sample) => {
+  const SIZE = __PX__;
+  const font = `${italic ? 'italic ' : ''}${weight} ${SIZE}px ${fam}`;
+  let wf = 0;
+  try { wf = (await document.fonts.load(font, sample)).length > 0 ? 1 : 0; } catch (e) { wf = 0; }
+  const c = document.createElement('canvas');
+  const x = c.getContext('2d', {willReadFrequently: true});
+  x.font = font;
+  const adv = x.measureText(sample).width, xh = x.measureText('x').actualBoundingBoxAscent;
+  c.width = Math.max(1, Math.ceil(adv) + 16); c.height = Math.ceil(SIZE * 1.6);
+  x.font = font; x.letterSpacing = '0px'; x.textBaseline = 'alphabetic'; x.fillStyle = '#000';
+  const base = Math.round(SIZE * 1.2);
+  x.fillText(sample, 8, base);
+  const d = x.getImageData(0, 0, c.width, c.height).data;
+  let inked = 0;
+  for (let k = 3; k < d.length; k += 4) if (d[k] >= 128) inked++;
+  const row = Math.max(0, Math.min(c.height - 1, base - Math.round(xh / 2)));
+  const runs = []; let run = 0;
+  for (let px = 0; px < c.width; px++) {
+    if (d[(row * c.width + px) * 4 + 3] >= 128) run++; else if (run) { runs.push(run); run = 0; }
+  }
+  if (run) runs.push(run);
+  runs.sort((a, b) => a - b);
+  const stem = runs.length ? runs[runs.length >> 1] : 0;
+  const r4 = (v) => Number.isFinite(v) ? Math.round(v * 10000) / 10000 : 0;
+  return [wf, r4(adv / SIZE), r4(adv > 0 ? inked / (adv * SIZE) : 0), r4(stem / SIZE)];
+};""".replace("__PX__", str(MEASURE_PX))
 FREE_FONTS: dict[str, tuple[str, str, tuple[float, float, float]]] = {
     "Archivo": ("OFL-1.1", "sans-serif", (16.868, 0.526, 0.686)),
     "Arimo": ("Apache-2.0", "sans-serif", (16.845, 0.528, 0.688)),

@@ -12,13 +12,20 @@ def element(i: int, p: int = 0, **over) -> dict:
         "c": [17, 17, 17, 1], "bg": [0, 0, 0, 0], "eb": [255, 255, 255], "bi": 0,
         "fs": 16, "fw": 400, "lh": 24, "ls": 0, "pd": [0, 0, 0, 0], "mg": [0, 0, 0, 0], "gp": [0, 0],
         "r": 0, "sh": 0, "ds": 1, "po": 0, "cl": 0, "t": 0, "rp": 0, "op": 1, "ff": 0, "k": 0,
+        "s": -1, "bw": 0, "bc": [0, 0, 0, 0],
     }
     base.update(over)
+    if over.get("t") and "s" not in over:
+        base["s"] = 0
     return base
 
 
+# One text style: [font index, weight, italic, web font matched, advance em, ink density, stem em].
+STYLE = [0, 400, 0, 1, 17.916, 0.1500, 0.0900]
+
+
 def reply(els: list[dict], width: float = 1440, height: float = 600, refs: dict | None = None,
-          fonts: list | None = None, sw: float | None = None) -> dict:
+          fonts: list | None = None, sw: float | None = None, styles: list | None = None) -> dict:
     out = {
         "v": SCHEMA_VERSION,
         "vp": {"w": width, "h": 900, "sw": width if sw is None else sw, "cw": width},
@@ -26,6 +33,7 @@ def reply(els: list[dict], width: float = 1440, height: float = 600, refs: dict 
         "total": len(els),
         "fonts": ["Inter, system-ui, sans-serif"] if fonts is None else fonts,
         "fm": [[17.916, 0.546, 0.728]] * (1 if fonts is None else len(fonts)),
+        "ts": copy.deepcopy([STYLE] if styles is None else styles),
         "els": copy.deepcopy(els),
     }
     if refs is not None:
