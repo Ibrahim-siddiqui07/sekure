@@ -72,7 +72,7 @@ def test_capture_tokens_check_end_to_end(fake, tmp_path, capsys, monkeypatch):
     compare = (cap.run_dir(run) / "rounds" / "01" / "compare-390.html").read_text()
     assert "reference 390px" in compare and (cap.run_dir(run) / "ref" / "390.png").as_uri() in compare
     assert report["ssim"]["1440"]["card-1"] == {"ssim": 0.97, "gated": True}
-    assert [Path(z).name for z in report["zooms"]["1440"]][:1] == ["zoom-1440-card-1.png"]
+    assert "zoom-1440-card-1.png" in [Path(z).name for z in report["zooms"]["1440"]]   # every region at 1440
     assert "zoomed crops (2x, reference left):" in out
     assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run, "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["round"] == 2

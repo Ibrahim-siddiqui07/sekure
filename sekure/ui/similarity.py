@@ -28,6 +28,7 @@ ZOOM_SCALE = 2.0
 ZOOM_MAX_PX = 640          # a zoomed crop is at most this wide per side
 ZOOM_LOWEST = 3            # zoom the three least similar regions as well as the failing ones
 MAX_ZOOMS = 8
+MAX_ZOOMS_EVERY = 12       # at the widest width the judge sees every region
 MAX_SHOT_BYTES = 24 * 1024 * 1024
 
 SSIM_JS = r"""/* __SEKURE_SSIM__ __COUNT__ */
@@ -218,11 +219,14 @@ def findings(width_result: dict, sims: dict[str, dict]) -> None:
                                          f"SSIM {sim['ssim']:.2f} (reported, not gated)")
 
 
-def zoom_targets(width_result: dict) -> list[str]:
+def zoom_targets(width_result: dict, every: bool = False) -> list[str]:
+    """Failing regions, then the least similar; with `every` (the widest width, which the judge walks region by
+    region) all regions, up to MAX_ZOOMS_EVERY."""
     failing = [p["id"] for p in width_result["pairs"] if not p["passed"]]
     lowest = [p["id"] for p in sorted((p for p in width_result["pairs"] if p.get("ssim") is not None),
-                                      key=lambda p: (p["ssim"], p["id"]))[:ZOOM_LOWEST]]
-    return list(dict.fromkeys(failing + lowest))[:MAX_ZOOMS]
+                                      key=lambda p: (p["ssim"], p["id"]))[:None if every else ZOOM_LOWEST]]
+    rest = [p["id"] for p in width_result["pairs"]] if every else []
+    return list(dict.fromkeys(failing + lowest + rest))[:MAX_ZOOMS_EVERY if every else MAX_ZOOMS]
 
 
 def _zoom_page(ref_shot: Path, master_shot: Path, crops: list[tuple[str, tuple, tuple, float]]) -> str:

@@ -184,7 +184,8 @@ def check(master: Path, run_id: str, manifest: Path | None = None,
                 result["kinds"]["media"] = len(media_findings)
                 result["passed"] = False
             zooms[key] = similarity.zoom(session, directory, key, ref_shot, master_shot, reference["widths"][key],
-                                         master_caps[key], regions, similarity.zoom_targets(result))
+                                         master_caps[key], regions,
+                                         similarity.zoom_targets(result, every=key == str(widths[0])))
         matched["passed"] = matched["passed"] and all(r["passed"] for r in matched["widths"].values())
         matched["limits"]["ssim"] = similarity.SSIM_LIMIT
     font_gap = font_findings(run_id)

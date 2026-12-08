@@ -86,11 +86,19 @@ Density is measured, so a box with a few chips fails. Rebuild each widget as the
 - The 0–100 score is context only; pass/fail is the gate.
 
 ## 6. Judge
-- View `compare-1440.png` first. It shows the reference on the left and the master on the right, about 1000 px wide. View 768 and 390 only when the round changed the responsive layout or the numbers fail there.
-- Then view the `zoom-1440-*.png` crops `check` lists: 2× side-by-sides of failing regions and the three least similar ones. Look there for small things the full view hides: font weight, icon style, border colour, alignment. These are still notes.
-- For each region, ask: does its content resemble the reference's kind of widget? For example, a slot picker should look like a slot picker, not a box with chips.
-- List taste issues the numbers miss: alignment, visual weight, hierarchy, density, spacing that is measured right but looks wrong, broken wrapping, orphans, and icon or placeholder sizes.
-- Write the judge notes apart from the score. They never change pass/fail.
+Look the way a person comparing the two would: region by region, not at the whole page.
+- View `compare-1440.png` once for the overall impression. View 768 and 390 only when the round changed the responsive layout or the numbers fail there.
+- Then walk the `zoom-1440-<region>.png` crops `check` lists (every region at 1440, reference left, master right, 2×). For each region, go through this checklist and compare the two halves element by element:
+  1. **Colours:** each text, fill, card and button. Is a label grey on one side and white on the other? Are photo and avatar placeholders the same warmth?
+  2. **Text weight and brightness:** does any text look heavier, thinner, brighter or dimmer? Suffixes and small labels first.
+  3. **Borders and outlines:** present on both sides, the same thickness and contrast; rings around toggles and inputs.
+  4. **Icons:** the same size, stroke weight and style (outline or filled).
+  5. **Spacing:** gaps between rows, padding inside cards, alignment of the left edges.
+  6. **Widget pattern:** which cell, tab or option is selected or highlighted, where the month starts, how many slots, rows and avatars.
+- When something differs, get the exact number instead of guessing: `sekure ui inspect <run> --region <id> --at x,y` for an element, `sekure ui pick <run> --at x,y` for a colour in the reference.
+- Write each judge note in the fixlist's format: `<region> > <element>: <property> have <X> want <Y>`, with the suggested CSS when you know it. For example: `plan-2 > toggle label "inactive": color have #f2f2f2 want #8a8f98`.
+- Also list what the numbers cannot see: alignment, visual weight, hierarchy, density, spacing that is measured right but looks wrong, broken wrapping and orphans.
+- Report the judge notes apart from the gate. They never change pass/fail, but fix them in the next round like fixlist items.
 
 ## 7. Refine
 Start every round from `sekure ui fixlist <run>`. It turns the latest report into an ordered to-do list: region, element, property, have and want, and a suggested CSS declaration (a token when one is within ΔE 2). The other findings follow. Work down it, then the judge notes. Run `check` again.
