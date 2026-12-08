@@ -147,9 +147,20 @@ def test_python_strings_are_not_comments():
     assert lexed.comments == [] and lexed.code_lines == {1}
 
 
-def test_python_broken_source_falls_back():
+def test_python_broken_source_never_raises():
     lexed = files.lex("def f(:\n    '''unterminated\n# c\n", "python")
-    assert 1 in lexed.code_lines  # never raises
+    assert lexed.code_lines == {1, 2} and lexed.comments == []  # the comment sits inside the open string
+    for text in ("'", '"""', "\\", "#", "rb'", "x = 'a\\", "\\\n"):
+        files.lex(text, "python")
+
+
+def test_python_prefixed_strings_and_line_joining():
+    text = ("a = rb'# no' + f\"#{x}\" + Rb'''\n# no\n'''  # yes\n"
+            "b = 1 + \\\n    2\n"
+            "for_ = 'x'  # word\n")
+    lexed = files.lex(text, "python")
+    assert [(c.line, c.text, c.trailing) for c in lexed.comments] == [(3, "yes", False), (6, "word", True)]
+    assert lexed.code_lines == {1, 4, 5, 6}  # a string counts on the line it starts, as with tokenize
 
 
 JS = """// header

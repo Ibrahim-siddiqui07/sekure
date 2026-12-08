@@ -1,6 +1,7 @@
 """Timing probe for test_redos.py. Runs in a subprocess so coverage tracing does not distort the numbers.
 
-Usage: python -I redos_probe.py <repo root> <mode> <detector>   (mode: 64kb | cap); prints JSON {unit: seconds}.
+Usage: python -I redos_probe.py <repo root> <mode> <detector>   (mode: 64kb | cap | scale); prints JSON
+{unit: seconds}, or for `scale` {unit: [seconds at 64 KB, seconds at 4 x 64 KB]} over SLOP_UNITS.
 """
 import gc
 import json
@@ -44,8 +45,14 @@ def _created(body: bytes) -> None:
         scanner.feed(body[i:i + 4096])
 
 
-def adversarial(unit: str) -> str:
-    return (unit * (SIZE // len(unit) + 1))[:SIZE]
+# The slop comment scanner is a CLI, not a hook: it gets its own limit and a scaling check (test_redos.py).
+SLOP_DETECTORS = ("slop.comments.python", "slop.comments.js")
+SLOP_UNITS = ["a ", "`", "/*", "(", "'", "${", "a/**/", "x // y\n", "# x\n", "i += 1  # increment i\n",
+              "# ... rest of the code ", "\n"]
+
+
+def adversarial(unit: str, size: int = SIZE) -> str:
+    return (unit * (size // len(unit) + 1))[:size]
 
 
 def under_token_cap(unit: str) -> str:
@@ -78,9 +85,9 @@ DETECTORS = {
 }
 
 
-def best_time(fn, text: str) -> float:
+def best_time(fn, text: str, reps: int = 10) -> float:
     best = float("inf")
-    for _ in range(10):  # best of up to 10: wall-clock noise on a loaded machine is not the detector's cost
+    for _ in range(reps):  # best of up to 10: wall-clock noise on a loaded machine is not the detector's cost
         shellparse.clear_cache()  # time a cold parse, as the hook sees it
         gc.collect()
         start = time.perf_counter()
@@ -95,8 +102,12 @@ def best_time(fn, text: str) -> float:
 
 
 def main(mode: str, detector: str) -> None:
-    make = adversarial if mode == "64kb" else under_token_cap
     fn = DETECTORS[detector]
+    if mode == "scale":
+        print(json.dumps({unit: [best_time(fn, adversarial(unit), 3), best_time(fn, adversarial(unit, 4 * SIZE), 3)]
+                          for unit in SLOP_UNITS}))
+        return
+    make = adversarial if mode == "64kb" else under_token_cap
     print(json.dumps({unit: best_time(fn, make(unit)) for unit in UNITS}))
 
 

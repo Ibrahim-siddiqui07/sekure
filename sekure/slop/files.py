@@ -1,10 +1,8 @@
 """Which files to scan, their language, and a comment-aware lexer for logical lines. Every repo file is untrusted."""
 from __future__ import annotations
 
-import io
 import os
 import subprocess
-import tokenize
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -170,40 +168,84 @@ def load(root: Path, rel: str) -> Source | None:
 
 # --- lexing ---
 
-_SKIP = frozenset({tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING,
-                   tokenize.ENDMARKER})
-_STRINGISH = frozenset({tokenize.STRING} | {getattr(tokenize, n) for n in ("FSTRING_START", "FSTRING_MIDDLE",
-                        "FSTRING_END", "TSTRING_START", "TSTRING_MIDDLE", "TSTRING_END") if hasattr(tokenize, n)})
-
-
 def _joined(parts: dict[int, list[str]]) -> dict[int, str]:
     return {line: "".join(chunks) for line, chunks in parts.items()}  # lists, not str +=: linear on long lines
 
 
-def _lex_python(text: str) -> Lexed:
-    lexed = Lexed()
-    parts: dict[int, list[str]] = {}
-    for tok in tokenize.generate_tokens(io.StringIO(text).readline):
-        row = tok.start[0]
-        if tok.type == tokenize.COMMENT:
-            lexed.comments.append(Comment(row, tok.string[1:].strip(), row in parts))
-        elif tok.type in _STRINGISH:
-            parts.setdefault(row, []).append(' "" ')
-        elif tok.type not in _SKIP:
-            parts.setdefault(row, []).extend((" ", tok.string))
-    lexed.code = _joined(parts)
-    return lexed
+_STRING_PREFIX = frozenset("rbuft")
 
 
-def _lex_python_fallback(text: str) -> Lexed:
-    lexed = Lexed()
-    for row, line in enumerate(text.splitlines(), 1):
-        stripped = line.strip()
-        if stripped.startswith("#"):
-            lexed.comments.append(Comment(row, stripped[1:].strip(), False))
-        elif stripped:
-            lexed.code[row] = stripped
-    return lexed
+class _PyLexer:
+    """Single pass over Python source: comments, strings (prefixed, triple-quoted) and code.
+
+    Not `tokenize`: on Python 3.11 its pure-Python regexes take minutes on some inputs (64 KB of backslash-quote),
+    and a repo file is untrusted. This also keeps line counts identical across Python versions."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.i = 0
+        self.line = 1
+        self.parts: dict[int, list[str]] = {}
+        self.comments: list[Comment] = []
+
+    def code(self, chars: str) -> None:
+        self.parts.setdefault(self.line, []).append(chars)
+
+    def run(self) -> Lexed:
+        text, n = self.text, len(self.text)
+        while self.i < n:
+            ch = text[self.i]
+            if ch == "\n":
+                self.line += 1
+                self.i += 1
+            elif ch in " \t\r\f":
+                self.i += 1
+            elif ch == "\\" and text[self.i + 1:self.i + 2] == "\n":
+                self.line += 1  # explicit line joining
+                self.i += 2
+            elif ch == "#":
+                end = text.find("\n", self.i)
+                end = n if end < 0 else end
+                self.comments.append(Comment(self.line, text[self.i + 1:end].strip(), self.line in self.parts))
+                self.i = end
+            elif ch in "'\"":
+                self.string()
+            elif ch.isalnum() or ch == "_":
+                start = self.i
+                while self.i < n and (text[self.i].isalnum() or text[self.i] == "_"):
+                    self.i += 1
+                word = text[start:self.i]
+                if self.i < n and text[self.i] in "'\"" and len(word) <= 2 and set(word.lower()) <= _STRING_PREFIX:
+                    self.string()
+                else:
+                    self.code(" " + word)
+            else:
+                self.code(ch)
+                self.i += 1
+        return Lexed(_joined(self.parts), self.comments)
+
+    def string(self) -> None:
+        text, n = self.text, len(self.text)
+        quote = text[self.i]
+        triple = text[self.i:self.i + 3] == quote * 3
+        self.code(' "" ')
+        self.i += 3 if triple else 1
+        while self.i < n:
+            ch = text[self.i]
+            if ch == "\\":
+                if text[self.i + 1:self.i + 2] == "\n":
+                    self.line += 1
+                self.i += 2
+            elif ch == quote and (not triple or text[self.i:self.i + 3] == quote * 3):
+                self.i += 3 if triple else 1
+                return
+            elif ch == "\n":
+                if not triple:
+                    return  # unterminated single-quoted string ends at the line
+                self.line += 1
+                self.i += 1
+            else:
+                self.i += 1
 
 
 _REGEX_AFTER = frozenset("(,=:[!&|?{};+-*%<>~^")
@@ -337,10 +379,5 @@ class _JsLexer:
 
 
 def lex(text: str, lang: str) -> Lexed:
-    """Code text per line and the comments. Never raises: broken Python falls back to a line scan."""
-    if lang == "js":
-        return _JsLexer(text).run()
-    try:
-        return _lex_python(text)
-    except (tokenize.TokenError, SyntaxError, ValueError):
-        return _lex_python_fallback(text)
+    """Code text per line and the comments. Linear, and never raises, whatever the input."""
+    return _JsLexer(text).run() if lang == "js" else _PyLexer(text).run()

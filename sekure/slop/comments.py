@@ -1,6 +1,6 @@
 """Stdlib comment scanner: elision and chat residue (tier A) and narrating comments (tier B, unvalidated heuristic).
 
-Comments come from the lexer (Python `tokenize`, the TS/JS lexer in `files`), so text inside strings never counts.
+Comments come from the lexers in `files`, so text inside strings never counts.
 Linear time: each comment is cut to MAX_COMMENT_CHARS before any regex, and the regexes have no nested repeats.
 """
 from __future__ import annotations

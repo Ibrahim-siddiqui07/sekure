@@ -340,6 +340,8 @@ Tools: gitleaks (per edit), semgrep CE + bandit (single file), osv-scanner (depe
   - **Coverage:** a signal counts as measured when any tool for it ran; a missing tool is listed as not measured. With no Python files ruff is not needed (not "not measured"); likewise Biome.
   - **Extra excludes:** `*.d.ts`, `*_pb2.py`, a `@generated`/`DO NOT EDIT` header, files over 1 MB, and JS with a line over 1,000 characters in its first five lines (minified). Symlinks are never followed.
   - **`--fail-under GRADE`** exits 1 when the grade is worse; otherwise `sekure slop` exits 0 (2 on a usage error such as an invalid BASE).
+  - **No `tokenize`.** On Python 3.11 (the floor), `tokenize` is pure Python and took 164 s on 64 KB of `\"`; a repo file is untrusted. Python and TS/JS both use small single-pass lexers in `sekure/slop/files.py`, which also keeps line counts identical across Python versions. A string counts as code on the line it starts.
+  - **ReDoS probe:** the comment scanner is in `redos_probe.py`, but under its own test: 0.5 s per 64 KB unit (a CLI, not a hook; 3.11 runs about 0.05 s) plus a scaling check (4x the input must cost at most 8x the time), which catches quadratic work a fixed limit would miss.
   - **v1 limitation:** `C901`, `PLR0913` and cognitive complexity anchor on the function's first line, so in `--diff` mode an edit inside a function body does not surface them.
 
 ### Phase 5: 4by1
