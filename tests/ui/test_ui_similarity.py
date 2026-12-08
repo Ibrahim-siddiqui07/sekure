@@ -124,6 +124,10 @@ def test_findings_gate_only_non_text_regions():
     assert result["notes"] == ["title (e1): text-only region, SSIM 0.30 (reported, not gated)"]
     assert not result["passed"] and [p["ssim"] for p in result["pairs"]] == [0.3, 0.9, 0.62]
     assert similarity.zoom_targets(result) == ["card-1", "title", "grid"]
+    result["pairs"] += [{"id": f"x-{k}", "ref": f"e{9 + k}", "passed": True, "ssim": 0.99} for k in range(12)]
+    assert len(similarity.zoom_targets(result)) == 3
+    every = similarity.zoom_targets(result, every=True)   # the judge's width: every region, failing first
+    assert every[:3] == ["card-1", "title", "grid"] and len(every) == similarity.MAX_ZOOMS_EVERY == 12
 
 
 def test_zoom_writes_one_crop_per_region(tmp_path):

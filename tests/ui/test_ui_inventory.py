@@ -83,7 +83,8 @@ def test_size_limits_are_2px_and_4px_for_icons():
     out = findings(FULL, [ICON, dict(DIVIDER, w=357), BUTTON, DOT])
     assert out == ["card (e1): divider is 357x2 px, reference 352x2 px (at x=24, y=84)"]
     out = findings(FULL, [ICON, dict(DIVIDER, h=5), BUTTON, DOT])   # over 2 px thick is a bar, not a rule
-    assert out == ["card (e1): divider missing at x=24, y=84 (352x2 px in the reference)"]
+    assert out == ["card (e1): box 352x5 at 24,84 has no partner in the reference (painted boxes pair by position "
+                   "and box within 25%)", "card (e1): divider missing at x=24, y=84 (352x2 px in the reference)"]
 
 
 def test_extra_master_detail_is_a_finding():
@@ -214,3 +215,13 @@ def test_a_tile_around_an_icon_pairs_with_an_svg_of_the_same_box():
     assert findings(FULL + [svg], FULL + [tile]) == []
     out = findings(FULL + [tile], FULL + [dict(svg, w=24, h=24)])   # beyond the 4 px icon tolerance
     assert "card (e1): tile missing at x=82, y=180 (32x32 px in the reference)" in out
+
+
+def test_details_under_an_opacity_0_layer_are_not_items():
+    faded = dict(x=200, y=100, w=120, h=80, op=0, v=0)
+    tile = dict(x=210, y=110, w=35, h=35, bg=[36, 36, 36, 1], r=9999, p=6, d=3)
+    owner = {k: "card" for k in range(1, 8)}
+    for layer, seen in ((faded, False), (dict(faded, op=1, v=1), True)):
+        ref = card(FULL + [layer, tile])
+        found = [i for i in inventory.items(ref, owner, "card", 1) if (i["x"], i["y"]) == (210, 110)]
+        assert bool(found) is seen

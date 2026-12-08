@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import fsutil
-from . import inventory, precision
+from . import inventory, inspector, precision
 from .tokens import SPACE_ABS, SPACE_REL, TEXT_ABS, TEXT_REL, cluster
 
 POSITION_LIMIT_PCT = 2.0  # % of the section's width/height...
@@ -218,12 +218,17 @@ def _spacing_findings(ref: dict, master: dict, skip: tuple[frozenset, frozenset]
     return findings, scores
 
 
+def _count(kinds: dict[str, int], kind: str, found: list[str]) -> None:
+    if found:
+        kinds[kind] = kinds.get(kind, 0) + len(found)
+
+
 def _pair(region: Region, ref: dict, master: dict,
           owned: tuple[dict, dict] = ({}, {})) -> tuple[dict, list[str], list[str], list[float]]:
     label, index, ident = region.label, region.index, region.id
     name = f"{ident} ({label})"
     pair = {"id": ident, "ref": label, "pos": None, "size": None, "pos_px": None, "size_px": None, "cols": None,
-            "density": None, "type": None, "style": None, "details": None, "decorative": region.decorative, "passed": True}
+            "density": None, "type": None, "style": None, "details": None, "elements": None, "decorative": region.decorative, "passed": True}
     findings: list[str] = []
     notes: list[str] = []
     if index >= len(ref["els"]):
@@ -240,6 +245,8 @@ def _pair(region: Region, ref: dict, master: dict,
     if not m_el["v"]:
         return {**pair, "passed": False}, [f"{name}: hidden in the master"], notes, [0.0]
     scores: list[float] = []
+    kinds: dict[str, int] = {}
+    pair["kinds"] = kinds
     if r_el["u"]:
         notes.append(f"{name}: moves between reference samples, box not scored")
     else:
@@ -253,31 +260,37 @@ def _pair(region: Region, ref: dict, master: dict,
             over = _over(pct, px, limit)
             scores.append(max(0.0, 1.0 - over / 2))
             if over > 1:
+                kinds[kind] = kinds.get(kind, 0) + 1
                 findings.append(f"{name}: {kind} off by {pct:.1f}% / {px:.0f}px (limits {limit:g}%, {ABS_LIMIT_PX:g}px)")
     if r_el["cl"] and m_el["cl"]:  # cl = 0 means "not a container", not "zero columns"
         pair["cols"] = [r_el["cl"], m_el["cl"]]
         scores.append(1.0 if r_el["cl"] == m_el["cl"] else 0.0)
         if r_el["cl"] != m_el["cl"]:
+            kinds["columns"] = 1
             findings.append(f"{name}: {m_el['cl']} columns, reference has {r_el['cl']}")
     if not region.decorative:
         pair["density"], density_findings, density_scores = _density(name, ref, index, master, m_index)
         findings += density_findings
+        _count(kinds, "density", density_findings)
         scores += density_scores
         pair["type"], type_findings, type_notes, type_scores = precision.thickness(name, ref, index, master, m_index)
         findings += type_findings
+        _count(kinds, "type thickness", type_findings)
         notes += type_notes
         scores += type_scores
-        role_findings, role_notes = precision.text_roles(name, precision.region_texts(ref, owned[0], ident),
-                                                         precision.region_texts(master, owned[1], ident))
-        findings += role_findings
-        notes += role_notes
-        scores.append(1.0 if not role_findings else 0.0)
+        element_findings, pair["elements"] = inspector.check_region(name, ident, ref, index, master, m_index, owned)
+        findings += element_findings
+        for kind, count in pair["elements"]["kinds"].items():
+            kinds[kind] = kinds.get(kind, 0) + count
+        scores.append(1.0 if not element_findings else 0.0)
         detail_findings, pair["details"] = inventory.region(name, ident, ref, index, owned[0], master, m_index, owned[1])
         findings += detail_findings
+        _count(kinds, "inventory", detail_findings)
         scores.append(1.0 if not detail_findings else 0.0)
     pair["style"], style_findings, style_scores = precision.style(name, ref, index, master, m_index,
                                                                   region.decorative)
     findings += style_findings
+    _count(kinds, "region style", style_findings)
     scores += style_scores
     pair["passed"] = not findings
     return pair, findings, notes, scores
@@ -292,7 +305,9 @@ def compare_width(ref: dict, master: dict, regions: list[Region]) -> dict:
     height = height_px / ref_h * 100
     over = _over(height, height_px, SIZE_LIMIT_PCT)
     scores.append(max(0.0, 1.0 - over / 2))
+    kinds: dict[str, int] = {}
     if over > 1:
+        kinds["section height"] = 1
         findings.append(f"section height off by {height:.1f}% / {height_px:.0f}px ({master_h:.0f} vs {ref_h:.0f}px, "
                         f"limits {SIZE_LIMIT_PCT:g}%, {ABS_LIMIT_PX:g}px)")
     pairs = []
@@ -303,12 +318,17 @@ def compare_width(ref: dict, master: dict, regions: list[Region]) -> dict:
     owned = (precision.owners(ref, in_ref), precision.owners(master, in_master))
     for region in regions:
         pair, pair_findings, pair_notes, pair_scores = _pair(region, ref, master, owned)
+        if "kinds" not in pair:     # missing or hidden: the region could not be compared
+            _count(kinds, "region missing", pair_findings)
+        for kind, count in pair.pop("kinds", {}).items():
+            kinds[kind] = kinds.get(kind, 0) + count
         pairs.append(pair)
         findings += pair_findings
         notes += pair_notes
         scores += pair_scores
-    for part in (_type_findings, _spacing_findings):
+    for part, kind in ((_type_findings, "type scale"), (_spacing_findings, "spacing")):
         part_findings, part_scores = part(ref, master, skip)
+        _count(kinds, kind, part_findings)
         findings += part_findings
         scores += part_scores
     badness = sorted((_over(p["pos"], p["pos_px"], POSITION_LIMIT_PCT) + _over(p["size"], p["size_px"], SIZE_LIMIT_PCT),
@@ -316,7 +336,7 @@ def compare_width(ref: dict, master: dict, regions: list[Region]) -> dict:
     worst = [f"{p['id']} ({p['ref']}): pos {p['pos']}% / {p['pos_px']}px, size {p['size']}% / {p['size_px']}px"
              for _, _, p in reversed(badness[-WORST:])]
     return {"passed": not findings, "score": round(100 * sum(scores) / len(scores)) if scores else 100,
-            "findings": findings, "notes": notes, "pairs": pairs, "worst": worst,
+            "findings": findings, "notes": notes, "pairs": pairs, "worst": worst, "kinds": kinds,
             "type": {"reference": _type_sizes(ref, skip[0]), "master": _type_sizes(master, skip[1])},
             "spacing": {"reference": _rhythm(ref, skip[0]), "master": _rhythm(master, skip[1])}}
 

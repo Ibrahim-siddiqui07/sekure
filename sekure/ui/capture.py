@@ -35,23 +35,26 @@ LABEL_PX = 11
 ROOT_LABEL_PX = 22
 TILE_HEIGHT = 2000        # roots map tiles: 1440x2000, so labels survive downscaling to ~1000 px
 MAX_TILES = 12
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 7
 # Capture code: bumped when a fix changes what is measured, so `ui check` can warn about older references.
-CAPTURE_CODE = 3
+CAPTURE_CODE = 5
 CAPTURE_FIXES = {2: "border width from any side (f73be5f)",
-                 3: "box-shadow rings captured with offsets, blur and spread (schema 5)"}
+                 3: "box-shadow rings captured with offsets, blur and spread (schema 5)",
+                 4: "font smoothing captured (schema 6)",
+                 5: "text size as rendered under transforms and zoom (schema 7)"}
 MAX_STYLES = 48         # distinct (family, weight, style) text styles measured per capture
 LIMIT = 1e6
 RADIUS_CLAMP = 9999.0     # Chrome reports "infinite" pill radii as 33554400px
+MAX_SCALE = 20.0          # rendered over laid-out width: transforms and CSS zoom
 
 RUN_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
 FONT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 \-]{0,31}")
 REF_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 FONT_WORDS = 3
 
-INT_KEYS = ("i", "p", "d", "v", "bi", "sh", "ds", "po", "cl", "t", "rp", "ff", "k", "s")
+INT_KEYS = ("i", "p", "d", "v", "bi", "sh", "ds", "po", "cl", "t", "rp", "ff", "k", "s", "sm")
 KIND_CONTROL, KIND_LIST, KIND_SVG, KIND_MEDIA = 1, 2, 3, 4   # element kind codes ("k"), from tag names and roles
-NUM_KEYS = ("x", "y", "w", "h", "fs", "fw", "lh", "ls", "op")
+NUM_KEYS = ("x", "y", "w", "h", "fs", "fw", "lh", "ls", "op", "sc")
 LIST_KEYS = {"c": 4, "bg": 4, "eb": 3, "pd": 4, "mg": 4, "gp": 2, "bc": 4, "bs": 4, "bsc": 4}
 ELEMENT_KEYS = frozenset(INT_KEYS + NUM_KEYS + ("r", "bw") + tuple(LIST_KEYS))
 COLOR_KEYS = ("c", "bg", "eb", "bc", "bsc")
@@ -77,6 +80,7 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
   const num = (s) => { const v = parseFloat(s); return Number.isFinite(v) ? r2(v) : 0; };
   const DISPLAY = {none: 0, block: 1, inline: 2, 'inline-block': 3, flex: 4, 'inline-flex': 5, grid: 6, 'inline-grid': 7};
   const POSITION = {static: 0, relative: 1, absolute: 2, fixed: 3, sticky: 4};
+  const SMOOTHING = {antialiased: 1, none: 2};   // auto and subpixel-antialiased are 0
   const REPLACED = new Set(['IMG', 'SVG', 'svg', 'VIDEO', 'CANVAS', 'PICTURE', 'IFRAME']);
   const CONTROL_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON']);
   const CONTROL_ROLES = new Set(['button', 'switch', 'checkbox', 'radio', 'combobox', 'slider', 'tab', 'textbox']);
@@ -112,6 +116,12 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
     const p = i === 0 ? -1 : (index.has(el.parentElement) ? index.get(el.parentElement) : -1);
     const cs = getComputedStyle(el);
     const b = el.getBoundingClientRect();
+    // rendered over laid-out width: a transform or CSS zoom draws text at a size its computed style doesn't show
+    const lw = el.offsetWidth;
+    // offsetWidth is whole pixels: within 1 px of the parent's scale the gap is rounding, so that scale stands
+    const inherited = p >= 0 ? els[p].sc : 1;
+    let sc = lw > 0 && Math.abs(b.width - inherited * lw) > 1 ? b.width / lw : inherited;
+    sc = Math.abs(sc - 1) <= 0.02 ? 1 : Math.min(Math.max(r2(sc), 0.01), 20);
     const bg = rgba(cs.backgroundColor);
     under[i] = blend(bg, p >= 0 ? under[p] : rootUnder);
     img[i] = (p >= 0 ? img[p] : rootImg) || (cs.backgroundImage !== 'none' ? 1 : 0);
@@ -169,14 +179,15 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
     els.push({i, p, d: p >= 0 ? els[p].d + 1 : 0, v,
       x: r2(b.left - rr.left), y: r2(b.top - rr.top), w: r2(b.width), h: r2(b.height),
       c: rgba(cs.color), bg, eb: under[i], bi: img[i],
-      fs: num(cs.fontSize), fw: num(cs.fontWeight), lh: cs.lineHeight === 'normal' ? 0 : num(cs.lineHeight),
-      ls: cs.letterSpacing === 'normal' ? 0 : num(cs.letterSpacing),
+      fs: r2(num(cs.fontSize) * sc), fw: num(cs.fontWeight), lh: cs.lineHeight === 'normal' ? 0 : r2(num(cs.lineHeight) * sc),
+      ls: cs.letterSpacing === 'normal' ? 0 : r2(num(cs.letterSpacing) * sc),
       pd: [num(cs.paddingTop), num(cs.paddingRight), num(cs.paddingBottom), num(cs.paddingLeft)],
       mg: [num(cs.marginTop), num(cs.marginRight), num(cs.marginBottom), num(cs.marginLeft)],
       gp: [cs.rowGap === 'normal' ? 0 : num(cs.rowGap), cs.columnGap === 'normal' ? 0 : num(cs.columnGap)],
       r: num(cs.borderTopLeftRadius), sh: cs.boxShadow !== 'none' ? 1 : 0, ds,
       po: Object.hasOwn(POSITION, cs.position) ? POSITION[cs.position] : 0, cl, t,
-      rp: REPLACED.has(el.tagName) ? 1 : 0, op: num(cs.opacity), ff, k: kindOf(el), s, bw, bc, bs, bsc});
+      rp: REPLACED.has(el.tagName) ? 1 : 0, op: num(cs.opacity), ff, k: kindOf(el), s, bw, bc, bs, bsc,
+      sm: SMOOTHING[cs.webkitFontSmoothing] || 0, sc});
     if (args.withRefs && el.hasAttribute('data-ref')) refs[el.getAttribute('data-ref')] = i;
   }
   const SAMPLE = args.metricSample;
@@ -190,7 +201,7 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
   const ts = [];
   for (const [f, w, it, fam] of styles) ts.push([f, w, it, ...await sekureMeasure(fam, w, it, SAMPLE)]);
   const de = document.documentElement;
-  const out = {v: 5, fm, ts, vp: {w: innerWidth, h: innerHeight, sw: de.scrollWidth, cw: de.clientWidth},
+  const out = {v: 7, fm, ts, vp: {w: innerWidth, h: innerHeight, sw: de.scrollWidth, cw: de.clientWidth},
     root: {x: r2(rr.left + scrollX), y: r2(rr.top + scrollY), w: r2(rr.width), h: r2(rr.height)},
     total: all.length + 1, fonts, els};
   if (args.withRefs) out.refs = refs;
@@ -338,6 +349,10 @@ def _element(raw: object, count: int, styles: int) -> dict:
         out[key] = _color(raw[key], length) if key in COLOR_KEYS else _numbers(raw[key], length)
     if not 0 <= out["k"] <= KIND_MEDIA:
         raise CaptureError("capture element kind out of range")
+    if not 0 <= out["sm"] <= 2:
+        raise CaptureError("capture element font smoothing out of range")
+    if not 0 < out["sc"] <= MAX_SCALE:
+        raise CaptureError("capture element render scale out of range")
     if not -1 <= out["s"] < styles:
         raise CaptureError("capture element text style out of range")
     if not 0 <= out["i"] < count or not -1 <= out["p"] < count:

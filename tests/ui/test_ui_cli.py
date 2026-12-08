@@ -72,7 +72,7 @@ def test_capture_tokens_check_end_to_end(fake, tmp_path, capsys, monkeypatch):
     compare = (cap.run_dir(run) / "rounds" / "01" / "compare-390.html").read_text()
     assert "reference 390px" in compare and (cap.run_dir(run) / "ref" / "390.png").as_uri() in compare
     assert report["ssim"]["1440"]["card-1"] == {"ssim": 0.97, "gated": True}
-    assert [Path(z).name for z in report["zooms"]["1440"]][:1] == ["zoom-1440-card-1.png"]
+    assert "zoom-1440-card-1.png" in [Path(z).name for z in report["zooms"]["1440"]]   # every region at 1440
     assert "zoomed crops (2x, reference left):" in out
     assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run, "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["round"] == 2
@@ -99,6 +99,38 @@ def test_check_fails_with_exit_1_and_lists_findings(fake, tmp_path, capsys):
     out = capsys.readouterr().out
     assert ": FAIL" in out and "tokens FAIL (1)" in out and "master.css:7: literal 7px in margin" in out
     assert "card-1 (e3): position off by 5.6% / 80px (limits 2%, 16px)" in out
+
+
+def test_check_counts_findings_by_kind_and_raises_the_round_limit_for_large_sections(fake, tmp_path, capsys):
+    fake.set_captures({str(w): section(width=w) for w in WIDTHS},
+                      {str(w): section(width=w, refs=True, shift=80) for w in WIDTHS})
+    run = cap.capture("https://example.invalid/", "#s")
+    folder = make_master(tmp_path)
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run, "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["limit"] == 5 and report["kinds"]["position"] >= 1
+    assert report["kinds"] == {k: v for k, v in report["kinds"].items() if v}
+    assert uck.round_limit({"widths": {"1440": {"els": [{}] * 151}}}) == 8
+    assert uck.round_limit({"widths": {"1440": {"els": [{}] * 150}, "390": {"els": [{}] * 10}}}) == 5
+
+
+def test_check_gates_media_colours(fake, tmp_path, capsys):
+    from .canned import element, reply
+
+    def caps(refs, media):
+        els = [element(0, -1, w=1440, h=520), element(1, 0, x=100, y=50, w=300, h=300, eb=[30, 30, 30]),
+               element(2, 1, **{"d": 2, "x": 120, "y": 70, "w": 260, "h": 150, "eb": [30, 30, 30], **media})]
+        return {str(w): reply(els, width=w, height=520, refs={"root": 0, "card": 1} if refs else None)
+                for w in WIDTHS}
+    fake.set_captures(caps(False, {"k": 4, "rp": 1}), caps(True, {"bg": [40, 60, 140, 1], "eb": [40, 60, 140]}))
+    run = cap.capture("https://example.invalid/", "#s")
+    folder = make_master(tmp_path, manifest={"regions": [{"ref": "e1", "id": "card"}]})
+    fake.env("FAKE_AB_PALETTE", "[[[200, 120, 60, 95], [30, 30, 30, 5]], [[40, 60, 140, 100]]]")
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run, "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    found = report["match"]["widths"]["1440"]["findings"]
+    assert any(f.startswith("card: media 260x150 at 20,20: reference colour #c8783c (95%)") for f in found)
+    assert report["kinds"]["media"] == 3 and report["media"]["1440"][0]["reference"][0]["hex"] == "#c8783c"
 
 
 def test_check_without_manifest_says_so(fake, tmp_path, capsys):

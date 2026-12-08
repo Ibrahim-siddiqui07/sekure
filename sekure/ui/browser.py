@@ -42,12 +42,19 @@ _SETTLE_JS = """(async (sel, css) => {
       if (pos === 'fixed' || pos === 'sticky') el.style.setProperty('visibility', 'hidden', 'important');
     }
     root.scrollIntoView({block: 'start'});
+    // photos and videos below the fold start loading only now: wait (capped) so the shot isn't of their placeholders
+    const media = [...root.querySelectorAll('img')].map(i => { i.loading = 'eager'; return i.decode().catch(() => 0); });
+    for (const v of root.querySelectorAll('video')) {
+      if (v.readyState < 2) media.push(new Promise(r => { v.addEventListener('loadeddata', r, {once: true}); v.addEventListener('error', r, {once: true}); }));
+    }
+    await Promise.race([Promise.all(media), new Promise(r => setTimeout(r, %d))]);
   } else {
     window.scrollTo(0, 0);
   }
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   return true;
 })(%s, %s)"""
+MEDIA_WAIT_MS = 6000
 
 Runner = Callable[[list[str], float], "tuple[int, str, str]"]
 
@@ -146,7 +153,7 @@ class Session:
     def settle(self, selector: str | None) -> None:
         """Wait for the network, disable motion, await fonts, hide fixed overlays, scroll the root into view."""
         self.wait_networkidle()
-        self.eval(_SETTLE_JS % (json.dumps(selector), json.dumps(ANTI_FLAKE_CSS)))
+        self.eval(_SETTLE_JS % (MEDIA_WAIT_MS, json.dumps(selector), json.dumps(ANTI_FLAKE_CSS)))
 
     def eval(self, script: str, timeout: float = DEFAULT_TIMEOUT) -> object:
         encoded = base64.b64encode(script.encode("utf-8")).decode("ascii")

@@ -62,7 +62,7 @@ def test_weight_style_spacing_and_advance():
         "card-1 (e3): italic in the master only",
         "card-1 (e3): letter-spacing +0.050em vs reference +0.000em (limit 0.01em)",
         "card-1 (e3): type wider than the reference by 3.3% (limit 2%)",
-        "card-1 (e3): 16px text 1 of 1: letter-spacing +0.050em vs reference +0.000em",
+        "card-1 (e3): text 16px/400 at 0,0: letter-spacing 0.05em vs reference 0em (+0.050em, limit 0.01em)",
     ]
 
 
@@ -78,8 +78,8 @@ def test_region_style_checks():
 
     result = run(edit_master=restyle)
     assert result["findings"] == [
+        "card-1 (e3): text 16px/400 at 0,0: color #785056 vs reference #282830 (ΔE 28.4, limit 3)",
         "card-1 (e3): background #f0f0f0 vs reference #ffffff (ΔE 5.2, limit 3)",
-        "card-1 (e3): text colour #5a2830 vs reference #282830 (ΔE 25.4, limit 3)",
         "card-1 (e3): border 1px vs reference 0px",
         "card-1 (e3): radius 16px vs reference 12px (limit 1px)",
         "card-1 (e3): shadow in the reference only",
@@ -218,11 +218,12 @@ def test_one_label_one_weight_too_heavy_fails_by_role():
                           with_refs=True)
     result = match.compare({"1440": ref}, {"1440": master}, match.load_manifest(CARD))["widths"]["1440"]
     assert not any("type heavier" in f for f in result["findings"]), "the dominant 16px style is still 400"
-    assert "card-1 (e3): 16px text 2 of 3: font-weight 600 vs reference 500" in result["findings"]
+    assert "card-1 (e3): text 16px/600 at 24,24: font-weight 600 vs reference 500" in result["findings"]
     assert not result["passed"]
 
 
-def test_text_roles_with_different_counts_compare_the_weights_and_spacing_used_at_each_size():
+def test_texts_pair_by_position_when_counts_differ():
+    """UI-2.5: the set comparison is gone; the body pairs with the body by position, the label is unpaired."""
     ref = cap.sanitize(_with_label(section(), 500))
     raw = _with_label(section(refs=True), 500)
     raw["els"][5].update(fw=600, ls=0.5)
@@ -235,9 +236,7 @@ def test_text_roles_with_different_counts_compare_the_weights_and_spacing_used_a
     raw["total"] = len(raw["els"])
     master = cap.sanitize(raw, with_refs=True)
     result = match.compare({"1440": ref}, {"1440": master}, match.load_manifest(CARD))["widths"]["1440"]
-    assert "card-1 (e3): 16px text: font-weight 600 in the master; the reference uses 400, 500 at this size" \
-        in result["findings"]
-    assert "card-1 (e3): 16px text: letter-spacing +0.031em in the master; the reference uses +0.000em at this size" \
-        in result["findings"]
-    assert "card-1 (e3): 16px text: 2 elements vs 3 in the reference, so weights and spacing are compared as sets" \
-        in result["notes"]
+    assert [f for f in result["findings"] if "text 16px" in f] == [
+        "card-1 (e3): text 16px/600 at 24,60: font-weight 600 vs reference 400",
+        "card-1 (e3): text 16px/600 at 24,60: letter-spacing 0.031em vs reference 0em (+0.031em, limit 0.01em)",
+        "card-1 (e3): text 16px/500 at 24,24 has no partner in the master (texts pair by position and size within 15%)"]

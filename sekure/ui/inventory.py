@@ -77,7 +77,7 @@ def items(cap: dict, owner: dict[int, str], ident: str, index: int) -> list[dict
             if el["d"] > skip_below:
                 continue
             skip_below = None
-        if el["k"] in (3, 4):
+        if el["k"] in (3, 4) or el["op"] == 0:   # nothing under opacity 0 is on screen
             skip_below = el["d"]
         if owner.get(el["i"]) != ident or not _visible(el):
             continue

@@ -76,7 +76,11 @@ def test_type_scale_compared_by_ratio():
     assert "type scale: reference 48px has no master size within 10% (nearest 40px)" in findings
     assert "type scale: master 40px has no reference size within 10% (nearest 48px)" in findings
     ok = match.compare(ref_caps(heading_fs=48), master_caps(heading_fs=46), match.load_manifest(MANIFEST))
-    assert ok["passed"]
+    findings = ok["widths"]["1440"]["findings"]
+    assert not [f for f in findings if f.startswith("type scale")]
+    # the scale tolerates 10%; each paired text's own size does not (UI-2.5)
+    assert [f for f in findings if "font-size" in f] == [
+        "title (e1): text 46px/700 at 0,0: font-size 46px vs reference 48px (-2px, limit 0.5px)"]
 
 
 def test_spacing_rhythm_compares_recurring_values():
@@ -202,7 +206,10 @@ def density_caps(ref_kids, ref_kinds, master_kids, master_kinds, decorative=Fals
 def test_density_passes_when_content_is_comparable():
     ref, master, manifest = density_caps(10, ("svg", "control"), 6, ("svg", "control"))
     result = match.compare(ref, master, manifest)
-    assert result["passed"], result["widths"]["1440"]["findings"]
+    findings = result["widths"]["1440"]["findings"]
+    # since UI-2.5 the four reference texts without a partner are element findings; density itself passes
+    assert [f for f in findings if "has no partner" not in f] == [], findings
+    assert len(findings) == 4
     density = result["widths"]["1440"]["pairs"][0]["density"]
     assert density["ref"] == 12 and density["master"] == 8
     assert density["kinds"] == {"reference": ["control", "graphic", "rows", "text"],
@@ -234,7 +241,8 @@ def test_decorative_regions_skip_density_type_and_spacing():
 
 def test_small_regions_only_check_kinds():
     ref, master, manifest = density_caps(2, (), 1, ())
-    assert match.compare(ref, master, manifest)["passed"]
+    findings = match.compare(ref, master, manifest)["widths"]["1440"]["findings"]
+    assert [f for f in findings if "has no partner" not in f] == [], findings
     ref, master, manifest = density_caps(2, ("svg",), 1, ())
     assert not match.compare(ref, master, manifest)["passed"]
 
