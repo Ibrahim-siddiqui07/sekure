@@ -32,7 +32,7 @@ def _kind(el: dict) -> str | None:
     if min(w, h) <= RULE_THICK_PX and max(w, h) >= RULE_LONG_PX and (_painted(el["bg"]) or bordered):
         return "divider" if w >= h else "vertical rule"
     if max(w, h) <= DOT_PX and (_painted(el["bg"]) or bordered):
-        return "short rule" if min(w, h) <= RULE_THICK_PX else "dot or badge"
+        return "short rule" if min(w, h) <= RULE_THICK_PX and max(w, h) >= 4 * min(w, h) else "dot or badge"
     if bordered:
         return "bordered box"
     return None
@@ -106,16 +106,16 @@ def compare(name: str, ref: list[dict], master: list[dict], region: tuple[float,
     left_r = [i for i in range(len(ref)) if i not in {p[0] for p in matched}]
     left_m = [j for j in range(len(master)) if j not in {p[1] for p in matched}]
     findings = []
-    for i, j in _greedy([ref[i] for i in left_r], [master[j] for j in left_m], lambda a, b: True):
+    # what is left: same place but another size is "resized"; same size elsewhere is "moved"; the rest is
+    # missing or extra (a far item of another size is a different detail, not this one moved)
+    for i, j in _greedy([ref[i] for i in left_r], [master[j] for j in left_m], lambda a, b: any(_fits(a, b, tol))):
         a, b = ref[left_r[i]], master[left_m[j]]
-        near, same_size = _fits(a, b, tol)
-        if near:
+        if _fits(a, b, tol)[0]:
             findings.append(f"{name}: {a['kind']} is {b['w']}x{b['h']} px, reference {a['w']}x{a['h']} px "
                             f"(at x={a['x']}, y={a['y']})")
         else:
-            resized = "" if same_size else f", {b['w']}x{b['h']} px vs {a['w']}x{a['h']} px"
             findings.append(f"{name}: {a['kind']} moved {_moved(b['x'] - a['x'], b['y'] - a['y'])} "
-                            f"(reference x={a['x']}, y={a['y']}; master x={b['x']}, y={b['y']}{resized})")
+                            f"(reference x={a['x']}, y={a['y']}; master x={b['x']}, y={b['y']})")
         left_r[i] = left_m[j] = -1
     for i in left_r:
         if i >= 0:

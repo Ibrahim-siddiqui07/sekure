@@ -43,11 +43,13 @@ def test_items_are_classified_by_kind():
                         dict(SVG, x=24, y=120, w=120, h=80),                         # large media: not a detail
                         dict(x=300, y=120, w=20, h=20),                             # unpainted: nothing to see
                         dict(x=24, y=100, w=10, h=1, bg=[0, 0, 0, 1]),               # under 24 px: a short rule
+                        dict(x=300, y=200, w=2, h=2, bg=[0, 0, 0, 1]),               # 2x2: a dot, not a rule
                         dict(ICON)])                                                 # same box twice: one detail
     owner = {i: "card" for i in range(1, len(cap_["els"]))}
     kinds = [(it["kind"], it["x"], it["y"]) for it in inventory.items(cap_, owner, "card", 1)]
     assert kinds == [("icon", 24, 24), ("divider", 24, 84), ("control", 24, 196), ("dot or badge", 360, 24),
-                     ("vertical rule", 200, 100), ("bordered box", 24, 120), ("short rule", 24, 100)]
+                     ("vertical rule", 200, 100), ("bordered box", 24, 120), ("short rule", 24, 100),
+                     ("dot or badge", 300, 200)]
 
 
 def test_same_details_pass_and_copy_changes_do_not_matter():
@@ -152,3 +154,11 @@ def test_real_inventory_on_the_synthetic_card(tmp_path, real_ab):
     assert not [f for f in copy["findings"] if "missing" in f or "moved" in f or "extra" in f], copy["findings"]
     assert "card (e0): divider missing at x=24, y=84 (352x2 px in the reference)" in check(divider="")["findings"]
     assert "card (e0): icon moved 320 px right (reference x=24, y=24; master x=344, y=24)" in check(icon=344)["findings"]
+
+
+def test_a_far_item_of_another_size_is_missing_plus_extra_not_moved():
+    a = [{"kind": "dot or badge", "x": 10, "y": 150, "w": 24, "h": 24}]
+    b = [{"kind": "dot or badge", "x": 300, "y": 90, "w": 14, "h": 14}]
+    assert inventory.compare("p", a, b, (700, 300)) == [
+        "p: dot or badge missing at x=10, y=150 (24x24 px in the reference)",
+        "p: extra dot or badge at x=300, y=90 (not in the reference)"]
