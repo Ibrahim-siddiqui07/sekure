@@ -293,6 +293,21 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
   - **Other findings on the recaptured references** (not from the inventory or the border fix; no new style findings came from `bw`):
     - Pricing: 18 font findings per width (Inter in the master is 6.8–7.7% wider than the site's `inter`, stem +7%). The old reference had no text styles, so these are measured for the first time. The 12 px letter-spacing role finding is the known real one.
     - cal.com: the text-role weight findings from B are new by code. Stem values moved by a few points (for example +18% to +15%), which is site drift.
+  - **After the lead's decisions:**
+    - A box-shadow ring with zero offsets and blur, up to 2 px, counts as a border. Capture schema 5 records each element's box-shadow `bs` (x, y, blur, spread) and `bsc` (colour), taken from the first visible ring, else the first visible layer.
+    - A master control may pair with any reference element of the same box, whatever its tag.
+    - Controls, bordered boxes and badges that contain text compare height and position, not width, because their width follows placeholder copy.
+    - Painted, text-free boxes up to 48 px are `tile`s, with the icon tolerance (4 px).
+    - Each capture records a capture code (`CAPTURE_CODE`, now 3), and `check` warns when the reference predates a measurement fix: border width from any side (f73be5f) and box-shadow rings. The warning says "recapture recommended" and does not fail the check.
+    - On Pythons whose `html.parser` is quadratic on unclosed tags, the ui gates refuse HTML over 256 KB and the linearity test skips. Measured with uv's builds: 3.11.13, 3.12.11 and 3.13.5 are slow (50 s on 64 KB); 3.11.14, 3.12.12 and 3.13.6 are linear. The global Python floor is unchanged.
+    - **Proofs after the decisions**, with both references captured again with schema 5:
+      - Pricing: 1 finding per width, the real one: plan-2's reference pill is bordered and the master's is filled. The control-width finding is gone. One recapture returned a different variant of the page (280 elements, other boxes); the next one matched the manifest again.
+      - cal.com round 3: 40/49/46 at 1440/768/390, because ring-outlined boxes now count on the reference side.
+        - Size differs: 7 per width (for example, ring boxes 5–9 px shorter than the master's bordered ones).
+        - Moved: 10/11/14 (calendar dots and avatars).
+        - Missing: 13/14/11 (ring-outlined tabs and panels the master draws without an outline).
+        - Extra: 8/15/7.
+        - Likely false: 2/2/7, where the kind differs at the same place (the reference paints a 32 px tile around an icon, the master draws a 32 px svg).
   - **Good proofs**, after both references were captured again with the fix:
     - **Pricing:** 2 findings per width.
       - Real: plan-2's reference pill has a 1 px border; the master fills it instead.
