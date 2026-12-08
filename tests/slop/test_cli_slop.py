@@ -60,3 +60,18 @@ def test_slop_path_outside_root_is_usage_error(tmp_path, monkeypatch, capsys):
     root = make_repo(tmp_path, monkeypatch)
     assert cli.main(["slop", "--root", str(root), str(tmp_path)]) == 2
     assert "outside" in capsys.readouterr().err
+
+
+def test_diff_gate_cannot_pass_without_the_linter(tmp_path, monkeypatch, capsys):
+    """Review case `noruff`: with ruff missing, --diff --fail-under passed on code ruff would have failed."""
+    root = make_repo(tmp_path, monkeypatch, residue=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    import shutil
+    (tmp_path / "empty").mkdir()
+    (tmp_path / "empty" / "git").symlink_to(shutil.which("git") or "/usr/bin/git")
+    write(root, "a.py", "import os\nx = 1\n")
+    args = ["slop", "--root", str(root), "--diff", "HEAD", "--fail-under", "A"]
+    assert cli.main(args) == 2
+    assert "cannot gate: ruff not installed (run: sekure setup)" in capsys.readouterr().err
+    assert cli.main([*args, "--allow-unmeasured"]) == 0
+    assert cli.main(["slop", "--root", str(root), "--diff", "HEAD"]) == 0  # a plain report is not a gate

@@ -174,14 +174,25 @@ def cmd_slop(args: argparse.Namespace) -> int:
     if args.ratchet is not None:
         outcome = scan.ratchet(_root(args), args.paths, args.ratchet)
         print((report.ratchet_json if args.json else report.render_ratchet)(outcome, args.ratchet).rstrip("\n"))
-        return 1 if outcome.worse else 0
+        return 1 if outcome.worse else _gate_unmeasured(outcome.unmeasured, args.allow_unmeasured)
     result = scan.scan(_root(args), args.paths, base=args.diff)
     scope = "diff" if args.diff is not None else "repo"
     render = report.to_json if args.json else report.render_text
     print(render(result, scope=scope, base=args.diff).rstrip("\n"))
-    if args.fail_under and result.grade and result.grade > args.fail_under:
+    if not args.fail_under:
+        return 0  # a plain report is not a gate
+    if result.grade and result.grade > args.fail_under:
         return 1
-    return 0
+    return _gate_unmeasured(result.unmeasured, args.allow_unmeasured)
+
+
+def _gate_unmeasured(unmeasured: dict[str, str], allowed: bool) -> int:
+    """A gate must not pass on code its linter never saw: exit 2 unless --allow-unmeasured."""
+    if not unmeasured or allowed:
+        return 0
+    for reason in dict.fromkeys(unmeasured.values()):
+        print(f"cannot gate: {reason}", file=sys.stderr)
+    return 2
 
 
 def cmd_skills_list(args: argparse.Namespace) -> int:
@@ -270,6 +281,8 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--ratchet", metavar="BASE", help="exit 1 if any changed file has more findings than at BASE")
     slop.add_argument("--json", action="store_true")
     slop.add_argument("--fail-under", choices=list("ABCDE"), help="exit 1 when the grade is worse than this")
+    slop.add_argument("--allow-unmeasured", action="store_true",
+                      help="let --ratchet/--fail-under pass when a changed language's linter did not run (else exit 2)")
     _add_migrate(sub)
     _add_skills(sub)
     return parser

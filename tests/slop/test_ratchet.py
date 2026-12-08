@@ -128,8 +128,12 @@ def test_real_ruff_on_both_sides(tmp_path, monkeypatch):
 
 def test_cli_ratchet_exit_codes(repo, capsys):
     write(repo, "legacy.py", "x = 1\n" + RESIDUE)
-    assert cli.main(["slop", "--root", str(repo), "--ratchet", "HEAD"]) == 0
-    assert "no changed file got worse" in capsys.readouterr().out
+    assert cli.main(["slop", "--root", str(repo), "--ratchet", "HEAD"]) == 2  # ruff is missing: can't gate
+    captured = capsys.readouterr()
+    assert "no changed file got worse" in captured.out
+    assert "cannot gate: ruff not installed (run: sekure setup)" in captured.err
+    assert cli.main(["slop", "--root", str(repo), "--ratchet", "HEAD", "--allow-unmeasured"]) == 0
+    capsys.readouterr()
     write(repo, "new.py", RESIDUE)
     assert cli.main(["slop", "--root", str(repo), "--ratchet", "HEAD"]) == 1
     out = capsys.readouterr().out
@@ -199,3 +203,8 @@ def test_deleted_files_do_not_offset_findings_in_existing_files(repo):
     (repo / "legacy.py").unlink()
     write(repo, "clean.py", "y = 2\n" + RESIDUE)
     assert worse(scan.ratchet(repo, [], "HEAD")) == [("clean.py", "chat-residue", 0, 1)]
+
+
+def test_ratchet_reports_changed_languages_whose_linter_did_not_run(repo):
+    write(repo, "legacy.py", "x = 1\n")
+    assert scan.ratchet(repo, [], "HEAD").unmeasured == {"python": "ruff not installed (run: sekure setup)"}

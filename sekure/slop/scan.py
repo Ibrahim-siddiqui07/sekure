@@ -106,6 +106,18 @@ def _runs(root: Path, sources: dict[str, Source], corpus: dict[str, Source],
     return runs, lexed
 
 
+def _unmeasured(sources: dict[str, Source], runs: list[ToolRun]) -> dict[str, str]:
+    """Languages among `sources` whose structural linter did not run, with the reason."""
+    tools = {run.tool: run for run in runs}
+    found: dict[str, str] = {}
+    for lang, tool in STRUCTURAL.items():
+        if any(src.lang == lang for src in sources.values()):
+            run = tools.get(tool)
+            if run is None or not run.measured:
+                found[lang] = (run.error if run else None) or f"{tool} did not run"
+    return found
+
+
 def scan(root: Path, targets: list[str], base: str | None = None) -> Score:
     """Score the files under `targets` (default: the whole root). With `base`, only lines changed since it count."""
     started = time.monotonic()
@@ -124,15 +136,13 @@ def scan(root: Path, targets: list[str], base: str | None = None) -> Score:
 
     runs, lexed = _runs(root, sources, corpus, in_scope)
     lines = {path: sum(1 for line in lexed[path].code_lines if in_scope(path, line)) for path in sources}
-    tools = {run.tool: run for run in runs}
+    unmeasured = _unmeasured(sources, runs)
     languages: dict[str, Lang] = {}
-    for lang, tool in STRUCTURAL.items():
+    for lang in STRUCTURAL:
         paths = [path for path, src in sources.items() if src.lang == lang]
         if paths:
-            run = tools.get(tool)
-            ran = run is not None and run.measured
-            languages[lang] = Lang(sum(lines[p] for p in paths), len(paths), ran,
-                                   "" if ran else (run.error if run else f"{tool} did not run") or "")
+            languages[lang] = Lang(sum(lines[p] for p in paths), len(paths), lang not in unmeasured,
+                                   unmeasured.get(lang, ""))
     result = score(runs, sum(lines.values()), len(sources), languages, lambda path: sources[path].lang)
     result.elapsed_s = round(time.monotonic() - started, 2)
     return result
@@ -152,6 +162,7 @@ class Ratchet:
     worse: list[Worse] = field(default_factory=list)
     not_measured: dict[str, str] = field(default_factory=dict)
     skipped: dict[str, str] = field(default_factory=dict)  # changed files not compared: path -> why
+    unmeasured: dict[str, str] = field(default_factory=dict)  # changed language -> why its linter did not run
 
 
 def _counts(runs: list[ToolRun]) -> dict[tuple[str, str], int]:
@@ -240,4 +251,4 @@ def ratchet(root: Path, targets: list[str], base: str) -> Ratchet:
     not_measured = {run.tool: run.error for run in sorted(runs_now + runs_before, key=lambda r: r.tool)
                     if run.error is not None}
     return Ratchet(compared, sorted(worse, key=lambda w: (w.path, w.signal)), not_measured,
-                   dict(sorted(skipped.items())))
+                   dict(sorted(skipped.items())), _unmeasured(now, runs_now))

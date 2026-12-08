@@ -62,6 +62,11 @@ class Score:
     def kloc(self) -> float:
         return _kloc(self.graded_lines)
 
+    @property
+    def unmeasured(self) -> dict[str, str]:
+        """Scanned languages whose structural linter did not run, with the reason."""
+        return {name: lang.reason for name, lang in self.languages.items() if not lang.measured and lang.files}
+
 
 def _kloc(lines: int) -> float:
     return max(lines / 1000, KLOC_FLOOR)
