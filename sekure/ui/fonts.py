@@ -196,10 +196,10 @@ def fetch(family: str, dest: Path, opener: Opener | None = None) -> list[tuple[i
         raise FontError(f"{family} is not in the free font table")
     opener = opener or _open
     dest.mkdir(parents=True, exist_ok=True)
-    cached = sorted(dest.glob(f"{slug(family)}-*.*"))
+    own = re.compile(rf"{re.escape(slug(family))}-(\d{{3}})\.(woff2|woff|ttf|otf)")
+    cached = [(int(m.group(1)), p) for p in sorted(dest.iterdir()) if (m := own.fullmatch(p.name))]
     if cached:
-        return [(int(p.stem.rsplit("-", 1)[1]), p, FONT_MAGIC.get(p.read_bytes()[:4], "woff2")) for p in cached
-                if p.stem.rsplit("-", 1)[1].isdigit()]
+        return [(weight, p, FONT_MAGIC.get(p.read_bytes()[:4], "woff2")) for weight, p in cached]
     sheet = opener(CSS_API.format(family=family.replace(" ", "+")), FETCH_TIMEOUT, MAX_CSS_BYTES)
     faces = latin_faces(sheet.decode("utf-8", errors="replace"))
     if not faces:

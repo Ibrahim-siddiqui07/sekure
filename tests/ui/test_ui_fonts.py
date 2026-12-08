@@ -107,3 +107,12 @@ def test_font_face_css_uses_local_file_urls(tmp_path):
     text = fonts.font_face_css("Inter", [(400, path, "woff2")])
     assert text.startswith('@font-face { font-family: "Inter"; font-style: normal; font-weight: 400;')
     assert f'url("{path.resolve().as_uri()}") format("woff2")' in text
+
+
+def test_cache_never_mixes_families_that_share_a_prefix(tmp_path):
+    dest = tmp_path / "fonts"
+    fonts.fetch("Geist Mono", dest, opener=FakeFontServer())
+    faces = fonts.fetch("Geist", dest, opener=FakeFontServer())
+    assert sorted(p.name for _, p, _ in faces) == ["geist-400.woff2", "geist-700.woff2"]
+    again = fonts.fetch("Geist", dest, opener=FakeFontServer())
+    assert sorted(p.name for _, p, _ in again) == ["geist-400.woff2", "geist-700.woff2"]
