@@ -32,6 +32,7 @@ LABEL_MAX_DEPTH = 8
 MAX_LABELS = 90
 SCHEMA_VERSION = 1
 LIMIT = 1e6
+RADIUS_CLAMP = 9999.0     # Chrome reports "infinite" pill radii as 33554400px
 
 RUN_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
 FONT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 \-]{0,31}")
@@ -39,9 +40,9 @@ REF_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 FONT_WORDS = 3
 
 INT_KEYS = ("i", "p", "d", "v", "bi", "sh", "ds", "po", "cl", "t", "rp", "ff")
-NUM_KEYS = ("x", "y", "w", "h", "fs", "fw", "lh", "ls", "r", "op")
+NUM_KEYS = ("x", "y", "w", "h", "fs", "fw", "lh", "ls", "op")
 LIST_KEYS = {"c": 4, "bg": 4, "eb": 3, "pd": 4, "mg": 4, "gp": 2}
-ELEMENT_KEYS = frozenset(INT_KEYS + NUM_KEYS + tuple(LIST_KEYS))
+ELEMENT_KEYS = frozenset(INT_KEYS + NUM_KEYS + ("r",) + tuple(LIST_KEYS))
 COLOR_KEYS = ("c", "bg", "eb")
 
 CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
@@ -251,6 +252,7 @@ def _element(raw: object, count: int) -> dict:
         raise CaptureError("capture element has unexpected keys")
     out: dict = {key: _integer(raw[key]) for key in INT_KEYS}
     out.update({key: _number(raw[key]) for key in NUM_KEYS})
+    out["r"] = min(_number(raw["r"], 0, 1e12), RADIUS_CLAMP)
     for key, length in LIST_KEYS.items():
         out[key] = _color(raw[key], length) if key in COLOR_KEYS else _numbers(raw[key], length)
     if not 0 <= out["i"] < count or not -1 <= out["p"] < count:

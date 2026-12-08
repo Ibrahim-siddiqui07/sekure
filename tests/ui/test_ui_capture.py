@@ -37,6 +37,15 @@ def test_sanitize_rejects_non_schema_values(field, value):
         cap.sanitize(raw)
 
 
+def test_huge_radius_is_clamped_not_rejected():
+    raw = section()
+    raw["els"][3]["r"] = 33554400
+    assert cap.sanitize(raw)["els"][3]["r"] == cap.RADIUS_CLAMP
+    raw["els"][3]["r"] = -1
+    with pytest.raises(cap.CaptureError):
+        cap.sanitize(raw)
+
+
 def test_sanitize_rejects_extra_keys_anywhere():
     for mutate in (
         lambda r: r.update(text="Buy now"),
