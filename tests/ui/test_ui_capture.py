@@ -356,3 +356,44 @@ def test_sanitize_rejects_a_render_scale_out_of_range():
         raw = reply([element(0, -1, sc=bad)])
         with pytest.raises(cap.CaptureError):
             cap.sanitize(raw)
+
+
+def _capture_page(tmp_path, body: str, width: int = 800) -> list[dict]:
+    page = tmp_path / "p.html"
+    page.write_text(f'<!doctype html><body style="margin:0;background:#111"><section id="s">{body}</section></body>')
+    run = cap.capture(page.as_uri(), "#s", widths=(width,))
+    return json.loads((cap.run_dir(run) / "capture.json").read_text())["widths"][str(width)]["els"]
+
+
+def test_real_capture_records_border_sides_shadow_layers_pseudo_paint_and_text_boxes(tmp_path, real_ab):
+    """Schema 8: each border side, up to 3 shadow layers (edges first, with an inset flag), painted ::before and
+    ::after as their own elements right after their parent, and the tight box of each element's own text."""
+    els = _capture_page(tmp_path,
+        '<div style="width:300px;height:40px;border-bottom:1px solid rgb(0,0,255)"></div>'
+        '<div style="width:300px;height:40px;box-shadow:0 0 0 0 transparent,inset 0 1px 3px rgba(0,0,0,.5),'
+        'inset 0 0 0 1px rgba(255,255,255,.05),0 1px 0 0 rgba(255,255,255,.04)"></div>'
+        '<p style="position:relative;width:300px;height:22px;margin:0;font-size:12px;line-height:22px">ab</p>'
+        '<style>p::before{content:"";position:absolute;inset:0;background:rgba(255,255,255,.08)}'
+        'p::after{content:""} div.q::before{content:"";display:block;height:2px;background:#f00}</style>'
+        '<div class="q" style="width:300px;padding:4px"></div>')
+    side = els[1]["sd"]
+    assert [s[0] for s in side] == [0, 0, 1, 0] and side[2][1:] == [0, 0, 255, 1]
+    layers = els[2]["sl"]
+    assert [(l[:4], l[8]) for l in layers] == [([0, 0, 0, 1], 1), ([0, 1, 0, 0], 0), ([0, 1, 3, 0], 1)]
+    text, bar = els[3], els[4]
+    assert text["t"] == 1 and text["ps"] == 0 and 0 < text["tb"][2] < 40 and text["tb"][3] <= 22
+    assert (bar["ps"], bar["p"], bar["ap"], bar["t"]) == (1, 3, 0, 0)
+    assert [bar[k] for k in "xywh"] == [text[k] for k in "xywh"] and bar["bg"] == [255, 255, 255, 0.078]
+    assert not [e for e in els if e["ps"] == 2]   # an ::after without paint is not captured
+    q = [e for e in els if e["ps"] == 1 and e["p"] != 3][0]
+    assert (q["ap"], q["h"], q["w"], q["bg"]) == (1, 2, 300, [255, 0, 0, 1])
+    assert q["i"] == els[q["p"]]["i"] + 1 and q["d"] == els[q["p"]]["d"] + 1
+
+
+def test_sanitize_checks_the_schema_8_keys():
+    good = reply([element(0, -1)])
+    assert cap.sanitize(good)["els"][0]["sl"] == []
+    for over in ({"ps": 3}, {"ap": 2}, {"sd": [[0, 0, 0, 0, 0]] * 3}, {"sl": [[0] * 9] * 4}, {"sl": [[0] * 8]},
+                 {"sl": [[0, 1, 0, 0, 0, 0, 0, 0, 2]]}, {"tb": [0, 0, 1]}, {"sd": [[1, 0, 0, 0, 2]] * 4}):
+        with pytest.raises(cap.CaptureError):
+            cap.sanitize(reply([element(0, -1, **over)]))
