@@ -44,8 +44,8 @@ CAPTURE_FIXES = {2: "border width from any side (f73be5f)",
                  5: "text size as rendered under transforms and zoom (schema 7)"}
 MAX_STYLES = 48         # distinct (family, weight, style) text styles measured per capture
 LIMIT = 1e6
-RADIUS_CLAMP = 9999.0
-MAX_SCALE = 20.0          # rendered over laid-out width: transforms and CSS zoom     # Chrome reports "infinite" pill radii as 33554400px
+RADIUS_CLAMP = 9999.0     # Chrome reports "infinite" pill radii as 33554400px
+MAX_SCALE = 20.0          # rendered over laid-out width: transforms and CSS zoom
 
 RUN_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
 FONT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 \-]{0,31}")
