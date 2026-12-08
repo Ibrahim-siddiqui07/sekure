@@ -364,6 +364,7 @@ Tools: gitleaks (per edit), semgrep CE + bandit (single file), osv-scanner (depe
   - **Complexity is not comparable across languages.** Python uses ruff `C901` (cyclomatic) at 15 and TS/JS uses Biome `noExcessiveCognitiveComplexity` (cognitive) at 15. Same number, different metrics, so the Python and TS/JS grades are not directly comparable.
   - **Known limits (accepted after review):**
     - A duplicated block that grows stays one finding: `--ratchet` counts blocks, not duplicated lines, so copying more lines into an existing duplicate does not make the file worse.
+    - The `--diff`/`--ratchet` snapshot runs `git add -A` into a temp index, which runs any clean filter the repo configures (git-lfs, for example, may write under `.git/lfs`). git has no generic switch to turn filters off; fsmonitor and hooks are off.
     - `--diff` reports findings on changed lines only, so a change that causes a finding on an unchanged line (removing the last use of an import makes it unused) is missed. `--ratchet`, which compares whole-file counts, catches it; it is the gate.
   - **v1 limitation:** `C901`, `PLR0913` and cognitive complexity anchor on the function's first line, so in `--diff` mode an edit inside a function body does not surface them.
 
