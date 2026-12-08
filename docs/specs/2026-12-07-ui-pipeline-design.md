@@ -57,3 +57,8 @@ agent-browser 0.45.0:
 ## Open
 - **Motion matching:** v1 disables animations. Measured motion is deferred; the `/remix`-style "explain the effect" step covers it for now.
 - **Judge cost:** 5 rounds × 3 widths of images. Estimate it on the first real run before running live loops.
+
+## UI-1 as built
+Deviations from the plan, recorded as they happened:
+- **Socket path in tests.** agent-browser keeps its socket under `HOME`; the test `HOME` is a long temp path, past the ~104-byte Unix socket limit. Real-browser tests set `AGENT_BROWSER_SOCKET_DIR` to a short temp dir.
+- **Settle step.** `networkidle` is waited for at most 8 s and is not fatal (analytics and sockets never go idle). Animations are cut to zero duration and delay instead of `animation: none`, so fill-mode end states survive. Fixed and sticky elements outside the section are hidden, and the section is scrolled into view, before anything is measured.
