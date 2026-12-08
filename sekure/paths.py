@@ -23,6 +23,11 @@ def skills_dir() -> Path:
     return Path(os.environ.get("SEKURE_SKILLS_DIR") or plugin_root() / "skills")
 
 
+def bundled_library_dir() -> Path:
+    """Opt-in skills shipped with the plugin. They never load until `sekure skills enable` links them into a project."""
+    return plugin_root() / "library"
+
+
 def agents_dir() -> Path:
     return plugin_root() / "agents"
 

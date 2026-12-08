@@ -4,6 +4,15 @@ import pytest
 
 from sekure import library, paths
 
+REAL_BUNDLED = paths.bundled_library_dir
+
+
+@pytest.fixture(autouse=True)
+def no_bundled(tmp_path_factory, monkeypatch):
+    """Tests see only the skills they create, not the plugin's own opt-in library."""
+    empty = tmp_path_factory.mktemp("no-bundled")
+    monkeypatch.setattr(paths, "bundled_library_dir", lambda: empty)
+
 
 @pytest.fixture
 def lib():
@@ -148,3 +157,51 @@ def test_enable_git_file_without_git_refuses(lib, tmp_path, monkeypatch):
     with pytest.raises(library.LibraryError, match="git"):
         library.enable(root, "strix-a")
     assert not (root / ".claude" / "skills" / "strix-a").exists()
+
+
+@pytest.fixture
+def bundled(tmp_path, monkeypatch):
+    d = tmp_path / "plugin" / "library"
+    (d / "ui").mkdir(parents=True)
+    (d / "ui" / "SKILL.md").write_text("ui")
+    (d / "Bad Name").mkdir()
+    monkeypatch.setattr(paths, "bundled_library_dir", lambda: d)
+    return d
+
+
+def test_bundled_library_dir_is_in_the_plugin():
+    assert REAL_BUNDLED() == paths.plugin_root() / "library"
+    assert (REAL_BUNDLED() / "ui" / "SKILL.md").is_file()
+
+
+def test_list_includes_bundled(lib, bundled):
+    assert library.list_library() == ["strix-a", "strix-b", "ui"]
+
+
+def test_enable_bundled_goes_through_the_user_library(bundled, repo):
+    library.enable(repo, "ui")
+    staged = library.library_dir() / "ui"
+    assert staged.is_symlink() and os.readlink(staged) == str(bundled / "ui")
+    link = repo / ".claude" / "skills" / "ui"
+    assert os.readlink(link) == str(staged)
+    assert (link / "SKILL.md").read_text() == "ui"
+    library.disable(repo, "ui")
+    assert not os.path.lexists(link)
+    library.enable(repo, "ui")  # the staged link is reused
+    assert os.readlink(staged) == str(bundled / "ui")
+
+
+def test_user_library_copy_wins_over_bundled(lib, bundled, repo):
+    (lib / "ui").mkdir()
+    (lib / "ui" / "SKILL.md").write_text("mine")
+    library.enable(repo, "ui")
+    assert (repo / ".claude" / "skills" / "ui" / "SKILL.md").read_text() == "mine"
+
+
+def test_enable_bundled_refuses_symlinked_library_dir(bundled, repo, tmp_path):
+    library.library_dir().parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "elsewhere").mkdir()
+    library.library_dir().symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(library.LibraryError, match="symlink"):
+        library.enable(repo, "ui")
+    assert not any((tmp_path / "elsewhere").iterdir())
