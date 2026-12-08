@@ -320,6 +320,10 @@ Tools: gitleaks (per edit), semgrep CE + bandit (single file), osv-scanner (depe
 - **Calibration protocol:** benchmark percentiles in the style of Alves et al. 2010, expert-labelled files, and monotonicity and size-invariance tests.
 - **Semantic slop goes to the agent review step:** reinvented helpers, semantic duplication, wrong-layer logic.
 
+### Deferred ideas (2026-12-07)
+- **Starter prompts per skill (`sekure prompts`):** a few example prompts for each Sekure skill, in Sekure's own words. They follow the six patterns in Anthropic's prompt library (https://code.claude.com/docs/en/prompt-library): state the outcome, give a way to check the work, point at a reference, name a measurable target, attach the artifact, say how to answer. Shown on demand and at onboarding; zero always-on cost. Never copy the library's cards verbatim.
+- **Prompt nudge (Phase 5):** when a request names no check or target, the routing hint adds one line saying how Sekure will measure the result. Needs a held-out eval for noise first.
+
 ### Phase 5: 4by1
 - **Seats:** Critic, Advocate and Independent are forked and blind to each other. The Judge (Opus) checks their claims against code and tests and returns a verdict with a confidence level.
 - **Hook-enforceable triggers:** irreversible commands, edits in critical paths, dependency or architecture-file changes.
