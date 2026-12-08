@@ -46,6 +46,7 @@ def test_capture_tokens_check_end_to_end(fake, tmp_path, capsys):
     out = capsys.readouterr().out
     run = run_id_from(out)
     assert "1440px: section 1440x520, 6 elements, 0 unstable, flake [0.0, 0.0]%" in out
+    assert "at 1440, 768, 390px" in out and out.index("  768px:") < out.index("  390px:")
     assert f"next: sekure ui tokens {run}" in out
     folder = make_master(tmp_path)
     assert cli.main(["ui", "tokens", run, "--out", str(folder)]) == 0

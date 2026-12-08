@@ -70,3 +70,18 @@ Deviations from the plan, recorded as they happened:
 - **Structural score additions.** Boxes are normalised by each side's own section box. Two checks were added to the plan's list: the section height itself (same 5% limit as sizes) and spacing rhythm, where every padding or gap value that recurs (at least twice) needs a partner within 15% or 2 px. Elements hidden in the reference must be hidden in the master too. The 0-100 score gives each metric `1 - delta / (2 × limit)` (0.5 at the limit), with binary checks as 0 or 1, averaged; it is context only.
 - **CLI shape.** Added `sekure ui roots <url>`, and `capture --run` to reuse its run. In the master, the section root is the element with `data-ref="root"`; without it `check` exits 2. `check` reads `manifest.json` next to the master unless `--manifest` is given; with no manifest it still checks section height, type and spacing, and says so. The master is sampled once per width (a local static file), not three times. Each `check` is a numbered round under `sekure_home()/ui/<run>/rounds/NN/` with `report.json`. The side-by-side images are made by rendering a small local HTML page (reference left, master right) at 1000 px and screenshotting it, so no image library is needed.
 - **Opt-in packaging.** The skill lives in the plugin's `library/ui/`, outside `skills/`, so it is never in the always-on catalog or budget. `sekure skills list` shows bundled skills, and `enable` first links the bundled folder into `~/.sekure/library/skills/`, then links the project to that, so `disable` keeps working unchanged. `tests/test_content.py` holds library skills to the same contract and keeps their triggers unique across both sets.
+- **Radius clamp.** Chrome reports "infinite" pill radii as 33554400px. The sanitizer clamps radii to 9999px instead of rejecting the capture; this was found on the first real page.
+
+### Proof run (2026-12-08 UTC)
+- **Reference:** cal.com, found through the Saaspo gallery. The section is the "one calendar" feature grid, picked from `sekure ui roots` (r13: `body > :nth-child(9) > :nth-child(1) > :nth-child(5)`). It is 1320×1566 at 1440 px, with 228 elements and 0.03% flake.
+- **Rounds:**
+  - 1 (88/100, fail): all gates passed and every box was within its limit. The type and spacing findings came from the panel illustrations (11–13 px text; 2, 4 and 28 px spacing), and the empty panels had 0 columns where the reference has 1.
+  - 2 (98, pass): added placeholder widgets in the panels.
+  - 3 (fail): the judge saw a 2-line versus 3-line heading at 390 px that the numbers had passed. Capping the heading's width then broke the size check (12.3%).
+  - 4 (99, pass): capped the heading's lines instead of its box.
+- Each round took about 7 s, the capture 12 s and roots 10 s. Six images were viewed in all.
+- **Threshold notes:**
+  - Normalising y by the section height hid a whole extra heading line at 390 px (1.4% of a 2622 px section). Size and position also need an absolute px floor, for example 16 px.
+  - Section-wide type and spacing scales are dominated by illustration internals. Score them only inside the paired regions, or let the manifest exclude decorative regions.
+  - `COLOR_MERGE = 20` merged the panel colour (#181818) into the card colour (#1c1c1c), which is wrong for dark UIs. Use a perceptual ΔE, or a smaller merge distance for dark colours.
+  - Column counts need `cl = 0` on one side treated as "not a container", not as a mismatch.

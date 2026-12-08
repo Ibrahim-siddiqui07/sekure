@@ -219,8 +219,9 @@ def cmd_ui_capture(args: argparse.Namespace) -> int:
     uib.require_tool()
     run_id = uic.capture(args.url, args.selector, run_id=args.run)
     data = uic.load_capture(run_id)
-    print(f"run {run_id}: captured {args.selector or 'body'} at {', '.join(data['widths'])}px")
-    for width, cap in data["widths"].items():
+    widths = sorted(data["widths"], key=int, reverse=True)
+    print(f"run {run_id}: captured {args.selector or 'body'} at {', '.join(widths)}px")
+    for width, cap in ((w, data["widths"][w]) for w in widths):
         unstable = sum(el["u"] for el in cap["els"])
         cut = f" (cut at {len(cap['els'])} of {cap['total']})" if cap["total"] > len(cap["els"]) else ""
         print(f"  {width}px: section {cap['root']['w']:.0f}x{cap['root']['h']:.0f}, {len(cap['els'])} elements{cut}, "
