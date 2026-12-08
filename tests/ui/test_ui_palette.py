@@ -19,16 +19,15 @@ def test_buckets_merge_into_a_palette_by_area():
     out = palette.merge(buckets, 3)
     assert [c["hex"] for c in out] == ["#c8783c", "#141414", "#5a8cdc"] and out[0]["share"] == 0.8
     assert len(out) == 3 and abs(sum(c["share"] for c in out) - 1.0) < 1e-6
+    # shares are of the whole crop, not of the buckets returned (a photo has many more than 32)
+    assert palette.merge(buckets, 1, total=200)[0]["share"] == 0.4
 
 
 def test_reply_is_sanitised():
-    with pytest.raises(palette.PaletteError):
-        palette.sanitize([[[300, 0, 0, 1]]], 1)
-    with pytest.raises(palette.PaletteError):
-        palette.sanitize([[["x", 0, 0, 1]]], 1)
-    with pytest.raises(palette.PaletteError):
-        palette.sanitize([], 1)
-    assert palette.sanitize([[[1, 2, 3, 4]]], 1) == [[[1.0, 2.0, 3.0, 4.0]]]
+    for bad in ([[1, [[300, 0, 0, 1]]]], [[1, [["x", 0, 0, 1]]]], [], [[[1, 2, 3, 4]]], [[-1, []]], [[1, [[1, 2, 3, 4]]]]):
+        with pytest.raises(palette.PaletteError):
+            palette.sanitize(bad, 1)
+    assert palette.sanitize([[9, [[1, 2, 3, 4]]]], 1) == [(9.0, [[1.0, 2.0, 3.0, 4.0]])]
 
 
 def media_caps(master_bg):
@@ -87,11 +86,12 @@ def test_real_palette_and_pixel(tmp_path, real_ab):
         session.open(page.as_uri())
         session.viewport(400, 300)
         shot = session.screenshot(tmp_path / "s.png", selector="#s")
-        buckets = palette.read(session, tmp_path, [("ref", (0, 0, 200, 100)), ("ref", (10, 10, 1, 1))],
-                               {"ref": (shot, 200)})
-    colours = palette.merge(buckets[0], 2)
+        crops = palette.read(session, tmp_path, [("ref", (0, 0, 200, 100)), ("ref", (10, 10, 1, 1))],
+                             {"ref": (shot, 200)})
+    total, buckets = crops[0]
+    colours = palette.merge(buckets, 2, total)
     assert {c["hex"] for c in colours} == {"#c87a3c", "#2a3c8c"} and colours[0]["share"] == pytest.approx(0.5, abs=0.02)
-    assert palette.merge(buckets[1], 1)[0]["hex"] == "#c87a3c"
+    assert palette.merge(crops[1][1], 1, crops[1][0])[0]["hex"] == "#c87a3c"
 
 
 def test_cli_pick(fake, tmp_path, monkeypatch, capsys):
@@ -107,3 +107,21 @@ def test_cli_pick(fake, tmp_path, monkeypatch, capsys):
     assert "#c8783c  60%" in capsys.readouterr().out
     assert cli.main(["ui", "pick", run]) == 2
     assert cli.main(["ui", "pick", run, "--at", "9999,1"]) == 2
+
+
+def test_media_crops_are_cut_to_their_frame(fake, tmp_path):
+    """An avatar photo larger than its 24 px round frame: the crop and the placeholder are the frame's size."""
+    ref = cap.sanitize(reply([element(0, -1, w=800, h=400), element(1, 0, x=100, y=50, w=300, h=300),
+                              element(2, 1, d=2, x=120, y=70, w=24, h=24, r=9999),
+                              element(3, 2, d=3, x=100, y=60, w=106, h=70, k=4, rp=1)], width=800, height=400))
+    master = cap.sanitize(reply([element(0, -1, w=800, h=400), element(1, 0, x=100, y=50, w=300, h=300),
+                                 element(2, 1, d=2, x=120, y=70, w=24, h=24, r=9999, bg=[90, 60, 40, 1])],
+                                width=800, height=400, refs={"root": 0, "card-2": 1}), with_refs=True)
+    for name in ("r.png", "m.png"):
+        (tmp_path / name).write_bytes(b"\x89PNG fake")
+    fake.env("FAKE_AB_PALETTE", '[[[90, 60, 40, 500], [20, 20, 20, 76]], [[90, 60, 40, 500], [20, 20, 20, 76]]]')
+    regions = match.load_manifest({"regions": [{"ref": "e1", "id": "card-2"}]})
+    with uib.Session() as session:
+        found, record = palette.media(session, tmp_path, "800", tmp_path / "r.png", tmp_path / "m.png", ref, master,
+                                      regions)
+    assert found == [] and record[0]["where"] == "media 24x24 at 20,20"

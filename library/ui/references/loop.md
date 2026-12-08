@@ -48,12 +48,12 @@ Density is measured, so a box with a few chips fails. Rebuild each widget as the
 | Reference shows | Build | Never |
 |---|---|---|
 | slot or time picker | a row of slot buttons (`<button>`), one selected | its real times or dates |
-| avatar row or list of people | initials in circles, or generated SVG shapes, plus placeholder names ("Person A") | photos or their names |
+| avatar row or list of people | initials in circles, or generated SVG shapes, filled with each photo's main colours, plus placeholder names ("Person A") | photos or their names |
 | code block | a `<pre><code>` with your own neutral snippet (`const value = load();`) | their code or package names |
-| calendar | a 7-column grid of day cells with one selected | their month or dates |
+| calendar | a 7-column grid of day cells with the same pattern: the month starting on the same weekday, the same cells selected or highlighted, day numbers in sequence | their events, names or times |
 | form or dropdown | a labelled `<input>` or `<select>` with placeholder options | their questions or options |
 | notification or step list | stacked rows with an svg icon, a label and a status pill | their wording |
-| photo or video | a gradient or simple shapes, with an svg control bar if they have one | the image |
+| photo or video | a gradient or simple shapes in the photo's main colours (`sekure ui pick <run> --region <id>`), with an svg control bar if they have one | the image |
 
 - Match the widget's size, its count of rows and items, and its hierarchy, so its density and boxes line up.
 - Draw icons as small inline svgs (a circle, a check, a chevron). Never trace the reference's icons.
@@ -75,11 +75,13 @@ Density is measured, so a box with a few chips fails. Rebuild each widget as the
     - advance width within 2%;
     - stem width within 6%.
 
-    Inside each region, text is also paired by role: by size, then in reading order. Weight and letter-spacing are compared one to one, or as sets when the copy has a different number of lines. One label one weight too heavy fails.
+    The dominant style per size catches a wrong font; the per-element check below catches one wrong label.
 
     A finding says "heavier" or "lighter" and by how much. Ink density is printed as a diagnostic and never gates. Fix it with the master's weight or the font (re-run `tokens`), never by faking weight;
   - **font-unavailable**: no font in the table meets the stem and advance limits, so `check` names the closest font and its gap. Fix it with `sekure ui tokens <run> --font <family>` or with the brand's own licensed files. Only if the user agrees, pass `--accept-font-gap`: stem and advance findings on text in that font then become notes, and the report records that the gap was accepted. Never accept it on your own;
-  - **region style**: background and text colour (ΔE ≤ 3), border width and colour, radius (1 px), shadow on both or neither, opacity, and icon size (1 px);
+  - **per element** (UI-2.5): inside each region (nested regions are checked on their own), every text pairs with the reference text whose centre is nearest, at a font size within 15%, each used once. Each pair must match its colour as seen (ΔE ≤ 3), weight, size (0.5 px) and letter-spacing (0.01em); a text without a partner is a finding. Painted boxes pair the same way by box (within 25%) and must match their background and border colour (ΔE ≤ 3); a large painted box without a partner is a finding (small ones, outlines and controls are the inventory's). Font smoothing (`-webkit-font-smoothing`) is compared once per region: grayscale antialiasing draws light-on-dark text about a quarter thinner;
+  - **media colours**: each photo, video or avatar of the reference (cut to its frame) is read as a palette from the screenshot. Its main colours (top 3 covering 10% or more) each need a colour within ΔE 10 in the master's placeholder at the same place and size. No pixels are copied, only the colours;
+  - **region style**: the region's own background (ΔE ≤ 3), border width and colour, radius (1 px), shadow on both or neither, opacity, and icon size (1 px);
   - **region similarity**: blurred grayscale SSIM of each region crop, which must be at least 0.70. This catches a wrong layout inside a region, such as blocks moved or a widget of a different shape. Small details are below its resolution, so the **detail inventory** checks them from the capture. Every divider, short rule, icon (up to 48 px), dot or badge (up to 24 px), bordered box and control in a reference region needs a partner of the same kind in the master, within max(8 px, 3% of the region) and 2 px in size (4 px for icons). Otherwise you get a finding such as `divider missing at x=24, y=84` or `icon moved 14 px right`. A box-shadow ring of up to 2 px counts as a border, and a 25–48 px painted box without text is a tile. Controls and pills with text are compared by height and position, not width. If `check` warns that the reference predates a measurement fix, capture it again. Text-only and mostly-photo regions are reported but not gated.
 - The 0–100 score is context only; pass/fail is the gate.
 
@@ -97,7 +99,7 @@ When you need an exact number, ask for it instead of guessing from a screenshot:
 - `sekure ui inspect <run> --region <id> [--at x,y] [--width W]`: every element of the region, reference and master paired by position, with colour, border, radius, opacity, shadow, font, size, weight, line height and letter-spacing, and the differences as CSS.
 - `sekure ui pick <run> --at x,y`: the reference screenshot's colour at that point (section pixels). `--region <id> --palette N` lists a region's N main colours by area, for photos, gradients and illustrations.
 
-Stop when every gate and every width passes, or after round 5. Round 5 prints "round limit reached".
+Stop when every gate and every width passes, or at the round limit: 5 rounds, or 8 when the reference section has more than 150 elements. The last round prints "round limit reached".
 
 ## 8. Report
 - the reference URL and selector, and the run id;

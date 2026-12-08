@@ -83,7 +83,8 @@ def test_size_limits_are_2px_and_4px_for_icons():
     out = findings(FULL, [ICON, dict(DIVIDER, w=357), BUTTON, DOT])
     assert out == ["card (e1): divider is 357x2 px, reference 352x2 px (at x=24, y=84)"]
     out = findings(FULL, [ICON, dict(DIVIDER, h=5), BUTTON, DOT])   # over 2 px thick is a bar, not a rule
-    assert out == ["card (e1): divider missing at x=24, y=84 (352x2 px in the reference)"]
+    assert out == ["card (e1): box 352x5 at 24,84 has no partner in the reference (painted boxes pair by position "
+                   "and box within 25%)", "card (e1): divider missing at x=24, y=84 (352x2 px in the reference)"]
 
 
 def test_extra_master_detail_is_a_finding():

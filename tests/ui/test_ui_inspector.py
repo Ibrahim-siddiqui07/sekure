@@ -93,10 +93,74 @@ def test_painted_boxes_compare_background_and_border_colour():
     assert (bg["have"], bg["want"]) == ("#193c8c", "#28282c") and bg["el"] == "box 296x120 at 12,240"
 
 
+def test_font_smoothing_is_one_diff_per_region_aimed_at_the_root():
+    out = diffs([dict(t, sm=1) for t in REF], REF)
+    (d,) = out["diffs"]
+    assert (d["prop"], d["have"], d["want"]) == ("-webkit-font-smoothing", "auto", "antialiased")
+    assert d["el"] == "5 of 5 texts" and d["selector"] == '[data-ref="root"]'
+    assert d["css"] == ('[data-ref="root"] { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale '
+                        '/* want antialiased, have auto */ }')
+
+
 def test_unpaired_texts_are_diffs_on_both_sides():
     out = diffs(REF, REF[:4])
     assert [(d["prop"], d["have"]) for d in out["diffs"]] == [("text", "missing")]
     assert out["diffs"][0]["el"] == "text 16px/400 at 24,140"
+
+
+def test_visually_hidden_text_is_not_paired():
+    out = diffs(REF + [dict(BODY, w=1, h=1, c=WHITE)], REF)
+    assert out["diffs"] == []
+
+
+def test_nested_regions_are_left_to_their_own_check():
+    ref, master = plan(REF), plan([dict(MONTHLY, c=WHITE)] + REF[1:], refs=True)
+    # the toggle label belongs to a nested region "toggle": the plan's own check must skip it
+    r_owner = {el["i"]: "plan-2" for el in ref["els"][1:]} | {ref["els"][2]["i"]: "toggle"}
+    m_owner = {el["i"]: "plan-2" for el in master["els"][1:]} | {master["els"][2]["i"]: "toggle"}
+    out = inspector.region_diffs("plan-2", ref, 1, master, 1, owners=(r_owner, m_owner))
+    assert out["diffs"] == [] and len(out["pairs"]) == 4
+
+
+CARD = dict(x=12, y=240, w=296, h=120, bg=[40, 40, 44, 1], eb=[40, 40, 44])
+WRAP = dict(x=12, y=240, w=296, h=120)
+
+
+def test_an_unpainted_wrapper_does_not_steal_the_painted_card():
+    out = diffs(REF, REF, [WRAP, dict(CARD, p=2)], [WRAP, dict(CARD, p=2)])
+    assert out["diffs"] == []
+    out = diffs(REF, REF, [WRAP, dict(CARD, p=2)], [WRAP, dict(CARD, p=2, bg=[25, 60, 140, 1], eb=[25, 60, 140])])
+    assert [(d["prop"], d["have"]) for d in out["diffs"]] == [("background-color", "#193c8c")]
+
+
+def test_a_card_the_master_forgot_to_paint_is_a_background_diff():
+    out = diffs(REF, REF, [CARD], [WRAP])
+    assert [(d["prop"], d["have"], d["want"]) for d in out["diffs"]] == [("background-color", "#1e1e1e", "#28282c")]
+
+
+def test_painted_boxes_without_a_partner_are_missing_or_extra():
+    big = dict(x=12, y=240, w=296, h=120, bg=[40, 40, 44, 1], eb=[40, 40, 44])
+    out = diffs(REF, REF, [big], [])
+    assert [(d["prop"], d["have"], d["el"]) for d in out["diffs"]] == [("box", "missing", "box 296x120 at 12,240")]
+    out = diffs(REF, REF, [], [big])
+    assert [(d["prop"], d["have"]) for d in out["diffs"]] == [("box", "extra")]
+
+
+def calendar(selected: int) -> list[dict]:
+    """Two weeks of 24x24 day cells; one is highlighted."""
+    cells = []
+    for k in range(14):
+        on = k == selected
+        colour = [229, 231, 235, 1] if on else [48, 48, 48, 1]
+        cells.append(dict(x=20 + 26 * (k % 7), y=240 + 26 * (k // 7), w=24, h=24, r=8, bg=colour, eb=colour[:3]))
+    return cells
+
+
+def test_calendar_pattern_highlight_one_column_off_fails():
+    assert diffs(REF, REF, calendar(9), calendar(9))["diffs"] == []
+    out = diffs(REF, REF, calendar(9), calendar(10))
+    assert sorted((d["el"], d["have"], d["want"]) for d in out["diffs"]) == [
+        ("box 24x24 at 72,266", "#303030", "#e5e7eb"), ("box 24x24 at 98,266", "#e5e7eb", "#303030")]
 
 
 def test_inspect_and_fixlist_read_the_latest_round(tmp_path, monkeypatch):

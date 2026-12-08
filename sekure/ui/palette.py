@@ -44,8 +44,8 @@ PALETTE_JS = r"""/* __SEKURE_PALETTE__ __COUNT__ */
       let b = acc.get(key); if (!b) { b = [0, 0, 0, 0]; acc.set(key, b); }
       b[0] += d[k]; b[1] += d[k + 1]; b[2] += d[k + 2]; b[3]++;
     }
-    return [...acc.values()].sort((a, b) => b[3] - a[3]).slice(0, args.max)
-      .map(b => [Math.round(b[0] / b[3]), Math.round(b[1] / b[3]), Math.round(b[2] / b[3]), b[3]]);
+    return [cw * ch, [...acc.values()].sort((a, b) => b[3] - a[3]).slice(0, args.max)
+      .map(b => [Math.round(b[0] / b[3]), Math.round(b[1] / b[3]), Math.round(b[2] / b[3]), b[3]])];
   });
 })(__ARGS__)"""
 
@@ -58,11 +58,16 @@ def _hex(rgb) -> str:
     return "#" + "".join(f"{int(round(v)):02x}" for v in rgb[:3])
 
 
-def sanitize(raw: object, count: int) -> list[list[list[float]]]:
+def sanitize(raw: object, count: int) -> list[tuple[float, list[list[float]]]]:
+    """[(pixels in the crop, [[r, g, b, pixels], ...]), ...]"""
     if not isinstance(raw, list) or len(raw) != count:
         raise PaletteError("palette reply has the wrong shape")
     out = []
-    for crop in raw:
+    for item in raw:
+        if not isinstance(item, list) or len(item) != 2 or isinstance(item[0], bool) \
+                or not isinstance(item[0], (int, float)) or not math.isfinite(item[0]) or item[0] < 0:
+            raise PaletteError("palette reply has the wrong shape")
+        total, crop = float(item[0]), item[1]
         if not isinstance(crop, list) or len(crop) > MAX_BUCKETS:
             raise PaletteError("palette reply has the wrong shape")
         buckets = []
@@ -73,13 +78,16 @@ def sanitize(raw: object, count: int) -> list[list[list[float]]]:
             if not all(0 <= v <= 255 for v in b[:3]) or b[3] < 0:
                 raise PaletteError("palette value out of range")
             buckets.append([float(v) for v in b])
-        out.append(buckets)
+        if sum(b[3] for b in buckets) > total + 0.5:
+            raise PaletteError("palette buckets add up to more than the crop")
+        out.append((total, buckets))
     return out
 
 
-def merge(buckets: list[list[float]], count: int) -> list[dict]:
-    """The `count` main colours by area: buckets within ΔE 6 join the larger one (which keeps its colour)."""
-    total = sum(b[3] for b in buckets) or 1.0
+def merge(buckets: list[list[float]], count: int, total: float | None = None) -> list[dict]:
+    """The `count` main colours by area: buckets within ΔE 6 join the larger one (which keeps its colour). Shares
+    are of `total` pixels (the whole crop), else of the buckets given."""
+    total = total or sum(b[3] for b in buckets) or 1.0
     groups: list[list] = []
     for b in sorted(buckets, key=lambda b: (-b[3], b[:3])):
         for group in groups:
@@ -94,7 +102,7 @@ def merge(buckets: list[list[float]], count: int) -> list[dict]:
 
 
 def read(session: Session, out_dir: Path, crops: list[tuple[str, tuple]], images: dict[str, tuple[Path, float]]
-         ) -> list[list[list[float]]]:
+         ) -> list[tuple[float, list[list[float]]]]:
     """Colour buckets for each (image id, (x, y, w, h) in CSS px of that capture's root)."""
     crops = crops[:MAX_CROPS]
     page = out_dir / "palette.html"
@@ -110,9 +118,23 @@ def read(session: Session, out_dir: Path, crops: list[tuple[str, tuple]], images
 
 # --- the media colour check --------------------------------------------------------------------------------------
 
+def visible_box(cap_: dict, el: dict) -> dict:
+    """The element's box cut to its ancestors' boxes: an avatar photo larger than its round frame shows only the
+    frame's part (overflow is not captured, so every ancestor is taken to clip)."""
+    x0, y0, x1, y1 = el["x"], el["y"], el["x"] + el["w"], el["y"] + el["h"]
+    parent = el["p"]
+    while 0 <= parent < len(cap_["els"]):
+        a = cap_["els"][parent]
+        x0, y0 = max(x0, a["x"]), max(y0, a["y"])
+        x1, y1 = min(x1, a["x"] + a["w"]), min(y1, a["y"] + a["h"])
+        parent = a["p"]
+    return {**el, "x": x0, "y": y0, "w": max(0.0, x1 - x0), "h": max(0.0, y1 - y0)}
+
+
 def _media(cap_: dict, owner: dict[int, str], ident: str) -> list[dict]:
-    return [el for el in cap_["els"] if owner.get(el["i"]) == ident and el["v"] and (el["k"] == 4 or el.get("bi"))
-            and min(el["w"], el["h"]) >= MEDIA_MIN_PX]
+    found = [visible_box(cap_, el) for el in cap_["els"]
+             if owner.get(el["i"]) == ident and el["v"] and (el["k"] == 4 or el.get("bi"))]
+    return [el for el in found if min(el["w"], el["h"]) >= MEDIA_MIN_PX]
 
 
 def _placeholder(el: dict, r_region: dict, master: dict, m_owner: dict[int, str], ident: str,
@@ -162,8 +184,9 @@ def media(session: Session, out_dir: Path, width: str, ref_shot: Path, master_sh
                                              "master": (master_shot, master["root"]["w"])})
     record = []
     for k, (ident, where, _, _) in enumerate(jobs):
-        want = [c for c in merge(buckets[2 * k], MEDIA_TOP) if c["share"] >= MEDIA_MIN_SHARE]
-        have = [c for c in merge(buckets[2 * k + 1], MAX_BUCKETS) if c["share"] >= MASTER_MIN_SHARE]
+        want = [c for c in merge(buckets[2 * k][1], MEDIA_TOP, buckets[2 * k][0]) if c["share"] >= MEDIA_MIN_SHARE]
+        have = [c for c in merge(buckets[2 * k + 1][1], MAX_BUCKETS, buckets[2 * k + 1][0])
+                if c["share"] >= MASTER_MIN_SHARE]
         record.append({"region": ident, "where": where, "reference": want, "master": have[:MEDIA_TOP]})
         for colour in want:
             nearest = min(have, key=lambda c: delta_e(tuple(c["rgb"]), tuple(colour["rgb"])), default=None)
@@ -196,9 +219,9 @@ def pick(run_id: str, at: tuple[float, float] | None = None, width: str | None =
             raise cap.CaptureError(f"point {at} is outside the {root['w']:g}x{root['h']:g} section")
         box = (at[0], at[1], 1, 1)
     with session_factory() as session:
-        buckets = read(session, cap.run_dir(run_id), [("ref", box)], {"ref": (shot, root["w"])})[0]
+        total, buckets = read(session, cap.run_dir(run_id), [("ref", box)], {"ref": (shot, root["w"])})[0]
     if region is not None:
-        return {"width": width, "region": region, "palette": merge(buckets, max(1, min(count, 12)))}
+        return {"width": width, "region": region, "palette": merge(buckets, max(1, min(count, 12)), total)}
     colour = merge(buckets, 1)[0]
     return {"width": width, "at": [at[0], at[1]], "hex": colour["hex"], "rgb": colour["rgb"]}
 

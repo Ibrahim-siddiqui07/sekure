@@ -17,7 +17,6 @@ BORDER_PX = 0.5
 RADIUS_PX = 1.0
 OPACITY_DELTA = 0.05
 ICON_PX = 1.0
-MAX_ROLE_FINDINGS = 4      # ...and at most this many role findings per region, then a count
 MAX_TYPE_SIZES = 3         # thickness is compared for the reference's three largest text sizes (by area) per region
 SIZE_MATCH = 0.10          # a master text size pairs with a reference size within 10%
 
@@ -136,16 +135,6 @@ def _over(color: list[float], under: list[float]) -> list[float]:
     return [color[k] * alpha + under[k] * (1 - alpha) for k in range(3)]
 
 
-def _text_colour(cap: dict, index: int) -> list[float] | None:
-    area: dict[tuple, float] = {}
-    for el in _text(cap, index):
-        key = tuple(round(v) for v in _over(el["c"], el["eb"]))
-        area[key] = area.get(key, 0.0) + el["w"] * el["h"]
-    if not area:
-        return None
-    return list(min(area, key=lambda k: (-area[k], k)))
-
-
 def _icon(cap: dict, index: int) -> tuple[float, float] | None:
     sizes = Counter((round(el["w"]), round(el["h"])) for el in _region(cap, index) if el.get("k") == 3)
     if not sizes:
@@ -162,13 +151,10 @@ def _colour_finding(name: str, what: str, m: list[float], r: list[float]) -> str
 
 def style(name: str, ref: dict, r_index: int, master: dict, m_index: int,
           decorative: bool = False) -> tuple[dict, list, list]:
-    """Background, text colour, border, radius, shadow, opacity and icon size of a paired region."""
+    """Background, border, radius, shadow, opacity and icon size of a paired region (text colour is per text, in
+    the inspector)."""
     r, m = ref["els"][r_index], master["els"][m_index]
     found: list[str | None] = [_colour_finding(name, "background", m["eb"], r["eb"])]
-    if not decorative:
-        r_text, m_text = _text_colour(ref, r_index), _text_colour(master, m_index)
-        if r_text and m_text:
-            found.append(_colour_finding(name, "text colour", m_text, r_text))
     r_bw, m_bw = r.get("bw", 0), m.get("bw", 0)
     if abs(m_bw - r_bw) > BORDER_PX:
         found.append(f"{name}: border {m_bw:g}px vs reference {r_bw:g}px")
@@ -186,7 +172,7 @@ def style(name: str, ref: dict, r_index: int, master: dict, m_index: int,
             found.append(f"{name}: icons {m_icon[0]:g}x{m_icon[1]:g}px vs reference {r_icon[0]:g}x{r_icon[1]:g}px "
                          f"(limit {ICON_PX:g}px)")
     findings = [f for f in found if f]
-    checks = 7 if not decorative else 5
+    checks = 6 if not decorative else 5
     return {"passed": not findings, "failed": len(findings)}, findings, [1.0 - len(findings) / checks]
 
 
@@ -202,64 +188,3 @@ def owners(cap: dict, refs: dict[str, int]) -> dict[int, str]:
             owner[k] = ident
             k += 1
     return owner
-
-
-def region_texts(cap: dict, owner: dict[int, str], ident: str) -> list[dict]:
-    return [el for el in cap["els"] if owner.get(el["i"]) == ident and el["v"] and el["t"]]
-
-
-def _size_groups(texts: list[dict]) -> list[tuple[float, list[dict]]]:
-    """Text elements grouped by font size (within SIZE_MATCH), largest first; each group in DOM order."""
-    groups: list[tuple[float, list[dict]]] = []
-    for el in sorted(texts, key=lambda e: (-e["fs"], e["i"])):
-        for size, members in groups:
-            if abs(el["fs"] - size) <= SIZE_MATCH * size:
-                members.append(el)
-                break
-        else:
-            groups.append((el["fs"], [el]))
-    return [(size, sorted(members, key=lambda e: e["i"])) for size, members in groups]
-
-
-def _em(el: dict) -> float:
-    return el["ls"] / max(el["fs"], 1.0)
-
-
-def text_roles(name: str, r_texts: list[dict], m_texts: list[dict]) -> tuple[list[str], list[str]]:
-    """Pair a region's text elements by role: by font size (largest first), then in DOM order, and compare weight and
-    letter-spacing one to one. This catches a single label one weight off, which the dominant style hides. When a
-    size has a different number of elements on each side (different copy), the weights and letter-spacings used at
-    that size are compared as sets instead, so one missing line does not shift every pair. Sizes themselves are
-    gated by the type scale."""
-    m_groups = _size_groups(m_texts)
-    findings, notes = [], []
-    for size, r_els in _size_groups(r_texts):
-        m_els = next((g for s, g in m_groups if abs(s - size) <= SIZE_MATCH * size), None)
-        if not m_els:
-            continue
-        label = f"{name}: {size:g}px text"
-        if len(r_els) == len(m_els):
-            for k, (r, m) in enumerate(zip(r_els, m_els), 1):
-                diffs = []
-                if m["fw"] != r["fw"]:
-                    diffs.append(f"font-weight {m['fw']:g} vs reference {r['fw']:g}")
-                if abs(_em(m) - _em(r)) > LETTER_SPACING_EM + 1e-9:
-                    diffs.append(f"letter-spacing {_em(m):+.3f}em vs reference {_em(r):+.3f}em")
-                if diffs:
-                    findings.append(f"{label} {k} of {len(r_els)}: " + "; ".join(diffs))
-            continue
-        notes.append(f"{label}: {len(m_els)} elements vs {len(r_els)} in the reference, so weights and spacing are "
-                     "compared as sets")
-        r_weights = sorted({r["fw"] for r in r_els})
-        for weight in sorted({m["fw"] for m in m_els} - set(r_weights)):
-            findings.append(f"{label}: font-weight {weight:g} in the master; the reference uses "
-                            f"{', '.join(f'{w:g}' for w in r_weights)} at this size")
-        r_ls = sorted({round(_em(r), 3) for r in r_els})
-        for value in sorted({round(_em(m), 3) for m in m_els}):
-            if all(abs(value - v) > LETTER_SPACING_EM + 1e-9 for v in r_ls):
-                findings.append(f"{label}: letter-spacing {value:+.3f}em in the master; the reference uses "
-                                f"{', '.join(f'{v:+.3f}em' for v in r_ls)} at this size")
-    if len(findings) > MAX_ROLE_FINDINGS:
-        findings = findings[:MAX_ROLE_FINDINGS] + [f"{name}: +{len(findings) - MAX_ROLE_FINDINGS} more text "
-                                                   "differences by role"]
-    return findings, notes

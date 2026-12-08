@@ -8,11 +8,13 @@ from pathlib import Path
 
 from . import capture as cap
 from . import fonts as fontlib
-from . import gates, match, similarity
+from . import gates, match, palette, similarity
 from .browser import Session
 
 MASTER_ROOT = '[data-ref="root"]'
 ROUND_LIMIT = 5
+LARGE_ROUND_LIMIT = 8      # ...for sections over LARGE_SECTION elements (UI-2.5)
+LARGE_SECTION = 150
 COMPARE_WIDTH = 1000
 COMPARE_HEIGHT = 600
 MAX_FINDINGS_SHOWN = 8
@@ -78,6 +80,26 @@ def accept_font_gap(matched: dict, master_caps: dict, unfit: set[str]) -> None:
         result["passed"] = not kept
     matched["passed"] = bool(matched["widths"]) and not matched["missing_widths"] and \
         all(r["passed"] for r in matched["widths"].values())
+
+
+def round_limit(reference: dict) -> int:
+    """5 rounds, or 8 when the reference section has more than 150 elements at any width."""
+    size = max((len(w.get("els", [])) for w in reference.get("widths", {}).values()), default=0)
+    return LARGE_ROUND_LIMIT if size > LARGE_SECTION else ROUND_LIMIT
+
+
+def kinds(report: dict) -> dict[str, int]:
+    """Findings by kind over all widths: gates by name, the font gap, and the match's own kinds."""
+    out: dict[str, int] = {}
+    for gate in report["gates"]:
+        if gate["findings"]:
+            out[f"gate {gate['name']}"] = len(gate["findings"])
+    if report["font"]["findings"] and not report["font"]["accepted"]:
+        out["font"] = len(report["font"]["findings"])
+    for result in report["match"]["widths"].values():
+        for kind, count in result.get("kinds", {}).items():
+            out[kind] = out.get(kind, 0) + count
+    return dict(sorted(out.items()))
 
 
 def next_round(run_id: str) -> tuple[int, Path]:
@@ -146,12 +168,21 @@ def check(master: Path, run_id: str, manifest: Path | None = None,
             images[key] = str(render_compare(session, Path(reference["widths"][key]["shot"]),
                                              Path(master_caps[key]["shot"]), key, directory))
         matched = match.compare(reference["widths"], master_caps, regions)
-        sims, zooms = {}, {}
+        sims, zooms, media = {}, {}, {}
         for key, result in matched["widths"].items():
             ref_shot, master_shot = Path(reference["widths"][key]["shot"]), Path(master_caps[key]["shot"])
             sims[key] = similarity.measure(session, directory, key, ref_shot, master_shot,
                                            reference["widths"][key], master_caps[key], regions)
+            before = len(result["findings"])
             similarity.findings(result, sims[key])
+            if len(result["findings"]) > before:
+                result["kinds"]["ssim"] = len(result["findings"]) - before
+            media_findings, media[key] = palette.media(session, directory, key, ref_shot, master_shot,
+                                                       reference["widths"][key], master_caps[key], regions)
+            if media_findings:
+                result["findings"] += media_findings
+                result["kinds"]["media"] = len(media_findings)
+                result["passed"] = False
             zooms[key] = similarity.zoom(session, directory, key, ref_shot, master_shot, reference["widths"][key],
                                          master_caps[key], regions, similarity.zoom_targets(result))
         matched["passed"] = matched["passed"] and all(r["passed"] for r in matched["widths"].values())
@@ -161,16 +192,17 @@ def check(master: Path, run_id: str, manifest: Path | None = None,
         accept_font_gap(matched, master_caps, unfit_families(run_id))
     result_gates = static + gates.capture_gates(master.name, master_caps)
     report = {
-        "round": number, "limit": ROUND_LIMIT, "run": run_id, "master": str(master.resolve()), "warnings": warnings,
-        "manifest": str(manifest) if regions else None,
+        "round": number, "limit": round_limit(reference), "run": run_id, "master": str(master.resolve()), "warnings": warnings,
+        "manifest": str(manifest.resolve()) if regions else None,
         "gates": [g.to_dict() for g in result_gates], "match": matched,
         "font": {"findings": font_gap, "accepted": bool(font_gap and accept_gap)},
         "passed": all(g.passed for g in result_gates) and matched["passed"] and (not font_gap or accept_gap),
-        "images": images, "ssim": sims, "zooms": zooms,
+        "images": images, "ssim": sims, "zooms": zooms, "media": media,
         "reference": {w: v["shot"] for w, v in reference["widths"].items()},
         "master_shots": {w: v["shot"] for w, v in master_caps.items()},
         "seconds": round(time.monotonic() - started, 1),
     }
+    report["kinds"] = kinds(report)
     cap.write_json(directory / "master-capture.json", {"version": cap.SCHEMA_VERSION, "code": cap.CAPTURE_CODE, "widths": master_caps})
     (directory / "report.json").write_text(json.dumps(report, indent=1, sort_keys=True), encoding="utf-8")
     return report
@@ -201,10 +233,14 @@ def render(report: dict) -> str:
              f"({report['seconds']}s)"]
     if report["round"] >= report["limit"]:
         lines.append("round limit reached: stop refining and report what is left.")
+    lines.append(f"next: sekure ui fixlist {report['run']} (have/want per element, with suggested CSS)"
+                 if not report["passed"] else "next: judge the side-by-sides below")
     lines.extend(f"warning: {w}" for w in report.get("warnings", []))
     summary = " | ".join(g["name"] + (" ok" if g["passed"] else f" FAIL ({len(g['findings'])})")
                          for g in report["gates"])
     lines.append(f"gates: {summary}")
+    if report.get("kinds"):
+        lines.append("findings by kind: " + ", ".join(f"{k} {v}" for k, v in report["kinds"].items()))
     for gate in report["gates"]:
         shown = gate["findings"][:MAX_FINDINGS_SHOWN]
         for f in shown:

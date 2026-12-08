@@ -322,3 +322,14 @@ def test_real_capture_records_box_shadow_offsets_blur_spread_and_colour(tmp_path
     assert (els[2]["bs"], els[2]["bsc"]) == ([0, 0, 0, 2], [0, 0, 0, 0.502])
     assert els[3]["bs"] == [0, 4, 8, 0] and els[3]["bsc"][3] > 0
     assert (els[4]["bs"], els[4]["bsc"]) == ([0, 0, 0, 0], [0, 0, 0, 0])
+
+
+def test_real_capture_records_font_smoothing(tmp_path, real_ab):
+    """Grayscale antialiasing draws light-on-dark text about a quarter thinner, so it is part of the text style."""
+    page = tmp_path / "aa.html"
+    page.write_text('<!doctype html><section id="s"><p>a</p><p style="-webkit-font-smoothing:antialiased">b</p>'
+                    '<p style="-webkit-font-smoothing:none">c</p></section>')
+    run = cap.capture(page.as_uri(), "#s", widths=(800,))
+    data = json.loads((cap.run_dir(run) / "capture.json").read_text())
+    assert data["code"] == cap.CAPTURE_CODE >= 4 and data["version"] == cap.SCHEMA_VERSION >= 6
+    assert [el["sm"] for el in data["widths"]["800"]["els"][1:]] == [0, 1, 2]
