@@ -205,3 +205,12 @@ def test_text_free_painted_tiles_of_25_to_48px_are_their_own_kind():
     assert findings(FULL + [tile], FULL + [dict(tile, w=44, h=36)]) == []
     assert findings(FULL + [tile], FULL + [dict(tile, w=45)]) == [
         "card (e1): tile is 45x40 px, reference 40x40 px (at x=300, y=120)"]
+
+
+def test_a_tile_around_an_icon_pairs_with_an_svg_of_the_same_box():
+    tile = dict(x=82, y=180, w=32, h=32, bg=[20, 40, 80, 1], r=16)
+    svg = dict(SVG, x=82, y=181, w=32, h=32)
+    assert findings(FULL + [tile], FULL + [svg]) == []
+    assert findings(FULL + [svg], FULL + [tile]) == []
+    out = findings(FULL + [tile], FULL + [dict(svg, w=24, h=24)])   # beyond the 4 px icon tolerance
+    assert "card (e1): tile missing at x=82, y=180 (32x32 px in the reference)" in out

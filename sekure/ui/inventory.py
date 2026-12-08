@@ -105,7 +105,7 @@ TEXT_WIDTH_KINDS = ("control", "bordered box", "dot or badge")   # with text ins
 
 
 def _fits(a: dict, b: dict, tol: tuple[float, float]) -> tuple[bool, bool]:
-    size = ICON_SIZE_PX if a["kind"] in ("icon", "tile") else SIZE_PX
+    size = ICON_SIZE_PX if a["kind"] in ("icon", "tile") or b["kind"] in ("icon", "tile") else SIZE_PX
     near = abs(a["x"] - b["x"]) <= tol[0] and abs(a["y"] - b["y"]) <= tol[1]
     width_free = a.get("text") and b.get("text") and (a["kind"] in TEXT_WIDTH_KINDS or b["kind"] in TEXT_WIDTH_KINDS)
     return near, (width_free or abs(a["w"] - b["w"]) <= size) and abs(a["h"] - b["h"]) <= size
@@ -115,10 +115,17 @@ def _distance(a: dict, b: dict) -> float:
     return abs(a["x"] - b["x"]) + abs(a["y"] - b["y"]) + abs(a["w"] - b["w"]) + abs(a["h"] - b["h"])
 
 
-def _greedy(ref: list[dict], master: list[dict], ok) -> list[tuple[int, int]]:
-    """Pairs of the same kind that pass `ok`, closest first; each item is used once."""
+LOOK_ALIKE = ({"tile", "icon"},)   # a painted tile around an icon and an svg drawn at the same box look the same
+
+
+def _same_kind(a: dict, b: dict, alike: bool) -> bool:
+    return a["kind"] == b["kind"] or (alike and any({a["kind"], b["kind"]} == group for group in LOOK_ALIKE))
+
+
+def _greedy(ref: list[dict], master: list[dict], ok, alike: bool = False) -> list[tuple[int, int]]:
+    """Pairs of the same kind (or look-alike kinds, with `alike`) that pass `ok`, closest first; each item once."""
     candidates = sorted((_distance(a, b), i, j) for i, a in enumerate(ref) for j, b in enumerate(master)
-                        if a["kind"] == b["kind"] and ok(a, b))
+                        if _same_kind(a, b, alike) and ok(a, b))
     used_r: set[int] = set()
     used_m: set[int] = set()
     pairs = []
@@ -143,7 +150,7 @@ def compare(name: str, ref: list[dict], master: list[dict], region: tuple[float,
             ref_boxes: list[dict] = ()) -> list[str]:
     """Findings for one region: details missing, moved, resized or extra in the master."""
     tol = (max(POS_PX, POS_PCT * region[0]), max(POS_PX, POS_PCT * region[1]))
-    matched = _greedy(ref, master, lambda a, b: all(_fits(a, b, tol)))
+    matched = _greedy(ref, master, lambda a, b: all(_fits(a, b, tol)), alike=True)
     left_r = [i for i in range(len(ref)) if i not in {p[0] for p in matched}]
     left_m = [j for j in range(len(master)) if j not in {p[1] for p in matched}]
     # a master control may pair with any reference element of the same box (the reference may draw it as a div)
