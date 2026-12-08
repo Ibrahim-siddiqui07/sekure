@@ -119,7 +119,17 @@ def media_share(cap: dict, index: int) -> float:
     """Share of a region's area covered by photo, video, canvas or iframe elements in the reference."""
     els = cap["els"]
     region = els[index]
-    area = sum(el["w"] * el["h"] for el in _after(els, index, region["d"]) if el["v"] and el.get("k") == 4)
+    x0, y0, x1, y1 = region["x"], region["y"], region["x"] + region["w"], region["y"] + region["h"]
+    area, inside = 0.0, None   # inside: depth of the media element whose children are skipped (picture > img)
+    for el in _after(els, index, region["d"]):
+        if inside is not None and el["d"] > inside:
+            continue
+        inside = None
+        if el["v"] and el.get("k") == 4:
+            inside = el["d"]
+            w = max(0.0, min(x1, el["x"] + el["w"]) - max(x0, el["x"]))
+            h = max(0.0, min(y1, el["y"] + el["h"]) - max(y0, el["y"]))
+            area += w * h
     return min(1.0, area / max(region["w"] * region["h"], 1.0))
 
 

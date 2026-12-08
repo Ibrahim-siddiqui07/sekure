@@ -29,14 +29,26 @@ def test_pairs_skip_decorative_small_and_hidden():
 
 def test_mostly_photo_regions_are_not_gated():
     ref, _ = caps()
-    ref["els"][4].update(w=416, h=300)
-    photo = dict(ref["els"][4], i=6, p=3, d=3, k=4, rp=1, t=0, w=400, h=200)
+    card = ref["els"][3]
+    photo = dict(card, i=6, p=3, d=3, k=4, rp=1, t=0, w=card["w"], h=200)
     ref["els"].insert(4, photo)
     for k, el in enumerate(ref["els"]):
         el["i"] = k
     assert similarity.media_share(ref, 3) > similarity.MEDIA_SHARE
     assert similarity.ungated_reason(ref, 3) == "mostly photo or video"
     assert similarity.ungated_reason(ref, 2) == ""
+
+
+def test_media_share_counts_nested_media_once_and_clips_to_the_region():
+    ref, _ = caps()
+    card = ref["els"][3]
+    picture = dict(card, i=4, p=3, d=3, k=4, rp=1, t=0, x=card["x"] - 500, w=card["w"] + 500, h=60)
+    img = dict(picture, i=5, p=4, d=4)
+    ref["els"][4:4] = [picture, img]
+    for k, el in enumerate(ref["els"]):
+        el["i"] = k
+    share = similarity.media_share(ref, 3)
+    assert share == pytest.approx(60 / card["h"]), "one clipped picture, its img not counted again"
 
 
 def test_text_only_regions():
