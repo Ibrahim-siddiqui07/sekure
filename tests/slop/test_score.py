@@ -134,3 +134,56 @@ def test_json_shape():
     assert data["signals"]["unused-code"] == {"tier": "A", "count": 1, "weighted": 1.0}
     assert data["findings"] == [{"path": "a.py", "line": 1, "signal": "unused-code", "tier": "A", "rule": "F401",
                                  "message": "m"}]
+
+
+# --- per-language denominators: "not measured" must never improve the grade ---
+
+def lang_of(path):
+    return "python" if path.endswith(".py") else "js"
+
+
+def test_unlinted_language_lines_are_left_out_of_the_overall():
+    findings = [f(path="a.py", line=n) for n in range(1, 11)]  # 10 weighted on 1 KLOC of Python
+    residue = f(path="big.ts", line=1, signal="chat-residue", rule="c")
+    languages = {"python": score.Lang(1000, 1, True), "js": score.Lang(5000, 1, False, "biome not installed")}
+    result = score.score([ruff(*findings), comment_run(residue)], logical_lines=6000, files=2,
+                         languages=languages, lang_of=lang_of)
+    alone = score.score([ruff(*findings)], logical_lines=1000, files=1,
+                        languages={"python": score.Lang(1000, 1, True)}, lang_of=lang_of)
+    assert result.weighted_density == alone.weighted_density == pytest.approx(10.0)
+    assert result.grade == alone.grade == "C"
+    assert result.graded_lines == 1000 and result.logical_lines == 6000
+    py, js = result.languages["python"], result.languages["js"]
+    assert (py.grade, py.weighted_density, py.measured) == ("C", pytest.approx(10.0), True)
+    assert (js.grade, js.measured, js.reason) == (None, False, "biome not installed")
+
+
+def test_each_language_gets_its_own_grade():
+    findings = [f(path="a.py", line=n) for n in range(1, 4)] + [f(path="b.ts", line=1)]
+    languages = {"python": score.Lang(1000, 1, True), "js": score.Lang(1000, 1, True)}
+    result = score.score([ruff(*findings)], logical_lines=2000, files=2, languages=languages, lang_of=lang_of)
+    assert result.languages["python"].grade == "B" and result.languages["js"].grade == "A"
+    assert result.weighted_density == pytest.approx(2.0) and result.grade == "A"
+
+
+def test_no_linter_ran_means_no_grade():
+    languages = {"python": score.Lang(1000, 1, False, "ruff not installed")}
+    result = score.score([ruff(error="ruff not installed")], logical_lines=1000, files=1,
+                         languages=languages, lang_of=lang_of)
+    assert result.grade is None and result.files == 1
+    text = report.render_text(result)
+    assert "slop grade: not measured" in text and "nothing to scan" not in text
+    assert "Python" in text and "ruff not installed" in text
+
+
+def test_report_shows_languages_and_timing():
+    languages = {"python": score.Lang(1000, 1, True), "js": score.Lang(500, 2, False, "biome not installed")}
+    result = score.score([ruff()], logical_lines=1500, files=3, languages=languages, lang_of=lang_of)
+    result.elapsed_s = 1.234
+    text = report.render_text(result)
+    assert "Python: A" in text and "TS/JS: not measured (biome not installed)" in text
+    assert "scanned 3 files in 1.23 s" in text
+    data = json.loads(report.to_json(result))
+    assert data["languages"]["js"] == {"grade": None, "weighted_density": None, "files": 2, "logical_lines": 500,
+                                       "measured": False, "reason": "biome not installed"}
+    assert data["graded_lines"] == 1000

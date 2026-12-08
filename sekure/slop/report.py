@@ -8,17 +8,29 @@ from .scan import Ratchet
 from .score import Score, hotspots
 
 TOP_HOTSPOTS = 10
+LANGUAGE_LABELS = {"python": "Python", "js": "TS/JS"}
+
+
+def _languages(result: Score) -> dict:
+    """Per-language view; empty when the score was not split by language."""
+    return {} if "all" in result.languages else result.languages
 
 
 def render_text(result: Score, scope: str = "repo", base: str | None = None) -> str:
     where = f"diff against {base}" if base else scope
-    if result.grade is None:
+    if not result.files:
         return f"slop: nothing to scan ({where}: no supported files or changed lines)\n"
-    lines = [
-        f"slop grade: {result.grade} (uncalibrated)  weighted density {result.weighted_density:.2f} per KLOC",
-        f"scope: {where}; {result.files} files, {result.logical_lines} logical lines",
-        "signals:",
-    ]
+    headline = (f"slop grade: {result.grade} (uncalibrated)  weighted density {result.weighted_density:.2f} per KLOC"
+                if result.grade else "slop grade: not measured (no language's linter ran; see below)")
+    lines = [headline, f"scope: {where}; {result.files} files, {result.logical_lines} logical lines"]
+    for name, lang in _languages(result).items():
+        label = LANGUAGE_LABELS.get(name, name)
+        status = (f"{lang.grade}  {lang.weighted_density:.2f} per KLOC" if lang.measured
+                  else f"not measured ({lang.reason}); left out of the overall grade")
+        lines.append(f"  {label}: {status}  [{lang.files} files, {lang.lines} logical lines]")
+    if result.elapsed_s is not None:
+        lines.append(f"scanned {result.files} files in {result.elapsed_s:.2f} s")
+    lines.append("signals:")
     width = max((len(s) for s in result.signals), default=0)
     for name, stat in sorted(result.signals.items()):
         value = f"{stat.count:4d}  tier {stat.tier}" if stat.measured else "   not measured"
@@ -44,6 +56,10 @@ def to_json(result: Score, scope: str = "repo", base: str | None = None) -> str:
         "base": base,
         "files": result.files,
         "logical_lines": result.logical_lines,
+        "graded_lines": result.graded_lines,
+        "languages": {name: {"grade": lang.grade, "weighted_density": lang.weighted_density, "files": lang.files,
+                             "logical_lines": lang.lines, "measured": lang.measured, "reason": lang.reason}
+                      for name, lang in _languages(result).items()},
         "signals": signals,
         "coverage": {"measured": result.measured, "not_measured": result.not_measured},
         "hotspots": [asdict(f) for f in hotspots(result, TOP_HOTSPOTS)],

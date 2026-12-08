@@ -1,7 +1,12 @@
-"""Weighted findings per KLOC of logical lines, graded A-E. Uncalibrated by design (see the Phase 4 spec)."""
+"""Weighted findings per KLOC of logical lines, graded A-E. Uncalibrated by design (see the Phase 4 spec).
+
+Each language is graded on its own lines, and only when its structural linter ran: lines a linter never saw must
+not dilute the findings of the languages it did see. "Not measured" never improves a grade.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Callable
 
 from .model import SIGNAL_TIERS, Finding, ToolRun
 
@@ -19,20 +24,46 @@ class SignalStat:
     weighted: float = 0.0
 
 
+@dataclass(frozen=True)
+class Lang:
+    """A language's share of the scan: its logical lines, files, and whether its structural linter ran."""
+    lines: int
+    files: int
+    measured: bool
+    reason: str = ""  # why it is not measured
+
+
+@dataclass(frozen=True)
+class LangScore:
+    grade: str | None  # None: its linter did not run
+    weighted_density: float | None
+    lines: int
+    files: int
+    measured: bool
+    reason: str = ""
+
+
 @dataclass
 class Score:
-    grade: str | None  # None: nothing to scan
+    grade: str | None  # None: nothing to scan (files == 0), or no language's linter ran
     weighted_density: float
-    logical_lines: int
+    logical_lines: int  # every scanned line
     files: int
     signals: dict[str, SignalStat] = field(default_factory=dict)
     findings: list[Finding] = field(default_factory=list)
     measured: list[str] = field(default_factory=list)
     not_measured: dict[str, str] = field(default_factory=dict)
+    languages: dict[str, LangScore] = field(default_factory=dict)
+    graded_lines: int = 0  # lines of the graded languages: the overall denominator
+    elapsed_s: float | None = None
 
     @property
     def kloc(self) -> float:
-        return max(self.logical_lines / 1000, KLOC_FLOOR)
+        return _kloc(self.graded_lines)
+
+
+def _kloc(lines: int) -> float:
+    return max(lines / 1000, KLOC_FLOOR)
 
 
 def grade(density: float) -> str:
@@ -47,7 +78,11 @@ def dedupe(findings: list[Finding]) -> list[Finding]:
     return sorted(best.values())
 
 
-def score(runs: list[ToolRun], logical_lines: int, files: int) -> Score:
+def score(runs: list[ToolRun], logical_lines: int, files: int, languages: dict[str, Lang] | None = None,
+          lang_of: Callable[[str], str] | None = None) -> Score:
+    """Without `languages`, everything is one graded group."""
+    if languages is None or lang_of is None:
+        languages, lang_of = {"all": Lang(logical_lines, files, True)}, (lambda _path: "all")
     measured_signals = {s for run in runs if run.measured for s in run.signals}
     all_signals = sorted({s for run in runs for s in run.signals})
     findings = dedupe([f for run in runs if run.measured for f in run.findings])
@@ -56,13 +91,25 @@ def score(runs: list[ToolRun], logical_lines: int, files: int) -> Score:
         hits = [f for f in findings if f.signal == signal]
         tier = SIGNAL_TIERS.get(signal, hits[0].tier if hits else "B")
         stats[signal] = SignalStat(signal, tier, signal in measured_signals, len(hits), sum(f.weight for f in hits))
+    weight: dict[str, float] = {}
+    for finding in findings:
+        weight[lang_of(finding.path)] = weight.get(lang_of(finding.path), 0.0) + finding.weight
+    per_lang: dict[str, LangScore] = {}
+    for name, lang in sorted(languages.items()):
+        if lang.measured and lang.files:
+            density = round(weight.get(name, 0.0) / _kloc(lang.lines), 4)
+            per_lang[name] = LangScore(grade(density), density, lang.lines, lang.files, True)
+        else:
+            per_lang[name] = LangScore(None, None, lang.lines, lang.files, False, lang.reason)
+    graded = [name for name, lang in per_lang.items() if lang.measured]
     result = Score(
         grade=None, weighted_density=0.0, logical_lines=logical_lines, files=files, signals=stats,
         findings=findings, measured=sorted(run.tool for run in runs if run.measured),
         not_measured={run.tool: run.error for run in sorted(runs, key=lambda r: r.tool) if run.error is not None},
+        languages=per_lang, graded_lines=sum(per_lang[name].lines for name in graded),
     )
-    if files:
-        result.weighted_density = round(sum(f.weight for f in findings) / result.kloc, 4)
+    if files and graded:
+        result.weighted_density = round(sum(weight.get(name, 0.0) for name in graded) / result.kloc, 4)
         result.grade = grade(result.weighted_density)
     return result
 

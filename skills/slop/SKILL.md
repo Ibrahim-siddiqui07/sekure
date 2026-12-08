@@ -15,7 +15,7 @@ Run `sekure step slop`.
 - Before calling it done: `sekure slop --ratchet HEAD` (or the branch point, e.g. `main`). It exits 1 only if a changed file now has more findings of some signal than at that commit, so slop that was already there is never blamed on you. Fix every line it lists.
 - A path or the whole repo: `sekure slop [paths…]`. Add `--json` for machine-readable output.
 
-The grade is **uncalibrated**: weighted findings per 1,000 logical lines (tier A = 1, tier B = 0.5; floor 200 lines). A ≤2, B ≤5, C ≤10, D ≤20, E >20. A tool that could not run shows **not measured**, never 0. Say which signals were not measured when you report the grade. Signals and rules: [references/signals.md](references/signals.md).
+The grade is **uncalibrated**: weighted findings per 1,000 logical lines (tier A = 1, tier B = 0.5; floor 200 lines). A ≤2, B ≤5, C ≤10, D ≤20, E >20. Each language is graded on its own lines; a language whose linter (ruff, Biome) didn't run shows **not measured**, never 0, and stays out of the overall grade. Say what was not measured when you report the grade. Signals and rules: [references/signals.md](references/signals.md).
 
 ## 2. Fix the hotspots, in this order
 

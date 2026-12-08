@@ -42,7 +42,7 @@ def test_missing_ruff_is_reported_not_measured(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(git_dir))
     result = scan.scan(root, [])
     assert "ruff" in result.not_measured and not result.signals["unused-code"].measured
-    assert result.grade == "A"  # graded on what ran, with the coverage listed
+    assert result.grade is None  # no structural linter ran for any language: not measured, never a free A
 
 
 def test_no_python_files_means_ruff_is_not_needed(tmp_path, monkeypatch):
@@ -128,3 +128,30 @@ def test_duplication_over_the_cap_is_not_measured(tmp_path, monkeypatch):
     monkeypatch.setattr("sekure.slop.dupes.MAX_LINES", 5)
     result = scan.scan(root, [])
     assert "duplication" in result.not_measured and not result.signals["duplicated-block"].measured
+
+
+def _only(tmp_path, monkeypatch, *names):
+    """PATH holding just these tools (fake ruff from tmp_path/bin, plus git): biome stays missing."""
+    import shutil
+    only = tmp_path / "only"
+    only.mkdir(exist_ok=True)
+    for name in names:
+        found = tmp_path / "bin" / name if (tmp_path / "bin" / name).exists() else shutil.which(name)
+        (only / name).symlink_to(found)
+    monkeypatch.setenv("PATH", str(only))
+
+
+def test_a_large_unlinted_ts_file_does_not_dilute_python_findings(tmp_path, monkeypatch):
+    findings_py = "".join(f"v_{i} = {i}\n" for i in range(300))
+    root = init_repo(tmp_path / "repo")
+    src = write(root, "a.py", findings_py)
+    commit_all(root)
+    install_fake_ruff(tmp_path / "bin", monkeypatch, [ruff_item(src.resolve(), n, "F401") for n in range(1, 4)])
+    _only(tmp_path, monkeypatch, "ruff", "git")
+    alone = scan.scan(root, [])
+    write(root, "big.ts", "".join(f"const c{i} = {i};\n" for i in range(5000)) + "// existing code here\n")
+    mixed = scan.scan(root, [])
+    assert "biome" in mixed.not_measured
+    assert (mixed.grade, mixed.weighted_density) == (alone.grade, alone.weighted_density) == ("C", 10.0)
+    assert mixed.languages["js"].grade is None and mixed.languages["python"].grade == "C"
+    assert mixed.elapsed_s is not None and mixed.elapsed_s >= 0

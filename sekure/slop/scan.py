@@ -3,6 +3,7 @@ findings, then score them (`scan`) or compare each changed file with its base ve
 from __future__ import annotations
 
 import tempfile
+import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
@@ -11,11 +12,12 @@ from . import diff, dupes, files, runners
 from .comments import scan as scan_comments
 from .files import Lexed, Source
 from .model import Finding, ToolRun
-from .score import Score, dedupe, score
+from .score import Lang, Score, dedupe, score
 
 COMMENT_SIGNALS = ("chat-residue", "narrating-comment", "unexplained-suppression", "todo-marker")
 DUPLICATION_SIGNALS = ("duplicated-block",)
 Scope = Callable[[str, int], bool]
+STRUCTURAL = {"python": "ruff", "js": "biome"}  # the linter that must run for a language to be graded
 
 
 def _everywhere(_path: str, _line: int) -> bool:
@@ -67,6 +69,7 @@ def _runs(root: Path, sources: dict[str, Source], corpus: dict[str, Source],
 
 def scan(root: Path, targets: list[str], base: str | None = None) -> Score:
     """Score the files under `targets` (default: the whole root). With `base`, only lines changed since it count."""
+    started = time.monotonic()
     root = root.resolve()
     changed = diff.changed_lines(root, base) if base is not None else None
     every = files.discover(root, [])
@@ -81,8 +84,19 @@ def scan(root: Path, targets: list[str], base: str | None = None) -> Score:
         return lines is None or line in lines
 
     runs, lexed = _runs(root, sources, corpus, in_scope)
-    logical = sum(1 for path in sources for line in lexed[path].code_lines if in_scope(path, line))
-    return score(runs, logical, len(sources))
+    lines = {path: sum(1 for line in lexed[path].code_lines if in_scope(path, line)) for path in sources}
+    tools = {run.tool: run for run in runs}
+    languages: dict[str, Lang] = {}
+    for lang, tool in STRUCTURAL.items():
+        paths = [path for path, src in sources.items() if src.lang == lang]
+        if paths:
+            run = tools.get(tool)
+            ran = run is not None and run.measured
+            languages[lang] = Lang(sum(lines[p] for p in paths), len(paths), ran,
+                                   "" if ran else (run.error if run else f"{tool} did not run") or "")
+    result = score(runs, sum(lines.values()), len(sources), languages, lambda path: sources[path].lang)
+    result.elapsed_s = round(time.monotonic() - started, 2)
+    return result
 
 
 @dataclass(frozen=True)
