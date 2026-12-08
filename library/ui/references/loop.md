@@ -40,6 +40,23 @@ Font names are the only words that cross. If a font is not installed, keep the s
   - You may also pair individual widgets (a slot picker, an avatar row).
   - Mark a region `"decorative": true` only when it is pure illustration, such as a photo, artwork or a product mock. Its box is still checked, but its insides are left out of the density, type and spacing checks. The card around it is still density-checked, including the illustration's contents.
 
+### Widgets (clean-room)
+Density is measured, so a box with a few chips fails. Rebuild each widget as the same **kind** of component, with your own neutral content:
+
+| Reference shows | Build | Never |
+|---|---|---|
+| slot or time picker | a row of slot buttons (`<button>`), one selected | its real times or dates |
+| avatar row or list of people | initials in circles, or generated SVG shapes, plus placeholder names ("Person A") | photos or their names |
+| code block | a `<pre><code>` with your own neutral snippet (`const value = load();`) | their code or package names |
+| calendar | a 7-column grid of day cells with one selected | their month or dates |
+| form or dropdown | a labelled `<input>` or `<select>` with placeholder options | their questions or options |
+| notification or step list | stacked rows with an svg icon, a label and a status pill | their wording |
+| photo or video | a gradient or simple shapes, with an svg control bar if they have one | the image |
+
+- Match the widget's size, its count of rows and items, and its hierarchy, so its density and boxes line up.
+- Draw icons as small inline svgs (a circle, a check, a chevron). Never trace the reference's icons.
+- Mark pure illustration `decorative` only when nothing in it is a widget.
+
 ## 5. Check (one round)
 `sekure ui check <master dir>/master.html --run <run>` exits 0 when everything passes, 1 when a gate or the match fails, and 2 on a usage or tool error. Each call is a new round.
 - **Gates:** parse, tokens (literals with file:line), a11y (main landmark, alt, labels), focus, motion, overflow (sideways scroll at any width), contrast (4.5:1, or 3:1 for large text).

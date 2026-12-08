@@ -108,3 +108,4 @@ Fidelity work (plan: `docs/plans/2026-12-08-ui-1-5-fidelity.md`). Decisions and 
   - `tokens.css` names each family, its licence and the reason it was chosen, and loads the font with `@font-face` pointing at the run's absolute `file://` path. The local-stylesheet gate is unchanged, and no font binary is written to the master folder or the repo.
   - The reference's own font files are never requested. `--no-font` skips the fetch, and a failed fetch is a note: the generic fallback is used.
   - **Caveat:** the absolute `file://` path ties the master to this machine's run directory. UI-2 (port) must replace it with the repo's own font loading.
+- **Widget guidance.** The skill and `references/loop.md` now say: rebuild the kind of component, never its content. No names, times, labels, code or copy, not even paraphrased. Avatars are initials or SVG, and photos become gradients or shapes. `loop.md` has a reference-to-build table for common widgets.

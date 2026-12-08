@@ -13,6 +13,7 @@ Run `sekure step ui`. Opt-in: `sekure skills enable ui` links it into one projec
 ## Clean-room (always)
 - Never copy the reference's text, images, icons, logos, fonts, scripts or markup. Use the user's copy or neutral placeholders.
 - You can read the reference's copy in its screenshots. Do not paraphrase it or mirror its labels or widget text; write unrelated copy or placeholders ("Feature title", "Label").
+- Rebuild the kind of widget (slot picker, avatar row, code block, calendar, form, chart), never its content: no names, times, labels, code or copy from the screenshots, not even paraphrased. Avatars are initials or generated SVG shapes, never photos. Photo or video areas become a gradient or shapes.
 - Never read the reference DOM (`browser snapshot`, `get html`, `read`). Only numbers cross: `sekure ui` captures boxes, colours, sizes and font names, and you look at screenshots.
 - Screenshots live under `~/.sekure/ui/<run>/`. Never commit them or copy them into the repo.
 
@@ -21,7 +22,7 @@ Full procedure, manifest format and judge checklist: [references/loop.md](refere
 
 1. `sekure ui roots <url>`: pick the section from the labelled map. Or use a selector the user gave you.
 2. `sekure ui capture <url> --selector '<sel>' [--run <run>]`. Look at `1440.png` and `map-1440.png`.
-3. `sekure ui tokens <run> --out <master dir>`: writes `tokens.css`.
+3. `sekure ui tokens <run> --out <master dir>`: writes `tokens.css` and fetches a free look-alike font into the run (`--no-font` to skip).
 4. Write `master.html` + `master.css` that use only `var(--…)` tokens. Mark the section root `data-ref="root"`. Give each region a `data-ref`, and map it to the reference's `e<N>` label in `manifest.json`.
 5. `sekure ui check <master dir>/master.html --run <run>`: gates plus the structural match, then side-by-side images.
 6. Judge: view `compare-<width>.png` for each width. List the taste issues separately from the score; the judge never changes the score.
