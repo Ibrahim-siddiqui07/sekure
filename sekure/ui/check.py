@@ -1,0 +1,130 @@
+"""One round of the match loop: capture the master, run the gates and the structural match, render side-by-sides."""
+from __future__ import annotations
+
+import html
+import json
+import time
+from pathlib import Path
+
+from . import capture as cap
+from . import gates, match
+from .browser import Session
+
+MASTER_ROOT = '[data-ref="root"]'
+ROUND_LIMIT = 5
+COMPARE_WIDTH = 1000
+COMPARE_HEIGHT = 600
+MAX_FINDINGS_SHOWN = 8
+
+
+def next_round(run_id: str) -> tuple[int, Path]:
+    rounds = cap.run_dir(run_id) / "rounds"
+    rounds.mkdir(parents=True, exist_ok=True)
+    taken = [int(p.name) for p in rounds.iterdir() if p.name.isdigit()]
+    number = max(taken, default=0) + 1
+    directory = rounds / f"{number:02d}"
+    directory.mkdir()
+    return number, directory
+
+
+def _compare_page(ref_shot: Path, master_shot: Path, width: str) -> str:
+    def column(title: str, shot: Path) -> str:
+        return (f'<figure><figcaption>{html.escape(title)}</figcaption>'
+                f'<img src="{html.escape(shot.resolve().as_uri())}" alt=""></figure>')
+
+    return ("<!doctype html><html><head><style>"
+            "body{margin:0;padding:12px;background:#d7d7db;font:600 13px/1.4 system-ui,sans-serif;color:#111;"
+            "display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}"
+            "figure{margin:0}figcaption{margin:0 0 6px}img{display:block;max-width:100%;height:auto;"
+            "outline:1px solid #888}</style></head><body>"
+            + column(f"reference {width}px", ref_shot) + column(f"master {width}px", master_shot)
+            + "</body></html>")
+
+
+def render_compare(session: Session, ref_shot: Path, master_shot: Path, width: str, out_dir: Path) -> Path:
+    page = out_dir / f"compare-{width}.html"
+    page.write_text(_compare_page(ref_shot, master_shot, width), encoding="utf-8")
+    session.open(page.resolve().as_uri())
+    session.viewport(COMPARE_WIDTH, COMPARE_HEIGHT)
+    session.eval("Promise.all([...document.images].map(i => i.decode().catch(() => 0))).then(() => true)")
+    return session.screenshot(out_dir / f"compare-{width}.png", full=True)
+
+
+def capture_master(session: Session, master: Path, widths: list[int], out_dir: Path) -> dict[str, dict]:
+    session.open(master.resolve().as_uri())
+    session.reduced_motion()
+    caps = {}
+    for width in widths:
+        caps[str(width)] = cap.capture_width(session, width, MASTER_ROOT, out_dir, with_refs=True, samples=1,
+                                             prefix="master-")
+    return caps
+
+
+def check(master: Path, run_id: str, manifest: Path | None = None,
+          session_factory: cap.SessionFactory = Session) -> dict:
+    started = time.monotonic()
+    reference = cap.load_capture(run_id)
+    manifest = manifest or master.parent / "manifest.json"
+    regions = match.read_manifest(manifest) if manifest.is_file() else []
+    static = gates.static_gates(master)
+    number, directory = next_round(run_id)
+    widths = sorted((int(w) for w in reference["widths"]), reverse=True)
+    images = {}
+    with session_factory() as session:
+        try:
+            master_caps = capture_master(session, master, widths, directory)
+        except cap.CaptureError as exc:
+            if "matched nothing" in str(exc):
+                raise cap.CaptureError(f'{master.name} has no element with data-ref="root" (the section root)') from exc
+            raise
+        for width in widths:
+            key = str(width)
+            images[key] = str(render_compare(session, Path(reference["widths"][key]["shot"]),
+                                             Path(master_caps[key]["shot"]), key, directory))
+    result_gates = static + gates.capture_gates(master.name, master_caps)
+    matched = match.compare(reference["widths"], master_caps, regions)
+    report = {
+        "round": number, "limit": ROUND_LIMIT, "run": run_id, "master": str(master.resolve()),
+        "manifest": str(manifest) if regions else None,
+        "gates": [g.to_dict() for g in result_gates], "match": matched,
+        "passed": all(g.passed for g in result_gates) and matched["passed"],
+        "images": images, "reference": {w: v["shot"] for w, v in reference["widths"].items()},
+        "master_shots": {w: v["shot"] for w, v in master_caps.items()},
+        "seconds": round(time.monotonic() - started, 1),
+    }
+    (directory / "report.json").write_text(json.dumps(report, indent=1, sort_keys=True), encoding="utf-8")
+    return report
+
+
+def render(report: dict) -> str:
+    verdict = "PASS" if report["passed"] else "FAIL"
+    lines = [f"sekure ui check: round {report['round']}/{report['limit']}, run {report['run']}: {verdict} "
+             f"({report['seconds']}s)"]
+    if report["round"] >= report["limit"]:
+        lines.append("round limit reached: stop refining and report what is left.")
+    summary = " | ".join(g["name"] + (" ok" if g["passed"] else f" FAIL ({len(g['findings'])})")
+                         for g in report["gates"])
+    lines.append(f"gates: {summary}")
+    for gate in report["gates"]:
+        shown = gate["findings"][:MAX_FINDINGS_SHOWN]
+        for f in shown:
+            lines.append("  " + gates.Finding(**f).render())
+        if len(gate["findings"]) > len(shown):
+            lines.append(f"  +{len(gate['findings']) - len(shown)} more {gate['name']} findings in report.json")
+        lines.extend(f"  note: {n}" for n in gate["notes"][:3])
+    matched = report["match"]
+    lines.append(f"match: score {matched['score']}/100 (context only; the gate is pass/fail per width)"
+                 + ("" if report["manifest"] else "; no manifest.json, so no region pairs were compared"))
+    for width in matched["missing_widths"]:
+        lines.append(f"  {width}: not captured for the master")
+    for width, result in matched["widths"].items():
+        lines.append(f"  {width}px: {'ok' if result['passed'] else 'FAIL'} score {result['score']}"
+                     f"; type ref {result['type']['reference']} vs master {result['type']['master']}")
+        for finding in result["findings"][:MAX_FINDINGS_SHOWN]:
+            lines.append(f"    {finding}")
+        if len(result["findings"]) > MAX_FINDINGS_SHOWN:
+            lines.append(f"    +{len(result['findings']) - MAX_FINDINGS_SHOWN} more in report.json")
+        lines.extend(f"    note: {n}" for n in result["notes"][:3])
+    lines.append("side-by-side images for the judge pass (reference left, master right):")
+    lines.extend(f"  {width}px: {path}" for width, path in report["images"].items())
+    return "\n".join(lines)

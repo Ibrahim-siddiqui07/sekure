@@ -1,0 +1,152 @@
+"""Capture -> design tokens: palette, type scale, leading, spacing, radii, fonts and shadows as CSS custom properties."""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+from .. import fsutil
+from .capture import load_capture, run_dir
+
+COLOR_MERGE = 20.0        # RGB distance under which two colours are the same token
+MIN_ALPHA = 0.5           # fainter backgrounds are overlays, not palette colours
+MAX_COLORS = 12
+TEXT_REL, TEXT_ABS = 0.04, 0.5
+LEADING_ABS = 0.04
+SPACE_REL, SPACE_ABS, SPACE_MAX, MAX_SPACES = 0.08, 1.0, 400.0, 16
+RADIUS_REL, RADIUS_ABS, MAX_RADII, PILL = 0.1, 1.0, 6, 999.0
+MAX_FONTS = 3
+GENERIC_FONTS = frozenset({"serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-sans-serif",
+                           "ui-serif", "ui-monospace", "ui-rounded", "math", "emoji"})
+SHADOW_PLACEHOLDER = "0 1px 2px rgb(0 0 0 / 0.06), 0 4px 16px rgb(0 0 0 / 0.08)"
+
+
+def cluster(values: list[tuple[float, float]], rel_tol: float, abs_tol: float) -> list[tuple[float, float]]:
+    """Group sorted values within max(abs_tol, start * rel_tol) of the group's first value.
+    Each group is (heaviest value, total weight); ties go to the smaller value."""
+    groups: list[list[tuple[float, float]]] = []
+    for value, weight in sorted(values):
+        if groups and value - groups[-1][0][0] <= max(abs_tol, groups[-1][0][0] * rel_tol):
+            groups[-1].append((value, weight))
+        else:
+            groups.append([(value, weight)])
+    out = []
+    for group in groups:
+        totals: dict[float, float] = {}
+        for value, weight in group:
+            totals[value] = totals.get(value, 0.0) + weight
+        best = min(totals, key=lambda v: (-totals[v], v))
+        out.append((best, sum(totals.values())))
+    return out
+
+
+def _elements(data: dict, widths: list[str] | None = None):
+    for width in widths or sorted(data["widths"], key=int, reverse=True):
+        cap = data["widths"][width]
+        for el in cap["els"]:
+            if el["v"] and not el["u"]:
+                yield cap, el
+
+
+def _hex(rgb: list[float]) -> str:
+    return "#" + "".join(f"{int(round(c)):02x}" for c in rgb[:3])
+
+
+def palette(data: dict) -> list[dict]:
+    widest = [max(data["widths"], key=int)]
+    weighted: list[tuple[float, tuple[float, ...], str]] = []
+    for _cap, el in _elements(data, widest):
+        area = el["w"] * el["h"]
+        if el["bg"][3] >= MIN_ALPHA:
+            weighted.append((area, tuple(el["bg"][:3]), "bg"))
+        if el["t"] and el["c"][3] >= MIN_ALPHA:
+            weighted.append((area, tuple(el["c"][:3]), "text"))
+    weighted.sort(key=lambda item: (-item[0], item[1], item[2]))
+    clusters: list[dict] = []
+    for area, rgb, role in weighted:
+        home = next((c for c in clusters if math.dist(c["rgb"], rgb) <= COLOR_MERGE), None)
+        if home is None:
+            home = {"rgb": rgb, "weight": 0.0, "roles": set()}
+            clusters.append(home)
+        home["weight"] += area
+        home["roles"].add(role)
+    clusters.sort(key=lambda c: (-c["weight"], c["rgb"]))
+    total = sum(c["weight"] for c in clusters) or 1.0
+    return [{"name": f"--color-{n}", "value": _hex(c["rgb"]), "share": round(c["weight"] / total, 4),
+             "roles": sorted(c["roles"])} for n, c in enumerate(clusters[:MAX_COLORS], 1)]
+
+
+def _scale(prefix: str, groups: list[tuple[float, float]], unit: str = "px", digits: int = 0) -> list[dict]:
+    out = []
+    for n, (value, weight) in enumerate(sorted(groups), 1):
+        rounded = round(value, digits) if digits else int(round(value))
+        entry = {"name": f"{prefix}-{n}", "value": rounded, "count": int(weight)}
+        if unit:
+            entry["px"] = rounded
+        out.append(entry)
+    return out
+
+
+def _font_value(stack: list[str]) -> str:
+    names = [name if name in GENERIC_FONTS else f'"{name}"' for name in stack]
+    if not any(name in GENERIC_FONTS for name in stack):
+        names.append("sans-serif")
+    return ", ".join(names)
+
+
+def build(data: dict) -> dict:
+    sizes, leadings, spaces, radii, fonts = [], [], [], [], {}
+    shadows = 0
+    for cap, el in _elements(data):
+        if el["t"]:
+            sizes.append((el["fs"], 1.0))
+            if el["lh"] > 0 and el["fs"] > 0:
+                leadings.append((round(el["lh"] / el["fs"], 2), 1.0))
+            if 0 <= el["ff"] < len(cap["fonts"]) and cap["fonts"][el["ff"]]:
+                key = tuple(cap["fonts"][el["ff"]])
+                fonts[key] = fonts.get(key, 0.0) + el["w"] * el["h"]
+        spaces.extend((v, 1.0) for v in (*el["pd"], *el["mg"], *el["gp"]) if 0 < v <= SPACE_MAX)
+        if el["r"] > 0:
+            radii.append((min(el["r"], PILL), 1.0))
+        shadows += el["sh"]
+    space_groups = sorted(cluster(spaces, SPACE_REL, SPACE_ABS), key=lambda g: (-g[1], g[0]))[:MAX_SPACES]
+    radius_groups = sorted(cluster(radii, RADIUS_REL, RADIUS_ABS), key=lambda g: (-g[1], g[0]))[:MAX_RADII]
+    ranked_fonts = sorted(fonts, key=lambda k: (-fonts[k], k))[:MAX_FONTS]
+    return {
+        "colors": palette(data),
+        "text": _scale("--text", cluster(sizes, TEXT_REL, TEXT_ABS)),
+        "leading": _scale("--leading", cluster(leadings, 0.0, LEADING_ABS), unit="", digits=2),
+        "space": _scale("--space", space_groups),
+        "radius": [{**r, "value": 9999, "px": 9999} if r["px"] >= PILL else r
+                   for r in _scale("--radius", radius_groups)],
+        "font": [{"name": f"--font-{n}", "value": _font_value(list(stack))} for n, stack in enumerate(ranked_fonts, 1)],
+        "shadow": [{"name": "--shadow-1", "value": SHADOW_PLACEHOLDER, "placeholder": True}] if shadows else [],
+    }
+
+
+def to_css(built: dict) -> str:
+    lines = ["/* Generated by sekure ui tokens from a numbers-only capture. Use these through var(); do not add",
+             "   literal colours, spacing or font sizes elsewhere. --shadow-* is a neutral placeholder. */",
+             ":root {"]
+    for color in built["colors"]:
+        lines.append(f"  {color['name']}: {color['value']}; /* {'+'.join(color['roles'])} {color['share']:.0%} */")
+    for key in ("text", "space", "radius"):
+        lines.extend(f"  {t['name']}: {t['value']}px;" for t in built[key])
+    lines.extend(f"  {t['name']}: {t['value']};" for t in built["leading"])
+    lines.extend(f"  {t['name']}: {t['value']};" for t in built["font"] + built["shadow"])
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def write_tokens(run_id: str, out_dir: Path | None = None) -> Path:
+    """Write tokens.css/json into the run; with out_dir, also tokens.css there (through safe_write)."""
+    built = build(load_capture(run_id))
+    css = to_css(built)
+    directory = run_dir(run_id)
+    (directory / "tokens.json").write_text(json.dumps(built, indent=1, sort_keys=True), encoding="utf-8")
+    (directory / "tokens.css").write_text(css, encoding="utf-8")
+    if out_dir is None:
+        return directory / "tokens.css"
+    target = out_dir / "tokens.css"
+    fsutil.safe_write(target, css, root=out_dir)
+    return target

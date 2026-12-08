@@ -18,11 +18,27 @@ def library_dir() -> Path:
     return paths.sekure_home() / "library" / "skills"
 
 
-def list_library() -> list[str]:
-    directory = library_dir()
+def _names(directory: Path) -> set[str]:
     if not directory.is_dir():
-        return []
-    return sorted(p.name for p in directory.iterdir() if NAME.fullmatch(p.name))
+        return set()
+    return {p.name for p in directory.iterdir() if NAME.fullmatch(p.name)}
+
+
+def list_library() -> list[str]:
+    """User-library skills plus the opt-in skills bundled with the plugin."""
+    return sorted(_names(library_dir()) | _names(paths.bundled_library_dir()))
+
+
+def _stage_bundled(name: str) -> None:
+    """Link a bundled skill into the user library, so the project link (and `disable`) always point there."""
+    source = paths.bundled_library_dir() / name
+    staged = library_dir() / name
+    if os.path.lexists(staged) or not source.is_dir():
+        return
+    if library_dir().is_symlink():
+        raise LibraryError(f"{library_dir()} is a symlink; refusing to write through it")
+    library_dir().mkdir(parents=True, exist_ok=True)
+    staged.symlink_to(source)
 
 
 def _check_name(name: str) -> None:
@@ -78,6 +94,7 @@ def _add_exclude(exclude: Path | None, name: str) -> None:
 
 def enable(root: Path, name: str) -> Path:
     _check_name(name)
+    _stage_bundled(name)
     source = library_dir() / name
     if not os.path.lexists(source):
         raise LibraryError(f"{name} is not in the library ({library_dir()})")

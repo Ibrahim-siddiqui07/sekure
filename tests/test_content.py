@@ -9,10 +9,12 @@ from sekure.skills import parse_frontmatter
 
 ROOT = Path(__file__).parents[1]
 SKILLS_DIR = ROOT / "skills"
+LIBRARY_DIR = ROOT / "library"
 AGENTS_DIR = ROOT / "agents"
 CORE = ROOT / "sekure" / "templates" / "agents_core.md"
 EXPECTED_SKILLS = {"build", "debug", "verify", "review", "security", "slop", "perf", "plan",
                    "browser", "research", "panel", "vault", "onboard"}
+EXPECTED_LIBRARY = {"ui"}  # opt-in: shipped with the plugin, loaded only where `sekure skills enable` links them
 EXPECTED_AGENTS = {"scout", "panel-critic", "panel-advocate", "panel-independent", "panel-judge"}
 # Agent Skills standard keys + documented Claude Code extensions.
 ALLOWED_SKILL_KEYS = {"name", "description", "license", "compatibility", "metadata", "allowed-tools",
@@ -25,13 +27,25 @@ def catalog():
     return skills.load_catalog(SKILLS_DIR)
 
 
+def library_catalog():
+    return skills.load_catalog(LIBRARY_DIR)
+
+
 def test_expected_skills_present():
     assert {s.name for s in catalog()} == EXPECTED_SKILLS
 
 
-@pytest.mark.parametrize("name", sorted(EXPECTED_SKILLS))
+def test_expected_library_skills_present():
+    assert {s.name for s in library_catalog()} == EXPECTED_LIBRARY
+
+
+def _skill_md(name):
+    return (SKILLS_DIR if name in EXPECTED_SKILLS else LIBRARY_DIR) / name / "SKILL.md"
+
+
+@pytest.mark.parametrize("name", sorted(EXPECTED_SKILLS | EXPECTED_LIBRARY))
 def test_skill_contract(name):
-    text = (SKILLS_DIR / name / "SKILL.md").read_text()
+    text = _skill_md(name).read_text()
     meta = parse_frontmatter(text)
     assert set(meta) <= ALLOWED_SKILL_KEYS, set(meta) - ALLOWED_SKILL_KEYS
     desc = meta["description"]
@@ -43,7 +57,7 @@ def test_skill_contract(name):
 
 def test_triggers_unique_across_skills():
     owner: dict[str, str] = {}
-    for s in catalog():
+    for s in catalog() + library_catalog():
         for trigger in s.triggers:
             key = matcher.normalize(trigger).strip()
             assert owner.get(key, s.name) == s.name, f"{trigger!r}: {owner[key]} and {s.name}"
@@ -51,7 +65,7 @@ def test_triggers_unique_across_skills():
 
 
 def test_skill_reference_links_resolve():
-    for md in SKILLS_DIR.glob("*/SKILL.md"):
+    for md in [*SKILLS_DIR.glob("*/SKILL.md"), *LIBRARY_DIR.glob("*/SKILL.md")]:
         for ref in re.findall(r"\]\((references/[^)]+)\)", md.read_text()):
             assert (md.parent / ref).is_file(), f"{md}: missing {ref}"
 
@@ -128,6 +142,16 @@ AMBIGUOUS_SINGLE_WORDS = {"build", "auth", "error", "compare", "test", "fix", "a
 
 
 def test_no_ambiguous_single_word_triggers():
-    for s in catalog():
+    for s in catalog() + library_catalog():
         bad = [t for t in s.triggers if matcher.normalize(t).strip() in AMBIGUOUS_SINGLE_WORDS]
         assert not bad, f"{s.name}: ambiguous triggers {bad}"
+
+
+def test_library_skills_stay_out_of_the_always_on_catalog():
+    assert not EXPECTED_LIBRARY & {s.name for s in catalog()}
+    assert all(s.path.is_relative_to(LIBRARY_DIR) for s in library_catalog())
+
+
+def test_ui_skill_avoids_browser_triggers():
+    ui = {matcher.normalize(t).strip() for t in skills.load_skill(LIBRARY_DIR / "ui" / "SKILL.md").triggers}
+    assert not ui & {"check the ui", "screenshot", "test the page"}

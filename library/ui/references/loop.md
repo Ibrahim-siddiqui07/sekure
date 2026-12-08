@@ -1,0 +1,66 @@
+# ui: the match loop in detail
+
+## 0. Inputs
+- A reference URL and the section to match. A screenshot-only reference is not supported yet.
+- A scratch master folder. Use the repo only if the user asks; repo writes go through `sekure ui tokens --out`, which refuses symlinks.
+- The user's copy. If there is none, write neutral placeholders ("Plan name", "Feature title", "$00").
+- Screenshots show the reference's words. Never reuse them, paraphrase them, or mirror their structure clause by clause. Match only the line count: keep each placeholder about as long as the original, so it wraps the same way.
+
+## 1. Pick the section
+`sekure ui roots <url>` prints candidate sections as structural selectors (`body > :nth-child(2) > :nth-child(3)`) with their boxes, plus `roots.png`: a full-page map labelled `r1`, `r2`, and so on. View the map, pick the label, and pass its selector to `capture --run <run>`. If the user gave a selector, skip this step.
+
+## 2. Capture
+`sekure ui capture <url> --selector '<sel>' --run <run>` captures the section at 1440, 768 and 390 px:
+- reduced motion; animations jump to their end state; fixed and sticky overlays outside the section are hidden;
+- three samples per width. `flake` is the % of pixels that changed between samples. Elements that moved are marked unstable and are not scored;
+- `<width>.png` is the section, and `map-<width>.png` is the same image with element labels `e<N>`. The labels are DOM-order indices, the same at every width.
+
+Look at `1440.png` first, then `map-1440.png` to pick the regions you will pair. Look at the 768 and 390 maps only when the layout changes there.
+
+## 3. Tokens
+`sekure ui tokens <run> --out <master dir>` writes `tokens.css`:
+- `--color-N`, largest area first; the comment says whether each is used as bg or text, and its share;
+- `--text-N`: font sizes at every width, ascending;
+- `--leading-N`, `--space-N`, `--radius-N`, `--font-N`;
+- `--shadow-1`, a neutral placeholder when the reference has shadows.
+
+Font names are the only words that cross. If a font is not installed, keep the stack and accept the fallback; never download the reference's font files.
+
+## 4. Write the master
+- `master.html`: `<!doctype html>`, `<main>`, and semantic elements. Every non-void element is closed explicitly. `<img>` has `alt`. Form controls have labels. It links `tokens.css` and `master.css`. Nothing remote.
+- The section root has `data-ref="root"`. Each region you pair has its own `data-ref`.
+- `master.css`: colours, spacing (`margin`, `padding`, `gap`) and font sizes only through `var(--…)`. `0`, `auto` and `100%` are fine; so are lengths in other properties, such as `max-width`. Add a `:focus-visible` style. If anything animates or transitions, add `@media (prefers-reduced-motion: reduce)`.
+- Breakpoints: the reference is measured at 1440, 768 and 390, so make the layout change where the reference's does.
+- `manifest.json`, next to the master:
+  ```json
+  {"regions": [{"ref": "e12", "id": "card-1"}, {"ref": "e7", "id": "title"}]}
+  ```
+  Pair 5 to 15 regions: the heading, the grid or row containers, each card or column, and the main buttons. Containers carry the column count, so include them.
+
+## 5. Check (one round)
+`sekure ui check <master dir>/master.html --run <run>` exits 0 when everything passes, 1 when a gate or the match fails, and 2 on a usage or tool error. Each call is a new round.
+- **Gates:** parse, tokens (literals with file:line), a11y (main landmark, alt, labels), focus, motion, overflow (sideways scroll at any width), contrast (4.5:1, or 3:1 for large text).
+- **Match**, per width:
+  - each pair's position and size as a % of the section (limits 2% and 5%);
+  - the section height (5%);
+  - the type scale (each size needs a partner within 10%);
+  - spacing rhythm (recurring paddings and gaps, within 15% or 2 px);
+  - column counts, which must be equal.
+- The 0–100 score is context only; pass/fail is the gate.
+
+## 6. Judge
+- View `compare-1440.png` first. It shows the reference on the left and the master on the right, about 1000 px wide. View 768 and 390 only when the round changed the responsive layout or the numbers fail there.
+- List taste issues the numbers miss: alignment, visual weight, hierarchy, density, spacing that is measured right but looks wrong, broken wrapping, orphans, and icon or placeholder sizes.
+- Write the judge notes apart from the score. They never change pass/fail.
+
+## 7. Refine
+Fix in this order: gates, then the section height and columns, then positions and sizes (worst pairs first), then the type scale and spacing, then the judge notes. Run `check` again.
+
+Stop when every gate and every width passes, or after round 5. Round 5 prints "round limit reached".
+
+## 8. Report
+- the reference URL and selector, and the run id;
+- per round: the gate summary, the score per width, and the main changes;
+- the judge notes from the last round;
+- the final `compare-<width>.png` paths, the number of images viewed, and the wall time;
+- what is still failing, and why.

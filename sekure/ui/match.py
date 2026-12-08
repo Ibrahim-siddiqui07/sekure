@@ -1,0 +1,199 @@
+"""Structural score: how closely the master's regions, type scale, spacing and columns follow the reference.
+
+Thresholds are uncalibrated starting points. The gate is pass/fail per width; the 0-100 score is context only.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from .. import fsutil
+from .tokens import SPACE_ABS, SPACE_REL, TEXT_ABS, TEXT_REL, cluster
+
+POSITION_LIMIT = 2.0      # % of the section's width/height
+SIZE_LIMIT = 5.0          # % of the section's width/height; also the section height itself
+TYPE_RATIO = 0.10         # each font size needs a partner within 10%
+SPACING_RATIO = 0.15      # each recurring spacing value needs a partner within 15%...
+SPACING_SLACK_PX = 2.0    # ...or 2 px
+RHYTHM_MIN_COUNT = 2      # a spacing value must recur to count as rhythm
+MAX_REGIONS = 200
+MAX_MANIFEST_BYTES = 256 * 1024
+WORST = 3
+
+REF = re.compile(r"e(\d{1,5})")
+ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+class ManifestError(ValueError):
+    """manifest.json is missing or malformed."""
+
+
+def load_manifest(data: object) -> list[tuple[str, int, str]]:
+    """[(ref label, reference element index, data-ref id)] from {"regions": [{"ref": "e12", "id": "card-1"}]}."""
+    if not isinstance(data, dict) or not isinstance(data.get("regions"), list):
+        raise ManifestError('manifest must be {"regions": [{"ref": "e<N>", "id": "<data-ref>"}]}')
+    regions = data["regions"]
+    if len(regions) > MAX_REGIONS:
+        raise ManifestError(f"manifest has more than {MAX_REGIONS} regions")
+    out, seen = [], set()
+    for region in regions:
+        if not isinstance(region, dict) or not isinstance(region.get("ref"), str) \
+                or not isinstance(region.get("id"), str):
+            raise ManifestError("each region needs a string ref and id")
+        found = REF.fullmatch(region["ref"])
+        if not found or not ID.fullmatch(region["id"]):
+            raise ManifestError(f"bad region {region['ref']!r} -> {region['id']!r} (ref is e<N> from the map)")
+        if region["id"] in seen:
+            raise ManifestError(f"data-ref {region['id']!r} used twice")
+        seen.add(region["id"])
+        out.append((region["ref"], int(found.group(1)), region["id"]))
+    return out
+
+
+def read_manifest(path: Path) -> list[tuple[str, int, str]]:
+    try:
+        raw = fsutil.read_capped(path, MAX_MANIFEST_BYTES)
+    except (OSError, ValueError) as exc:
+        raise ManifestError(f"{path}: {exc}") from exc
+    if raw is None:
+        raise ManifestError(f"{path} not found")
+    try:
+        return load_manifest(json.loads(raw))
+    except ValueError as exc:
+        raise ManifestError(f"{path}: {exc}") from exc
+
+
+def _metric(delta: float, limit: float) -> float:
+    return max(0.0, 1.0 - delta / (2 * limit))
+
+
+def _box(el: dict, root: dict) -> tuple[float, float, float, float]:
+    w, h = max(root["w"], 1.0), max(root["h"], 1.0)
+    return el["x"] / w * 100, el["y"] / h * 100, el["w"] / w * 100, el["h"] / h * 100
+
+
+def _usable(cap: dict):
+    return (el for el in cap["els"] if el["v"] and not el["u"])
+
+
+def _nearest(value: float, others: list[float]) -> float | None:
+    return min(others, key=lambda o: (abs(o - value), o)) if others else None
+
+
+def _type_sizes(cap: dict) -> list[float]:
+    return [round(v, 1) for v, _ in cluster([(el["fs"], 1.0) for el in _usable(cap) if el["t"]], TEXT_REL, TEXT_ABS)]
+
+
+def _rhythm(cap: dict) -> list[float]:
+    values = [(v, 1.0) for el in _usable(cap) for v in (*el["pd"], *el["gp"]) if v > 0]
+    return [round(v, 1) for v, n in cluster(values, SPACE_REL, SPACE_ABS) if n >= RHYTHM_MIN_COUNT]
+
+
+def _type_findings(ref: dict, master: dict) -> tuple[list[str], list[float]]:
+    findings, scores = [], []
+    for side, mine, theirs, other in (("reference", _type_sizes(ref), _type_sizes(master), "master"),
+                                      ("master", _type_sizes(master), _type_sizes(ref), "reference")):
+        for value in mine:
+            near = _nearest(value, theirs)
+            delta = abs(near - value) / value if near is not None and value else 1.0
+            scores.append(1.0 if delta <= TYPE_RATIO else _metric(delta * 100, TYPE_RATIO * 100))
+            if delta > TYPE_RATIO:
+                findings.append(f"type scale: {side} {value:g}px has no {other} size within {TYPE_RATIO:.0%} "
+                                f"(nearest {f'{near:g}px' if near is not None else 'none'})")
+    return findings, scores
+
+
+def _spacing_findings(ref: dict, master: dict) -> tuple[list[str], list[float]]:
+    findings, scores = [], []
+    for side, mine, theirs, other in (("reference", _rhythm(ref), _rhythm(master), "master"),
+                                      ("master", _rhythm(master), _rhythm(ref), "reference")):
+        for value in mine:
+            near = _nearest(value, theirs)
+            gap = abs(near - value) if near is not None else value
+            ok = near is not None and (gap / value <= SPACING_RATIO or gap <= SPACING_SLACK_PX)
+            scores.append(1.0 if ok else _metric(gap / value * 100, SPACING_RATIO * 100))
+            if not ok:
+                findings.append(f"spacing: {side} {value:g}px recurs but the {other} has nothing within "
+                                f"{SPACING_RATIO:.0%} (nearest {f'{near:g}px' if near is not None else 'none'})")
+    return findings, scores
+
+
+def _pair(label: str, index: int, ident: str, ref: dict, master: dict) -> tuple[dict, list[str], list[str], list[float]]:
+    name = f"{ident} ({label})"
+    pair = {"id": ident, "ref": label, "pos": None, "size": None, "cols": None, "passed": True}
+    findings: list[str] = []
+    notes: list[str] = []
+    if index >= len(ref["els"]):
+        return {**pair, "passed": False}, [f"{name}: no such element in the reference capture"], notes, [0.0]
+    r_el = ref["els"][index]
+    m_index = master.get("refs", {}).get(ident)
+    if m_index is None:
+        return {**pair, "passed": False}, [f"{name}: data-ref missing in the master"], notes, [0.0]
+    m_el = master["els"][m_index]
+    if not r_el["v"]:
+        if m_el["v"]:
+            return {**pair, "passed": False}, [f"{name}: visible in the master but hidden in the reference"], notes, [0.0]
+        return pair, findings, notes, []
+    if not m_el["v"]:
+        return {**pair, "passed": False}, [f"{name}: hidden in the master"], notes, [0.0]
+    scores: list[float] = []
+    if r_el["u"]:
+        notes.append(f"{name}: moves between reference samples, box not scored")
+    else:
+        rx, ry, rw, rh = _box(r_el, ref["root"])
+        mx, my, mw, mh = _box(m_el, master["root"])
+        pos, size = max(abs(mx - rx), abs(my - ry)), max(abs(mw - rw), abs(mh - rh))
+        pair["pos"], pair["size"] = round(pos, 2), round(size, 2)
+        scores += [_metric(pos, POSITION_LIMIT), _metric(size, SIZE_LIMIT)]
+        if pos > POSITION_LIMIT:
+            findings.append(f"{name}: position off by {pos:.1f}% of the section (limit {POSITION_LIMIT:g}%)")
+        if size > SIZE_LIMIT:
+            findings.append(f"{name}: size off by {size:.1f}% of the section (limit {SIZE_LIMIT:g}%)")
+    if r_el["cl"] or m_el["cl"]:
+        pair["cols"] = [r_el["cl"], m_el["cl"]]
+        scores.append(1.0 if r_el["cl"] == m_el["cl"] else 0.0)
+        if r_el["cl"] != m_el["cl"]:
+            findings.append(f"{name}: {m_el['cl']} columns, reference has {r_el['cl']}")
+    pair["passed"] = not findings
+    return pair, findings, notes, scores
+
+
+def compare_width(ref: dict, master: dict, regions: list[tuple[str, int, str]]) -> dict:
+    findings: list[str] = []
+    notes: list[str] = []
+    scores: list[float] = []
+    ref_h, master_h = max(ref["root"]["h"], 1.0), master["root"]["h"]
+    height = abs(master_h - ref_h) / ref_h * 100
+    scores.append(_metric(height, SIZE_LIMIT))
+    if height > SIZE_LIMIT:
+        findings.append(f"section height off by {height:.1f}% ({master_h:.0f} vs {ref_h:.0f}px, limit {SIZE_LIMIT:g}%)")
+    pairs = []
+    for label, index, ident in regions:
+        pair, pair_findings, pair_notes, pair_scores = _pair(label, index, ident, ref, master)
+        pairs.append(pair)
+        findings += pair_findings
+        notes += pair_notes
+        scores += pair_scores
+    for part in (_type_findings, _spacing_findings):
+        part_findings, part_scores = part(ref, master)
+        findings += part_findings
+        scores += part_scores
+    badness = sorted(((p["pos"] or 0) / POSITION_LIMIT + (p["size"] or 0) / SIZE_LIMIT, p["id"], p)
+                     for p in pairs if p["pos"] is not None)
+    worst = [f"{p['id']} ({p['ref']}): pos {p['pos']}%, size {p['size']}%" for _, _, p in reversed(badness[-WORST:])]
+    return {"passed": not findings, "score": round(100 * sum(scores) / len(scores)) if scores else 100,
+            "findings": findings, "notes": notes, "pairs": pairs, "worst": worst,
+            "type": {"reference": _type_sizes(ref), "master": _type_sizes(master)},
+            "spacing": {"reference": _rhythm(ref), "master": _rhythm(master)}}
+
+
+def compare(ref_caps: dict[str, dict], master_caps: dict[str, dict], regions: list[tuple[str, int, str]]) -> dict:
+    widths = sorted(set(ref_caps) & set(master_caps), key=int, reverse=True)
+    missing = sorted(set(ref_caps) - set(master_caps), key=int, reverse=True)
+    per = {w: compare_width(ref_caps[w], master_caps[w], regions) for w in widths}
+    scores = [r["score"] for r in per.values()]
+    return {"passed": bool(per) and not missing and all(r["passed"] for r in per.values()),
+            "score": round(sum(scores) / len(scores)) if scores else 0, "widths": per, "missing_widths": missing,
+            "limits": {"position": POSITION_LIMIT, "size": SIZE_LIMIT, "type_ratio": TYPE_RATIO,
+                       "spacing_ratio": SPACING_RATIO}}

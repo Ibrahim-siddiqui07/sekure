@@ -56,4 +56,36 @@ agent-browser 0.45.0:
 
 ## Open
 - **Motion matching:** v1 disables animations. Measured motion is deferred; the `/remix`-style "explain the effect" step covers it for now.
-- **Judge cost:** 5 rounds × 3 widths of images. Estimate it on the first real run before running live loops.
+- **Judge cost:** measured in the UI-1 proof run (see "UI-1 as built"): at most about 2 images per round.
+
+## UI-1 as built
+Deviations from the plan, recorded as they happened:
+- **Socket path in tests.** agent-browser keeps its socket under `HOME`; the test `HOME` is a long temp path, past the ~104-byte Unix socket limit. Real-browser tests set `AGENT_BROWSER_SOCKET_DIR` to a short temp dir.
+- **Settle step.** `networkidle` is waited for at most 8 s and is not fatal (analytics and sockets never go idle). Animations are cut to zero duration and delay instead of `animation: none`, so fill-mode end states survive. Fixed and sticky elements outside the section are hidden, and the section is scrolled into view, before anything is measured.
+- **Flake mask.** Pillow is not allowed, so there is no per-pixel mask. Each width is sampled three times: `agent-browser diff screenshot` against the first screenshot gives a flake % and a diff image, and any element whose box moves more than 1 px between samples is marked unstable (`u=1`) and left out of the structural score.
+- **Clean-room is enforced in Python.** The page can patch any browser API, so every capture reply is rebuilt from a strict numeric schema; anything else is an error. Font names keep only letters, digits, spaces and hyphens, at most 3 words and 32 characters. The raw agent-browser reply (which carries the page origin) is never stored. Colours are resolved through a 1×1 canvas, so `oklch()` and friends arrive as sRGB numbers.
+- **Regions are element indices, not selectors.** The agent never sees the reference DOM, so it cannot write reference selectors. The capture numbers every element under the section in DOM order (the same index space at every width) and draws a labelled map (`map-<width>.png`, labels `e<N>`). The manifest maps `e<N>` to a `data-ref`.
+- **Section root.** `sekure ui roots <url>` lists candidate sections as structural `:nth-child` selectors with their boxes, plus a labelled full-page map, so the root can be picked without reading the DOM.
+- **Gate details.** Literals are allowed inside custom-property declarations (that is where tokens live) and inside `@keyframes`. Lengths are checked only in spacing properties (`margin*`, `padding*`, `gap`s) and `font`/`font-size`; colours (hex, colour functions, and named colours in colour properties) everywhere. "Parses cleanly" means a doctype, every non-void element explicitly closed, no stray end tags, no duplicate ids, CSS without syntax errors, and stylesheets that are local files next to the master. Text over a background image or gradient is listed as a contrast note, not a failure.
+- **Structural score additions.** Boxes are normalised by each side's own section box. Two checks were added to the plan's list: the section height itself (same 5% limit as sizes) and spacing rhythm, where every padding or gap value that recurs (at least twice) needs a partner within 15% or 2 px. Elements hidden in the reference must be hidden in the master too. The 0-100 score gives each metric `1 - delta / (2 × limit)` (0.5 at the limit), with binary checks as 0 or 1, averaged; it is context only.
+- **CLI shape.** Added `sekure ui roots <url>`, and `capture --run` to reuse its run. In the master, the section root is the element with `data-ref="root"`; without it `check` exits 2. `check` reads `manifest.json` next to the master unless `--manifest` is given; with no manifest it still checks section height, type and spacing, and says so. The master is sampled once per width (a local static file), not three times. Each `check` is a numbered round under `sekure_home()/ui/<run>/rounds/NN/` with `report.json`. The side-by-side images are made by rendering a small local HTML page (reference left, master right) at 1000 px and screenshotting it, so no image library is needed.
+- **Opt-in packaging.** The skill lives in the plugin's `library/ui/`, outside `skills/`, so it is never in the always-on catalog or budget. `sekure skills list` shows bundled skills, and `enable` first links the bundled folder into `~/.sekure/library/skills/`, then links the project to that, so `disable` keeps working unchanged. `tests/test_content.py` holds library skills to the same contract and keeps their triggers unique across both sets.
+- **Radius clamp.** Chrome reports "infinite" pill radii as 33554400px. The sanitizer clamps radii to 9999px instead of rejecting the capture; this was found on the first real page.
+
+### Proof run (2026-12-08 UTC)
+- **Reference:** cal.com, found through the Saaspo gallery. The section is the "one calendar" feature grid, picked from `sekure ui roots` (r13: `body > :nth-child(9) > :nth-child(1) > :nth-child(5)`). It is 1320×1566 at 1440 px, with 228 elements and 0.03% flake.
+- **Rounds:**
+  - 1 (88/100, fail): all gates passed and every box was within its limit. The type and spacing findings came from the panel illustrations (11–13 px text; 2, 4 and 28 px spacing), and the empty panels had 0 columns where the reference has 1.
+  - 2 (98, pass): added placeholder widgets in the panels.
+  - 3 (fail): the judge saw a 2-line versus 3-line heading at 390 px that the numbers had passed. Capping the heading's width then broke the size check (12.3%).
+  - 4 (99, pass): capped the heading's lines instead of its box.
+- **Round 5** (100, pass; the round limit): a review found that the copy in rounds 1 to 4 paraphrased the reference's visible text and widget labels, so it was rewritten as neutral placeholders of the same length. The skill now forbids paraphrasing what the screenshots show.
+- **Timing:** each round took 6–8 s, the capture 12 s and roots 10 s. Wall time was 14 min, including a radius-clamp fix in the middle. Seven images were viewed: the roots map, `map-1440`, and five side-by-sides.
+- **Storage:** everything was written under a scratch `SEKURE_HOME`; nothing went into a repo or into the real `~/.sekure`.
+- **Roots map:** `roots.png` was 1440×18342, and its labels could not be read once downscaled. The section was picked by matching y values from the printed list. Cap the map's height or tile it.
+- **Judge cost:** at most two images per round (1440, plus 390 when the layout changes), about 1000 px wide each. That is cheap enough for live loops.
+- **Threshold notes:**
+  - Normalising y by the section height hid a whole extra heading line at 390 px (1.4% of a 2622 px section). Size and position also need an absolute px floor, for example 16 px.
+  - Section-wide type and spacing scales are dominated by illustration internals. Score them only inside the paired regions, or let the manifest exclude decorative regions.
+  - `COLOR_MERGE = 20` merged the panel colour (#181818) into the card colour (#1c1c1c), which is wrong for dark UIs. Use a perceptual ΔE, or a smaller merge distance for dark colours.
+  - Column counts need `cl = 0` on one side treated as "not a container", not as a mismatch.

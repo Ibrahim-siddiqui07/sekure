@@ -71,6 +71,21 @@ sekure skills disable penetration-testing-with-strix
 
 `enable` links the skill into the project's `.claude/skills/` and adds that path to `.git/info/exclude`, so the personal link is never committed.
 
+The plugin also ships opt-in skills in `library/` (for now, `ui`). `sekure skills list` shows them; `enable` links them like any library skill.
+
+## UI pipeline (opt-in `ui` skill)
+
+Match a section of a reference page in plain HTML/CSS, checked by numbers. Enable it per project with `sekure skills enable ui`.
+
+| Command | What it does |
+|---|---|
+| `sekure ui roots <url>` | Candidate sections as structural selectors, plus a labelled full-page map |
+| `sekure ui capture <url> --selector S [--run R]` | Numbers-only capture at 1440, 768 and 390 px (3 samples each), with screenshots and an `e<N>` label map. Stored in `~/.sekure/ui/<run>/` |
+| `sekure ui tokens <run> [--out DIR]` | `tokens.css`: palette, type scale, leading, spacing, radii, fonts |
+| `sekure ui check <master.html> --run R [--manifest M] [--json]` | One round: quality gates, a structural match per width, and side-by-side images. Exit 0 pass, 1 fail, 2 error |
+
+The capture never returns page text, DOM or assets: only numbers and filtered font names.
+
 ## Presets
 
 `balanced` (default) · `ship-fast` · `fortress` · `perf-first` · `prototype` · `regulated`. Add your own in `~/.sekure/presets/<name>.toml` with `extends = "<preset>"`.
