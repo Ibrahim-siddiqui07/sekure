@@ -68,6 +68,9 @@ elif cmd == "eval":
     elif "__SEKURE_REDPX__" in script:
         count = int(script.split("__SEKURE_REDPX__ ", 1)[1].split(" ", 1)[0])
         result = [float(env.get("FAKE_AB_REDPX", "0"))] * count
+    elif "__SEKURE_PALETTE__" in script:
+        count = int(script.split("__SEKURE_PALETTE__ ", 1)[1].split(" ", 1)[0])
+        result = json.loads(env.get("FAKE_AB_PALETTE", "null")) or [[[200, 120, 60, 90], [30, 30, 30, 10]]] * count
     elif "__SEKURE_SSIM__" in script:
         count = int(script.split("__SEKURE_SSIM__ ", 1)[1].split(" ", 1)[0])
         result = [float(env.get("FAKE_AB_SSIM", "0.97"))] * count

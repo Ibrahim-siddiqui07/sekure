@@ -26,7 +26,7 @@ Full procedure, manifest format and judge checklist: [references/loop.md](refere
 4. Write `master.html` + `master.css` that use only `var(--…)` tokens. Mark the section root `data-ref="root"`. Give each region a `data-ref`, and map it to the reference's `e<N>` label in `manifest.json`.
 5. `sekure ui check <master dir>/master.html --run <run>`: gates plus the structural match, then side-by-side images.
 6. Judge: view `compare-<width>.png` for each width. List the taste issues separately from the score; the judge never changes the score.
-7. Fix the worst findings first. Stop when check passes at every width, or after round 5.
+7. Start each round from `sekure ui fixlist <run>` (have/want with suggested CSS). Ask for exact numbers with `sekure ui inspect` and `sekure ui pick`. Stop when check passes at every width, or after round 5.
 
 ## Port
 Full procedure: [references/port.md](references/port.md).

@@ -91,7 +91,11 @@ Density is measured, so a box with a few chips fails. Rebuild each widget as the
 - Write the judge notes apart from the score. They never change pass/fail.
 
 ## 7. Refine
-Fix in this order: gates, then the section height and columns, then positions and sizes (worst pairs first), then the type scale and spacing, then the judge notes. Run `check` again.
+Start every round from `sekure ui fixlist <run>`. It turns the latest report into an ordered to-do list: region, element, property, have and want, and a suggested CSS declaration (a token when one is within ΔE 2). The other findings follow. Work down it, then the judge notes. Run `check` again.
+
+When you need an exact number, ask for it instead of guessing from a screenshot:
+- `sekure ui inspect <run> --region <id> [--at x,y] [--width W]`: every element of the region, reference and master paired by position, with colour, border, radius, opacity, shadow, font, size, weight, line height and letter-spacing, and the differences as CSS.
+- `sekure ui pick <run> --at x,y`: the reference screenshot's colour at that point (section pixels). `--region <id> --palette N` lists a region's N main colours by area, for photos, gradients and illustrations.
 
 Stop when every gate and every width passes, or after round 5. Round 5 prints "round limit reached".
 

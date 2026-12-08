@@ -321,6 +321,55 @@ def cmd_ui_port_check(args: argparse.Namespace) -> int:
     return 0 if report["passed"] else 1
 
 
+def _point(text: str) -> tuple[float, float]:
+    from .ui.browser import UiError
+
+    try:
+        x, y = (float(v) for v in text.split(","))
+    except ValueError:
+        raise UiError(f"--at wants x,y in section pixels, got {text!r}") from None
+    return x, y
+
+
+@_ui
+def cmd_ui_inspect(args: argparse.Namespace) -> int:
+    from .ui import inspector as uin
+
+    listing = uin.inspect(args.run, args.region, args.width, _point(args.at) if args.at else None)
+    print(json.dumps(listing, indent=1, sort_keys=True) if args.json else uin.render_inspect(listing))
+    return 0
+
+
+@_ui
+def cmd_ui_pick(args: argparse.Namespace) -> int:
+    from .ui import browser as uib, palette as upa
+
+    if (args.at is None) == (args.region is None):
+        print("sekure: give --at x,y or --region <id>", file=sys.stderr)
+        return 2
+    uib.require_tool()
+    out = upa.pick(args.run, at=_point(args.at) if args.at else None, width=args.width, region=args.region,
+                   count=args.palette)
+    if args.json:
+        print(json.dumps(out, indent=1, sort_keys=True))
+    elif "hex" in out:
+        print(f"{out['hex']} rgb({', '.join(map(str, out['rgb']))}) at {args.at} ({out['width']}px)")
+    else:
+        print(f"{args.region} at {out['width']}px:")
+        for colour in out["palette"]:
+            print(f"  {colour['hex']}  {colour['share']:.0%}")
+    return 0
+
+
+@_ui
+def cmd_ui_fixlist(args: argparse.Namespace) -> int:
+    from .ui import inspector as uin
+
+    items = uin.fixlist(args.run)
+    print(json.dumps(items, indent=1, sort_keys=True) if args.json else uin.render_fixlist(items))
+    return 0
+
+
 def _add_ui(sub: argparse._SubParsersAction) -> None:
     ui_p = sub.add_parser("ui", help="UI pipeline: match a reference section in plain HTML/CSS")
     actions = ui_p.add_subparsers(dest="ui_cmd", required=True)
@@ -366,6 +415,27 @@ def _add_ui(sub: argparse._SubParsersAction) -> None:
                       help="pass secret-looking environment variables to the build and server too")
     pc_p.add_argument("--json", action="store_true")
     pc_p.set_defaults(fn=cmd_ui_port_check)
+    inspect_p = actions.add_parser("inspect", help="every element of one region, reference and master paired, "
+                                                   "with the differences as suggested CSS (latest round)")
+    inspect_p.add_argument("run")
+    inspect_p.add_argument("--region", required=True, help="the region's data-ref id from the manifest")
+    inspect_p.add_argument("--width", help="default: the widest width")
+    inspect_p.add_argument("--at", help="x,y in region pixels: only the elements under that point")
+    inspect_p.add_argument("--json", action="store_true")
+    inspect_p.set_defaults(fn=cmd_ui_inspect)
+    pick_p = actions.add_parser("pick", help="eyedropper: the reference screenshot's colour at a point, or a "
+                                             "region's main colours")
+    pick_p.add_argument("run")
+    pick_p.add_argument("--at", help="x,y in section pixels")
+    pick_p.add_argument("--region", help="e<N> or a manifest id: list its main colours by area")
+    pick_p.add_argument("--palette", type=int, default=5, help="how many colours (default 5)")
+    pick_p.add_argument("--width", help="default: the widest width")
+    pick_p.add_argument("--json", action="store_true")
+    pick_p.set_defaults(fn=cmd_ui_pick)
+    fix_p = actions.add_parser("fixlist", help="the latest round as an ordered to-do list with suggested CSS")
+    fix_p.add_argument("run")
+    fix_p.add_argument("--json", action="store_true")
+    fix_p.set_defaults(fn=cmd_ui_fixlist)
 
 
 def _add_migrate(sub: argparse._SubParsersAction) -> None:
