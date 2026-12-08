@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -177,6 +178,7 @@ def _joined(parts: dict[int, list[str]]) -> dict[int, str]:
 
 
 _STRING_PREFIX = frozenset("rbuft")
+MAX_FSTRING_NESTING = 8
 
 
 class _PyLexer:
@@ -207,6 +209,9 @@ class _PyLexer:
             elif ch == "\\" and text[self.i + 1:self.i + 2] == "\n":
                 self.line += 1  # explicit line joining
                 self.i += 2
+            elif ch == "\\" and text[self.i + 1:self.i + 3] == "\r\n":
+                self.line += 1
+                self.i += 3
             elif ch == "#":
                 end = text.find("\n", self.i)
                 end = n if end < 0 else end
@@ -220,7 +225,7 @@ class _PyLexer:
                     self.i += 1
                 word = text[start:self.i]
                 if self.i < n and text[self.i] in "'\"" and len(word) <= 2 and set(word.lower()) <= _STRING_PREFIX:
-                    self.string()
+                    self.string(word)
                 else:
                     self.code(" " + word)
             else:
@@ -228,18 +233,40 @@ class _PyLexer:
                 self.i += 1
         return Lexed(_joined(self.parts), self.comments)
 
-    def string(self) -> None:
+    def string(self, prefix: str = "", level: int = 0) -> None:
+        """A string literal. In an f-string, quotes inside a replacement field open a nested string (Python 3.12
+        allows the same quote there); nesting deeper than MAX_FSTRING_NESTING is read as plain strings."""
         text, n = self.text, len(self.text)
         quote = text[self.i]
         triple = text[self.i:self.i + 3] == quote * 3
-        self.code(' "" ')
+        if level == 0:
+            self.code(' "" ')
         self.i += 3 if triple else 1
+        fstring = "f" in prefix.lower() and level < MAX_FSTRING_NESTING
+        depth = 0  # replacement-field braces
         while self.i < n:
             ch = text[self.i]
             if ch == "\\":
+                if text[self.i + 1:self.i + 3] == "\r\n":
+                    self.i += 1
                 if text[self.i + 1:self.i + 2] == "\n":
                     self.line += 1
                 self.i += 2
+            elif fstring and ch == "{":
+                if depth == 0 and text[self.i + 1:self.i + 2] == "{":
+                    self.i += 2  # `{{` is a literal brace
+                    continue
+                depth += 1
+                self.i += 1
+            elif fstring and ch == "}" and depth:
+                depth -= 1
+                self.i += 1
+            elif depth and ch in "'\"" and text[self.i] != "\n":
+                start = self.i
+                while start > self.i - 2 and text[start - 1].isalpha():
+                    start -= 1
+                nested = text[start:self.i]
+                self.string(nested if set(nested.lower()) <= _STRING_PREFIX else "", level + 1)
             elif ch == quote and (not triple or text[self.i:self.i + 3] == quote * 3):
                 self.i += 3 if triple else 1
                 return
@@ -253,6 +280,7 @@ class _PyLexer:
 
 
 _REGEX_AFTER = frozenset("(,=:[!&|?{};+-*%<>~^")
+_URL_SCHEME = re.compile(r"(?<![\w.])[A-Za-z][A-Za-z0-9+.-]{1,15}:$")
 _REGEX_KEYWORDS = frozenset({"return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void",
                              "throw", "instanceof", "yield", "await"})
 
@@ -294,6 +322,10 @@ class _JsLexer:
                 self.i += 1
             elif ch in " \t\r":
                 self.i += 1
+            elif ch == "/" and nxt == "/" and _URL_SCHEME.search(text, max(0, self.i - 16), self.i):
+                self.code("//")  # `https://` in JSX text: not a comment
+                self.i += 2
+                self.last, self.word = "a", ""
             elif ch == "/" and nxt == "/":
                 end = text.find("\n", self.i)
                 start = self.line
@@ -308,6 +340,10 @@ class _JsLexer:
             elif ch == "`":
                 self.i += 1
                 self.template()
+            elif ch == "/" and text[self.i - 1:self.i] == "<":
+                self.code(ch)  # `</` closes a JSX tag: never a regex
+                self.i += 1
+                self.last, self.word = "a", ""
             elif ch == "/" and (self.last in _REGEX_AFTER or self.word in _REGEX_KEYWORDS):
                 self.regex()
             elif ch == "}" and self.templates and self.templates[-1] == self.depth:
@@ -324,7 +360,8 @@ class _JsLexer:
             else:
                 self.depth += (ch == "{") - (ch == "}")
                 self.code(ch)
-                self.last, self.word = ch, ""
+                postfix = ch in "+-" and self.last == ch and text[self.i - 1] == ch  # `i++ / 2` divides
+                self.last, self.word = ("a" if postfix else ch), ""
                 self.i += 1
         self.out.code = _joined(self.parts)
         return self.out
@@ -334,9 +371,13 @@ class _JsLexer:
         self.code('""')
         self.i += 1
         while self.i < n and text[self.i] not in (quote, "\n"):
-            if text[self.i] == "\\" and text[self.i + 1:self.i + 2] == "\n":
+            if text[self.i] != "\\":
+                self.i += 1
+                continue
+            crlf = text[self.i + 1:self.i + 3] == "\r\n"
+            if crlf or text[self.i + 1:self.i + 2] == "\n":
                 self.line += 1  # a line continuation inside the string
-            self.i += 2 if text[self.i] == "\\" else 1
+            self.i += 3 if crlf else 2
         if self.i < n and text[self.i] == quote:
             self.i += 1
         self.last, self.word = "a", ""

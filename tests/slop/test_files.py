@@ -192,3 +192,43 @@ def test_logical_line_count_is_size_invariant():
     twice = files.lex(JS + JS, "js")
     assert len(twice.code_lines) == 2 * len(once.code_lines)
     assert len(files.lex(PY + PY, "python").code_lines) == 2 * len(files.lex(PY, "python").code_lines)
+
+
+# --- review item 10: lexer edge cases; only real comments may reach the comment rules ---
+
+def comment_texts(text, lang):
+    return [(c.line, c.text) for c in files.lex(text, lang).comments]
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("const a = <div>hi</div>; // TODO remove this hack\n", [(1, "TODO remove this hack")]),  # `</` is not a regex
+    ("let y = i++ / 2; // TODO tune\n", [(1, "TODO tune")]),  # postfix ++ then division
+    ("let y = i-- / 2; // TODO tune\n", [(1, "TODO tune")]),
+    ("const a = <p>Docs at https://x.io, let me know if it breaks</p>;\n", []),  # a URL in JSX text
+    ("const s = 'a\\\r\n // not a comment';\nx(); // real\n", [(3, "real")]),  # backslash-CRLF in a string
+    ("const r = a + /x\\/y/.source; // real\n", [(1, "real")]),  # a regex after a plain `+` still works
+])
+def test_js_lexer_edge_cases(text, expected):
+    assert comment_texts(text, "js") == expected
+
+
+@pytest.mark.parametrize("text,expected", [
+    ('x = f"{d["#"]} TODO later"\n', []),  # 3.12 f-string with nested same quotes
+    ("x = f'{d['#']}' + f'{a!r:>{w}}'  # real\n", [(1, "real")]),
+    ('x = f"{{literal}} # not a comment"\n', []),
+    ('x = f"""{d["#"]}\n# still inside\n"""  # real\n', [(3, "real")]),
+    ('x = "a\\\r\n # TODO not a comment"\r\n', []),  # backslash-CRLF continuation inside a string
+    ("x = 1 + \\\r\n    2  # real\r\n", [(2, "real")]),  # explicit line joining with CRLF
+])
+def test_python_lexer_edge_cases(text, expected):
+    assert comment_texts(text, "python") == expected
+
+
+def test_deeply_nested_fstrings_never_raise():
+    text = 'f"{' * 5000 + "x" + '}"' * 5000 + "\n# real\n"
+    assert comment_texts(text, "python")[-1:] == [(2, "real")]
+
+
+def test_jsx_text_url_is_no_chat_residue():
+    from sekure.slop import comments
+    assert comments.scan_text("const a = <p>Docs at https://x.io, let me know if it breaks</p>;\n", "js") == []
