@@ -333,3 +333,23 @@ def test_real_capture_records_font_smoothing(tmp_path, real_ab):
     data = json.loads((cap.run_dir(run) / "capture.json").read_text())
     assert data["code"] == cap.CAPTURE_CODE >= 4 and data["version"] == cap.SCHEMA_VERSION >= 6
     assert [el["sm"] for el in data["widths"]["800"]["els"][1:]] == [0, 1, 2]
+
+
+def test_real_capture_records_text_as_rendered_under_scale_and_zoom(tmp_path, real_ab):
+    """A transform or CSS zoom draws 16px text at 8px; the computed style still says 16px, so size is taken as seen."""
+    page = tmp_path / "scale.html"
+    page.write_text('<!doctype html><section id="s"><p style="font-size:16px;letter-spacing:2px">a</p>'
+                    '<div style="transform:scale(.5);transform-origin:0 0"><p style="font-size:16px;letter-spacing:2px">b</p></div>'
+                    '<div style="zoom:.5"><p style="font-size:16px">c</p></div></section>')
+    run = cap.capture(page.as_uri(), "#s", widths=(800,))
+    els = json.loads((cap.run_dir(run) / "capture.json").read_text())["widths"]["800"]["els"]
+    texts = [el for el in els if el["t"]]
+    assert [(el["fs"], el["sc"]) for el in texts] == [(16, 1), (8, 0.5), (8, 0.5)]
+    assert (texts[0]["ls"], texts[1]["ls"]) == (2, 1)
+
+
+def test_sanitize_rejects_a_render_scale_out_of_range():
+    for bad in (0, -1, 21):
+        raw = reply([element(0, -1, sc=bad)])
+        with pytest.raises(cap.CaptureError):
+            cap.sanitize(raw)
