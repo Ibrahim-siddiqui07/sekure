@@ -23,7 +23,8 @@ FETCH_TIMEOUT = 20.0
 MAX_CSS_BYTES = 256 * 1024
 MAX_FONT_BYTES = 2 * 1024 * 1024
 MAX_LICENCE_BYTES = 64 * 1024
-SAFE_URL = re.compile(r"https://fonts\.gstatic\.com/[A-Za-z0-9/_.\-]{1,300}")
+# Google serves either static paths or dynamic "kit" URLs (/l/font?kit=...&skey=...&v=...); both stay on its host.
+SAFE_URL = re.compile(r"https://fonts\.gstatic\.com/(?!.*\.\.)[A-Za-z0-9/_.\-]{1,300}(\?[A-Za-z0-9_.\-=&]{1,300})?")
 FONT_MAGIC = {b"wOF2": "woff2", b"wOFF": "woff", b"\x00\x01\x00\x00": "truetype", b"OTTO": "opentype",
               b"true": "truetype"}
 GENERIC = frozenset({"serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-sans-serif",

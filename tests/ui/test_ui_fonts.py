@@ -191,3 +191,13 @@ def test_licence_failure_writes_a_notice(tmp_path):
 
     fonts.fetch("Arimo", tmp_path, opener=binary)
     assert "could not download" in (tmp_path / "arimo-LICENSE.txt").read_text()
+
+
+def test_latin_faces_accept_google_kit_urls():
+    kit = ("@font-face{font-weight:400;src:url(https://fonts.gstatic.com/l/font?kit=NGSav5HM-zexu8yXII&skey=68e2&v=v9)"
+           " format('woff2');unicode-range:U+0000-00FF}")
+    assert fonts.latin_faces(kit) == [(400, "https://fonts.gstatic.com/l/font?kit=NGSav5HM-zexu8yXII&skey=68e2&v=v9")]
+    for bad in ("https://fonts.gstatic.com.evil.test/x.woff2", "https://fonts.gstatic.com/x?a=<b>",
+                "https://fonts.gstatic.com/../x", "http://fonts.gstatic.com/x.woff2"):
+        sheet = f"@font-face{{font-weight:400;src:url({bad});unicode-range:U+0000-00FF}}"
+        assert fonts.latin_faces(sheet) == [], bad
