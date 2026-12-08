@@ -1,5 +1,6 @@
 """Every detector must stay linear: a padded command must not push the hook past its timeout (fail open)."""
 import json
+import os
 import subprocess
 import sys
 import time
@@ -9,7 +10,7 @@ import pytest
 
 from sekure.security import bash_rules, engine, shellparse
 
-from .redos_probe import DETECTORS, LIMIT_S, SIZE, adversarial
+from .redos_probe import DETECTORS, LIMIT_S, SIZE, SLOP_DETECTORS, adversarial
 
 ROOT = Path(__file__).parents[2]
 PROBE = Path(__file__).with_name("redos_probe.py")
@@ -28,9 +29,25 @@ def slow_units(timings: dict[str, float], limit: float) -> dict[str, float]:
     return {unit: round(t, 3) for unit, t in timings.items() if t >= limit}
 
 
-@pytest.mark.parametrize("name", sorted(set(DETECTORS) - {"engine.bash"}))
+@pytest.mark.parametrize("name", sorted(set(DETECTORS) - {"engine.bash"} - set(SLOP_DETECTORS)))
 def test_detectors_are_linear_on_adversarial_64kb(name):
     assert not slow_units(measure("64kb", name), LIMIT_S), name
+
+
+# `sekure slop` is a CLI, not a hook, and Python 3.11's tokenize is pure Python (~0.07 s on 64 KB), so the hook
+# limit does not apply. A stated limit catches catastrophic backtracking; the scaling check catches quadratic work
+# (4x the input must cost well under 16x the time).
+SLOP_LIMIT_S = 1.0 * float(os.environ.get("SEKURE_LATENCY_SLACK", "1.0"))
+SCALE_MAX_RATIO = 8
+SCALE_NOISE_S = 0.02
+
+
+@pytest.mark.parametrize("name", SLOP_DETECTORS)
+def test_slop_comment_scanner_is_linear(name):
+    assert not slow_units(measure("64kb", name), SLOP_LIMIT_S), name
+    quadratic = {unit: (round(small, 3), round(large, 3)) for unit, (small, large) in measure("scale", name).items()
+                 if large > SCALE_MAX_RATIO * small + SCALE_NOISE_S}
+    assert not quadratic, quadratic
 
 
 @pytest.mark.parametrize("name", PARSING)

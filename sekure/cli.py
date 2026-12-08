@@ -168,6 +168,33 @@ def cmd_migrate_list(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_slop(args: argparse.Namespace) -> int:
+    from .slop import report, scan  # deferred: only `sekure slop` pays for the scanner imports
+
+    if args.ratchet is not None:
+        outcome = scan.ratchet(_root(args), args.paths, args.ratchet)
+        print((report.ratchet_json if args.json else report.render_ratchet)(outcome, args.ratchet).rstrip("\n"))
+        return 1 if outcome.worse else _gate_unmeasured(outcome.unmeasured, args.allow_unmeasured)
+    result = scan.scan(_root(args), args.paths, base=args.diff)
+    scope = "diff" if args.diff is not None else "repo"
+    render = report.to_json if args.json else report.render_text
+    print(render(result, scope=scope, base=args.diff).rstrip("\n"))
+    if not args.fail_under:
+        return 0  # a plain report is not a gate
+    if result.grade and result.grade > args.fail_under:
+        return 1
+    return _gate_unmeasured(result.unmeasured, args.allow_unmeasured)
+
+
+def _gate_unmeasured(unmeasured: dict[str, str], allowed: bool) -> int:
+    """A gate must not pass on code its linter never saw: exit 2 unless --allow-unmeasured."""
+    if not unmeasured or allowed:
+        return 0
+    for reason in dict.fromkeys(unmeasured.values()):
+        print(f"cannot gate: {reason}", file=sys.stderr)
+    return 2
+
+
 def cmd_skills_list(args: argparse.Namespace) -> int:
     skills_dir = _root(args) / ".claude" / "skills"
     for name in library.list_library():
@@ -247,6 +274,15 @@ def build_parser() -> argparse.ArgumentParser:
     step.add_argument("name")
     add("match", cmd_match, "debug: which skill a prompt routes to").add_argument("prompt")
     add("statusline", cmd_statusline, "status line command (reads Claude Code JSON on stdin)")
+    slop = add("slop", cmd_slop, "slop grade and fix list (uncalibrated)", root=True)
+    slop.add_argument("paths", nargs="*", help="files or directories (default: the whole project)")
+    mode = slop.add_mutually_exclusive_group()
+    mode.add_argument("--diff", metavar="BASE", help="report only lines changed since BASE, plus untracked files")
+    mode.add_argument("--ratchet", metavar="BASE", help="exit 1 if any changed file has more findings than at BASE")
+    slop.add_argument("--json", action="store_true")
+    slop.add_argument("--fail-under", choices=list("ABCDE"), help="exit 1 when the grade is worse than this")
+    slop.add_argument("--allow-unmeasured", action="store_true",
+                      help="let --ratchet/--fail-under pass when a changed language's linter did not run (else exit 2)")
     _add_migrate(sub)
     _add_skills(sub)
     return parser

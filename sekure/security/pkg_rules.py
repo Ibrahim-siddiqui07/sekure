@@ -29,7 +29,7 @@ def _asked(question, *args) -> bool:
     """A config question; any failure answers yes, so a config we could not read never turns into a deny."""
     try:
         return bool(question(*args))
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a config we could not read must ask, never deny
         return True
 
 

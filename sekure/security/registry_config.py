@@ -95,7 +95,7 @@ def _exists(path: Path) -> bool:
     """Path.exists that treats an unanswerable question (a NUL byte, a permission error) as yes."""
     try:
         return path.exists()
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - an unanswerable question counts as yes
         return True
 
 

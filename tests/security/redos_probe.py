@@ -1,6 +1,7 @@
 """Timing probe for test_redos.py. Runs in a subprocess so coverage tracing does not distort the numbers.
 
-Usage: python -I redos_probe.py <repo root> <mode> <detector>   (mode: 64kb | cap); prints JSON {unit: seconds}.
+Usage: python -I redos_probe.py <repo root> <mode> <detector>   (mode: 64kb | cap | scale); prints JSON
+{unit: seconds}, or for `scale` {unit: [seconds at 64 KB, seconds at 4 x 64 KB]} over SLOP_UNITS.
 """
 import gc
 import json
@@ -12,7 +13,10 @@ from pathlib import Path
 if __name__ == "__main__":
     sys.path.insert(0, sys.argv[1])
 
-from sekure.security import ask_rules, bash_rules, engine, pkg_parse, pkg_registry, secret_rules, shellparse, warn_rules  # noqa: E402,E501
+from sekure.slop import comments as slop_comments, dupes as slop_dupes  # noqa: E402 - imported after the sys.path insert above
+from sekure.slop import handlers as slop_handlers  # noqa: E402 - imported after the sys.path insert above
+from sekure.slop.files import Source, lex as slop_lex  # noqa: E402 - imported after the sys.path insert above
+from sekure.security import ask_rules, bash_rules, engine, pkg_parse, pkg_registry, secret_rules, shellparse, warn_rules  # noqa: E402,E501 - imported after the sys.path insert above
 
 
 SIZE = 64 * 1024
@@ -33,7 +37,7 @@ UNITS = [
     "uv add ", "uv pip install a==", "poetry add a@", "yarn workspace a add ", "pnpm --filter a add b ", "--a ", "-ab ",
     "npm i -wD ", "python3 -m pip install a ", "@", "a@npm:", "a@1 ", "a==1.* ", "bash -c 'npm i a';",
     '{"time":{"created":"2015-01-01T00:00:00Z"}},', '"time":{"created":"', '{"a":"\\\\', '\\"', '{[', ']}',
-    "eval ", "eval \"$(", "base64 -d | ", 'bash -c "' + "a;" * 3990 + '"; ', "eval '" + "a|" * 3990 + "' ", 'bash -c "cat ~/.ssh/k | ' + "a;" * 3980 + '"; ', "AKIA", "ghp_", "sk-ant-", "sk-", "xoxb-", "AIza", "-----BEGIN ", "aaaaaaaaaaaab",
+    "eval ", "eval \"$(", "base64 -d | ", 'bash -c "' + "a;" * 3990 + '"; ', "eval '" + "a|" * 3990 + "' ", 'bash -c "cat ~/.ssh/k | ' + "a;" * 3980 + '"; ', "a/**/", "`${", "${`", "x // y\n", "# rest of ", "// ... rest of the code ", "i += 1  # increment i\n", "# x\n", "// x\n", "AKIA", "ghp_", "sk-ant-", "sk-", "xoxb-", "AIza", "-----BEGIN ", "aaaaaaaaaaaab",
 ]
 
 
@@ -43,8 +47,17 @@ def _created(body: bytes) -> None:
         scanner.feed(body[i:i + 4096])
 
 
-def adversarial(unit: str) -> str:
-    return (unit * (SIZE // len(unit) + 1))[:SIZE]
+# The slop comment scanner is a CLI, not a hook: it gets its own limit and a scaling check (test_redos.py).
+SLOP_DETECTORS = ("slop.comments.python", "slop.comments.js", "slop.dupes", "slop.handlers.python",
+                  "slop.handlers.js")
+SLOP_UNITS = ["a ", "`", "/*", "(", "'", "${", "a/**/", "x // y\n", "# x\n", "i += 1  # increment i\n",
+              "# ... rest of the code ", "\n", "a\n", "x = 1\n", ";", "catch ", "catch(", "catch{", "} catch (e) { ",
+              "try:\n    x\nexcept Exception:\n    pass\n", "catch (e) { console.log(", "console.log(x);",
+              "/* alpha beta */x", 'f"{d["#"]}', 'f"{', "<a>b</a>", "i++ / ", "https://x ", "'\\\r\n"]  # many comments on one long code line (review: per-comment vocabulary rebuild)
+
+
+def adversarial(unit: str, size: int = SIZE) -> str:
+    return (unit * (size // len(unit) + 1))[:size]
 
 
 def under_token_cap(unit: str) -> str:
@@ -71,13 +84,18 @@ DETECTORS = {
     "warn_rules.scan_code": warn_rules.scan_code,
     "warn_rules.fetched": lambda s: warn_rules.check("WebFetch", {}, {"result": s}),
     "engine.write": lambda s: engine.evaluate_pre("Write", {"file_path": "a.py", "content": s}, Path("/nonexistent")),
+    "slop.comments.python": lambda s: slop_comments.scan_text(s, "python"),
+    "slop.comments.js": lambda s: slop_comments.scan_text(s, "js"),
+    "slop.handlers.python": slop_handlers.python_handlers,
+    "slop.handlers.js": lambda s: slop_handlers.js_swallowing(slop_lex(s, "js")),
+    "slop.dupes": lambda s: slop_dupes.find([Source("a.py", "python", s), Source("b.ts", "js", s.replace(";", "\n"))]),
     "engine.bash": lambda s: engine.evaluate_pre("Bash", {"command": s}, Path("/nonexistent"), deadline_s=10),
 }
 
 
-def best_time(fn, text: str) -> float:
+def best_time(fn, text: str, reps: int = 10) -> float:
     best = float("inf")
-    for _ in range(10):  # best of up to 10: wall-clock noise on a loaded machine is not the detector's cost
+    for _ in range(reps):  # best of up to 10: wall-clock noise on a loaded machine is not the detector's cost
         shellparse.clear_cache()  # time a cold parse, as the hook sees it
         gc.collect()
         start = time.perf_counter()
@@ -92,8 +110,12 @@ def best_time(fn, text: str) -> float:
 
 
 def main(mode: str, detector: str) -> None:
-    make = adversarial if mode == "64kb" else under_token_cap
     fn = DETECTORS[detector]
+    if mode == "scale":
+        print(json.dumps({unit: [best_time(fn, adversarial(unit), 3), best_time(fn, adversarial(unit, 4 * SIZE), 3)]
+                          for unit in SLOP_UNITS}))
+        return
+    make = adversarial if mode == "64kb" else under_token_cap
     print(json.dumps({unit: best_time(fn, make(unit)) for unit in UNITS}))
 
 
