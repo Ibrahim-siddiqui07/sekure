@@ -31,6 +31,7 @@ Do this only after `sekure ui check` passes, or after the user accepts what is s
   - **regions**: the % of red diff pixels inside each `data-ref` box shows where the difference is.
   - **boxes**: every `data-ref` within 1 px on x, y, width and height.
   - **precision**: thickness and region style, with the master as the reference. A port font that did not load (`no web font matched in the port`) fails.
+  - **text elements**: each text element pairs one to one with the master's, in reading order within its region. Each must match on size, weight, italic, measured thickness, letter-spacing and colour, within 1 px of position. A single label one weight too heavy fails here, even when its pixels are under 1%.
   - **gates**: overflow and contrast. The static gates read HTML and CSS files, so they ran on the master, not on the components.
 - Exit 1 if any check fails, or exit 2 if the build or server fails (read `server.log` in the round folder).
 

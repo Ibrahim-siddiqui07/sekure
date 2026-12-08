@@ -252,3 +252,46 @@ def test_identical_screenshots_have_no_diff_image(fake, tmp_path):
     assert result["regions"] == {k: 0.0 for k in ("root", "title", "grid", "card-1", "card-2", "card-3")}
     assert "pixel-identical to the master (no diff image is written)" in result["notes"]
     assert "390px: pixel-identical, no diff image" in portcheck.render(report)
+
+
+def with_card_text(cap_, title_fw=500, title_style=None, body_dx=0.0):
+    """card-1 gets a small 500 title and a large 400 body, so its dominant 16px style stays 400."""
+    from .canned import element
+
+    els = cap_["els"]
+    card = els[3]
+    title = element(4, 3, d=3, x=card["x"] + 24, y=card["y"] + 24, w=60, h=20, t=1, fs=16, fw=title_fw,
+                    s=title_style if title_style is not None else 1, eb=[255, 255, 255])
+    body = element(5, 3, d=3, x=card["x"] + 24 + body_dx, y=card["y"] + 60, w=300, h=200, t=1, fs=16,
+                   eb=[255, 255, 255])
+    els[4:4] = [title, body]
+    for k, el in enumerate(els):
+        el["i"] = k
+        if k > 5 and el["p"] >= 4:
+            el["p"] += 2
+    cap_["refs"] = {**cap_["refs"], "card-2": 6, "card-3": 7}
+    cap_["total"] = len(els)
+    cap_["ts"].append([0, 500, 0, 1, 18.1488, 0.2613, 0.1146])
+    cap_["ts"].append([0, 600, 0, 1, 18.4, 0.29, 0.13])
+    return cap_
+
+
+def test_a_small_text_one_weight_too_heavy_is_caught_per_element(fake, tmp_path):
+    master = {str(w): with_card_text(section(width=w, refs=True)) for w in WIDTHS}
+    heavy = {str(w): with_card_text(section(width=w, refs=True), title_fw=600, title_style=2, body_dx=2)
+             for w in WIDTHS}
+    fake.set_captures({str(w): section(width=w) for w in WIDTHS}, master, heavy)
+    report = check(tmp_path)
+    found = report["widths"]["1440"]["findings"]
+    assert not any("type heavier" in f for f in found), "the dominant 16px style is still 400"
+    assert "card-1: text 2 (16px at 24,24): font-weight 600 vs master 500" in found
+    assert "card-1: text 3 (16px at 24,60): moved 2px (limit 1px)" in found
+    assert report["failing_regions"]["1440"] == ["card-1"]
+
+
+def test_text_count_mismatch_is_reported_once(fake, tmp_path):
+    master = {str(w): with_card_text(section(width=w, refs=True)) for w in WIDTHS}
+    fewer = {str(w): section(width=w, refs=True) for w in WIDTHS}
+    fake.set_captures({str(w): section(width=w) for w in WIDTHS}, master, fewer)
+    found = check(tmp_path)["widths"]["1440"]["findings"]
+    assert "card-1: 1 text elements in the port vs 3 in the master" in found

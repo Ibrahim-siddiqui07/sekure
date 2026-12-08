@@ -4,6 +4,8 @@
 - Where: the diff image's red pixels counted inside each data-ref box (in a local canvas page, no Pillow).
 - Boxes: every data-ref of the master must exist in the port within BOX_PX on x, y, width and height.
 - Precision: the Part A thickness and style checks with the master as the reference.
+- Text elements: the port renders the master's own content, so its text elements pair one to one in reading order
+  within each region: size, weight, italic, measured thickness, letter-spacing, colour and 1 px position.
 - Gates: overflow and contrast from the port's capture. The static gates read HTML and CSS files and do not apply to
   components (TSX), so they are listed under "not_run".
 """
@@ -16,12 +18,15 @@ from pathlib import Path
 
 from . import capture as cap
 from . import check as master_check
-from . import gates, precision, similarity
+from . import gates, match, precision, similarity
+from .tokens import delta_e
 from .browser import Session
 from .port import ROUTE, PortError, Server, detect
 
 PIXEL_LIMIT_PCT = 1.0
 BOX_PX = 1.0
+TEXT_SIZE_PX = 0.5          # per text element: font size within half a pixel...
+MAX_TEXT_FINDINGS = 4       # ...and at most this many text findings per region, then a count
 ROUND_LIMIT = 5
 MAX_FINDINGS_SHOWN = 10
 HOT_REGIONS = 5
@@ -90,12 +95,78 @@ def _boxes(ident: str, m: dict, p: dict) -> list[str]:
     return out
 
 
+def _owners(cap: dict) -> dict[int, str]:
+    """Element index -> the innermost data-ref region that contains it."""
+    owner: dict[int, str] = {}
+    refs = cap.get("refs", {})
+    for ident, index in sorted(refs.items(), key=lambda item: (cap["els"][item[1]]["d"], item[1])):
+        owner[index] = ident
+        for k in match.subtree(cap, index):
+            owner[k] = ident
+    return owner
+
+
+def _texts(cap: dict, owner: dict[int, str], ident: str) -> list[dict]:
+    return [el for el in cap["els"] if owner.get(el["i"]) == ident and el["v"] and el["t"]]
+
+
+def _text_diffs(m: dict, p: dict, master: dict, port: dict, m_at: tuple, p_at: tuple) -> list[str]:
+    out = []
+    if abs(p["fs"] - m["fs"]) > TEXT_SIZE_PX:
+        out.append(f"font-size {p['fs']:g}px vs master {m['fs']:g}px")
+    if p["fw"] != m["fw"]:
+        out.append(f"font-weight {p['fw']:g} vs master {m['fw']:g}")
+    m_ts = master["ts"][m["s"]] if 0 <= m["s"] < len(master["ts"]) else None
+    p_ts = port["ts"][p["s"]] if 0 <= p["s"] < len(port["ts"]) else None
+    if m_ts and p_ts:
+        if p_ts["it"] != m_ts["it"]:
+            out.append(f"italic in the {'port' if p_ts['it'] else 'master'} only")
+        elif p["fw"] == m["fw"]:
+            ink, stem = precision._rel(p_ts["ink"], m_ts["ink"]), precision._rel(p_ts["stem"], m_ts["stem"])
+            if max(abs(ink), abs(stem)) > precision.THICKNESS_LIMIT:
+                lead = ink if abs(ink) >= abs(stem) else stem
+                out.append(f"type {'heavier' if lead > 0 else 'lighter'} than the master: ink {ink:+.0%}, "
+                           f"stem {stem:+.0%} (limit {precision.THICKNESS_LIMIT:.0%})")
+    m_ls, p_ls = m["ls"] / max(m["fs"], 1.0), p["ls"] / max(p["fs"], 1.0)
+    if abs(p_ls - m_ls) > precision.LETTER_SPACING_EM:
+        out.append(f"letter-spacing {p_ls:+.3f}em vs master {m_ls:+.3f}em")
+    m_col, p_col = precision._over(m["c"], m["eb"]), precision._over(p["c"], p["eb"])
+    distance = delta_e(tuple(p_col), tuple(m_col))
+    if distance > precision.COLOR_DELTA_E:
+        out.append(f"colour {precision._hex(p_col)} vs master {precision._hex(m_col)} (ΔE {distance:.1f}, "
+                   f"limit {precision.COLOR_DELTA_E:g})")
+    moved = max(abs((p["x"] - p_at[0]) - (m["x"] - m_at[0])), abs((p["y"] - p_at[1]) - (m["y"] - m_at[1])))
+    if moved > BOX_PX:
+        out.append(f"moved {round(moved, 2):g}px (limit {BOX_PX:g}px)")
+    if max(abs(p["w"] - m["w"]), abs(p["h"] - m["h"])) > BOX_PX:
+        out.append(f"size {p['w']:g}x{p['h']:g}px vs master {m['w']:g}x{m['h']:g}px (limit {BOX_PX:g}px)")
+    return out
+
+
+def text_elements(ident: str, master: dict, mi: int, port: dict, pi: int, m_owner: dict, p_owner: dict) -> list[str]:
+    """The port renders the master's own content, so its text elements pair one to one in reading order. This
+    catches a single label one weight too heavy, which the region's dominant style hides."""
+    m_list, p_list = _texts(master, m_owner, ident), _texts(port, p_owner, ident)
+    if len(m_list) != len(p_list):
+        return [f"{ident}: {len(p_list)} text elements in the port vs {len(m_list)} in the master"]
+    m_root, p_root = master["els"][mi], port["els"][pi]
+    m_at, p_at = (m_root["x"], m_root["y"]), (p_root["x"], p_root["y"])
+    out = []
+    for k, (m, p) in enumerate(zip(m_list, p_list), 1):
+        label = f"{ident}: text {k} ({m['fs']:g}px at {m['x'] - m_at[0]:.0f},{m['y'] - m_at[1]:.0f})"
+        out.extend(f"{label}: {diff}" for diff in _text_diffs(m, p, master, port, m_at, p_at))
+    if len(out) > MAX_TEXT_FINDINGS:
+        out = out[:MAX_TEXT_FINDINGS] + [f"{ident}: +{len(out) - MAX_TEXT_FINDINGS} more text differences"]
+    return out
+
+
 def compare_width(master: dict, port: dict) -> dict:
     """Boxes, precision and missing refs for one width (pixels are added by the caller)."""
     findings: list[str] = []
     notes: list[str] = []
     found, missing = _pairs(master, port)
     findings += [f"{ident}: data-ref missing in the port" for ident in missing]
+    m_owner, p_owner = _owners(master), _owners(port)
     for ident, mi, pi in found:
         m, p = master["els"][mi], port["els"][pi]
         if m["v"] and not p["v"]:
@@ -105,6 +176,7 @@ def compare_width(master: dict, port: dict) -> dict:
         _, type_findings, type_notes, _ = precision.thickness(ident, master, mi, port, pi)
         _, style_findings, _ = precision.style(ident, master, mi, port, pi)
         findings += [_reword(ident, f) for f in type_findings + style_findings]
+        findings += text_elements(ident, master, mi, port, pi, m_owner, p_owner)
         for note in type_notes:
             note = _reword(ident.split(" ")[0], note)
             # in the port a missing web font means the repo-local font did not load: that is a failure
