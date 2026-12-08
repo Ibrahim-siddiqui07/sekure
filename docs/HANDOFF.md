@@ -1,6 +1,6 @@
 # Handoff: Sekure (2026-12-07)
 
-Read this first in a new session. The repo is `~/Developer/agents/sekure` and is published at github.com/Ibrahim-siddiqui07/sekure. `main` is at 903f75c or later and CI is green.
+Read this first in a new session. The repo is `~/Developer/agents/sekure` and is published at github.com/Ibrahim-siddiqui07/sekure. `main` is at 8f04b07 or later and CI is green.
 
 ## Done
 - **Phase 1 (Foundation):** core rules (`sekure/templates/agents_core.md`), 13 skills (including `plan`), 5 agents (scout plus the 4by1 panel), profiles and presets, onboarding (`sekure detect/init`), doctor/setup (reuses tools already on PATH and the system Chrome), status line, off switch, routing hint, and a CLI shim at `bin/sekure`. Always-on cost is about 1.9k tokens.
@@ -34,8 +34,19 @@ Read this first in a new session. The repo is `~/Developer/agents/sekure` and is
    - The allow-list is ignored when the session cwd is `~`.
    - Latency tests can flake under heavy load.
 3. **Research routing:** improve it (1 of 3). It needs a fresh held-out set, because the current one has already been seen.
-4. **Later phases:** 4 (deterministic slop scanner, TS/Python), 5 (automatic 4by1 triggers and model routing), 6 (vault learning loop and integrations registry), 7 (skill packs, frontend first).
-5. **User actions pending:**
+4. **Phase 4 v1 (slop scanner): merged (cb23be8).** `sekure slop [paths] [--diff BASE | --ratchet BASE] [--json] [--fail-under G]`.
+   - Runs ruff and Biome (pinned) with Sekure's own config, plus stdlib scanners for comments, suppressions, error handlers, TODO markers and duplicate blocks. Each language is graded A–E per KLOC on its own lines; bands are uncalibrated.
+   - `--ratchet` is the gate: it fails only when a changed file got worse than BASE. It builds a temp index without git filters or fsmonitor, so a repo's git config runs nothing.
+   - One independent review (11 findings) is fixed and replayed. 2665 tests pass. Sekure scores A (0.28 per KLOC).
+   - Plan `docs/plans/2026-12-07-phase4-slop-scanner.md`; research `docs/research/research-slop-detection.md`; decisions in the main spec under "Phase 4 v1 build decisions".
+   - Next (4b): Python cognitive complexity, reinvented-helper detector, test-integrity checks, per-rule hand-labelling to calibrate bands.
+5. **UI pipeline (Phase 7, moved ahead of 5 and 6): UI-1 merged (8f04b07).** Spec `docs/specs/2026-12-07-ui-pipeline-design.md`, plan `docs/plans/2026-12-07-ui-1-match-mode.md`.
+   - `sekure ui roots|capture|tokens|check`; opt-in skill in `library/ui/` (`sekure skills enable ui`).
+   - Proof on one public SaaS landing-page section: score 100 and all gates passed after 5 rounds. The layout matched, but the result looks like a wireframe (generic placeholder widgets, fallback font).
+   - Proposed UI-1.5, awaiting a go-ahead: real widgets of the same kind, closest free font, a judge check against box-only cards, and the threshold fixes in the spec's "Threshold notes".
+   - Then UI-2: port to the repo's stack, gated by a pixel diff of at most 1% against the master.
+6. **Later phases:** 5 (automatic 4by1 triggers and model routing; also the deferred "starter prompts" and "prompt nudge" ideas), 6 (vault learning loop and integrations registry).
+7. **User actions pending:**
    - Update the installed Sekure plugin so it gets the hooks: `/plugin marketplace update sekure`.
    - Run `claude update` (TokenEconomizer needs 2.1.300+; the machine is on 2.1.296), then `/tokeneconomizer:toolprune refresh-catalog`.
    - Optionally list the `CLAUDE.md` files that context-mode wrote its block into (for example `~/Developer/agents/CLAUDE.md`). Ask before editing any of them.
