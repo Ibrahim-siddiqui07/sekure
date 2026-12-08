@@ -30,7 +30,7 @@ def _check_no_symlinks(root: Path, rel: Path) -> None:
             return
 
 
-def safe_write(path: Path, text: str, root: Path) -> None:
+def safe_write(path: Path, text: str | bytes, root: Path) -> None:
     import tempfile  # deferred: only writers pay for it, not the read-only hook path
 
     resolved_root = root.resolve()
@@ -42,8 +42,12 @@ def safe_write(path: Path, text: str, root: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
+        if isinstance(text, bytes):
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(text)
+        else:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
         try:
             mode = os.stat(target).st_mode & 0o777
         except FileNotFoundError:

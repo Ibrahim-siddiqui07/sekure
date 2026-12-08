@@ -92,3 +92,12 @@ def test_overwrite_preserves_mode(tmp_path):
 def test_new_file_mode_unchanged_behaviour(tmp_path):
     fsutil.safe_write(tmp_path / "n", "x", tmp_path)
     assert (tmp_path / "n").read_text() == "x"
+
+
+def test_safe_write_accepts_bytes_and_keeps_the_same_guards(tmp_path):
+    fsutil.safe_write(tmp_path / "fonts" / "a.woff2", b"wOF2\x00\x01", tmp_path)
+    assert (tmp_path / "fonts" / "a.woff2").read_bytes() == b"wOF2\x00\x01"
+    outside = tmp_path.parent / "elsewhere.bin"
+    import pytest as _pytest
+    with _pytest.raises(fsutil.UnsafePathError):
+        fsutil.safe_write(outside, b"x", tmp_path)

@@ -163,7 +163,8 @@ class Session:
         if selector:
             args += ["--selector", selector]
         data = self._run(args)
-        return {key: data.get(key) for key in ("mismatchPercentage", "differentPixels", "totalPixels")}
+        return {key: data.get(key) for key in ("mismatchPercentage", "differentPixels", "totalPixels",
+                                                "dimensionMismatch")}
 
     def close(self) -> None:
         try:
