@@ -374,3 +374,53 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
   | 3 | control: plan names `font-semibold` | 0.05 / 0.07 / 0.06 | pass: a gap |
   | 4 | same as round 3, with the text-element check | 0.05 / 0.07 / 0.06 | fail; `plan-N: text 1 (16px at 43,22): font-weight 600 vs master 500` |
   | 5 | controls reverted | 0.00 / 0.00 / 0.00 | pass |
+
+## UI-2.5 as built
+The user compared the UI-2 proofs by eye and found what the checks missed: toggle label colour, price suffix weight and size, body text brightness (pricing); card, avatar and video colours and the calendar pattern (cal.com). Plan: `docs/plans/2026-12-08-ui-2-5-inspect-and-fidelity.md`.
+
+### A: inspector tools
+- **`sekure ui inspect <run> --region <id|eN> [--width] [--at x,y] [--json]`** lists each paired element as have/want with a selector (nearest `data-ref` ancestor plus `:nth-child` steps) and suggested CSS, using a token name when a token is within ΔE 2.
+- **`sekure ui pick <run> --at x,y | --region <id|eN> [--palette N]`** is an eyedropper and a region palette, read from the reference screenshot in a local canvas page. Regions are cut to their visible box (clipped by ancestors). Shares are of the whole area, not of the top buckets.
+- **`sekure ui fixlist <run>`** lists every finding of the latest round as have/want with suggested CSS. `ui check` ends with `next: sekure ui fixlist <run>`.
+
+### B: per-element fidelity (`inspector.py`, `palette.py`)
+- **Position pairing replaces the set fallback.** The UI-2 check compared sets of (size, weight) per region, so "/unit" hid behind another 18/500 text. Now each text pairs greedily with the reference text whose centre is nearest (normalised to the region, at most 0.35), at a font size within 15%, each used once. Ties prefer salient boxes. Each pair must match:
+  - colour as seen (blended over the backdrop and opacity), ΔE ≤ 3;
+  - weight exactly; size within 0.5 px (the region type scale keeps its 10%); letter-spacing within 0.01em.
+  - A text without a partner is a finding ("unpaired text"); 1x1 screen-reader texts are skipped.
+- **Boxes.** Reference boxes that are painted, bordered or ringed, controls, svgs, media or with a background image pair by box (within 25%) with any non-text master box. Background and border colour must be within ΔE 3. A large unpaired painted box is a finding; small boxes, outlines, controls and 2 px rules stay with the inventory.
+- **Font smoothing** is captured (schema 6, element key `sm`) and compared once per region. The user's "brighter and bolder" body copy was subpixel text against the reference's grayscale antialiasing, which draws light-on-dark text about a quarter thinner.
+- **Deviation from the brief.** The brief said "/unit" was 600 against "/mo" at 400. The captures say both are 18/500; the visible difference was colour and smoothing, which the new checks catch.
+- **Rendered size** (schema 7, key `sc`, found by the cal.com judge). The calendar is drawn at 0.46 scale; its computed sizes said 14 px while the screen showed 6.4 px, so round 5 passed with text twice as large. The capture now records the render scale (laid-out over rendered width; transforms and CSS zoom both show up there) and folds it into font size, line height and letter-spacing.
+- **Hidden layers.** Elements under an opacity-0 ancestor are skipped by the pairing and the inventory (cal.com's closed menus and hover overlays).
+- **Media colours.** Each reference photo, video or avatar of at least 16 px (cut to its frame) is read as a palette (colours within ΔE 6 merged). Its top 3 colours with a share of 10% or more each need a colour within ΔE 10 covering 3% of the master's placeholder: the same box within 25% and the nearest centre. Master media colours go in custom properties, which the token gate allows.
+- **Settle waits for media.** A recapture shot grey placeholders, because cal.com loads photos and the video only after scrolling. Settle now makes the section's images eager and waits, for at most 6 s, for them to decode and for videos to have a frame.
+- **Widget pattern rule.** Clean-room now allows a widget's pattern (selected cells, start weekday, slot and row counts, day numbers in sequence), never its names, times or labels.
+- **Report.** Every finding has a kind; `report["kinds"]` counts them and `ui check` prints "findings by kind". The round limit is 8 when the reference has more than 150 elements at any width, otherwise 5.
+- **Regression tests from the user's examples** (`tests/ui/test_ui_user_examples.py`) use a fixture of the real pricing plan-2 numbers (`fixtures/pricing_plan2.json`, numbers only).
+
+### C: judge checklist
+The check zooms every region at the widest width (up to 12). The judge goes region by region with six have/want items: text colour and brightness, weight and size, fills and borders, media colours, details (icons, dots, badges), widget pattern.
+
+### D: proof loops (2026-12-08)
+Findings by kind per round.
+
+| Run | Round | Total | Kinds |
+|---|---|---|---|
+| pricing `20261208-220050-8927d7` | 1 | 75 | type thickness 51, smoothing 9, text colour 6, letter-spacing 6, inventory 3 |
+| | 2 | 18 | type thickness 12, inventory 6 |
+| | 3 | 12 | type thickness 12 |
+| | 4 (schema 7 recapture) | 12 | type thickness 12 |
+| cal.com `20261208-220911-27d089` | 1 | 668 | unpaired text 231, inventory 85, weight 77, size 75, text colour 55, type thickness 42, background 30, smoothing 27, media 18, unpaired box 12, region style 6, position 5, border colour 3, section height 2 |
+| | 2 | 110 | inventory 41, size 20, text colour 12, weight 10, unpaired box 9, type thickness 6, unpaired text 5, density 3, spacing 3, gate tokens 1 |
+| | 3 | 46 | inventory 15, background 12, text colour 6, unpaired text 4, size 2, weight 3, density 3, ssim 1 |
+| | 4 | 6 | background 3, inventory 3 |
+| | 5 | 0 | pass; the judge saw the calendar text twice too large, which led to the render-scale fix |
+| | 6 (schema 7 recapture) | 17 | text colour 6, weight 6, inventory 3, gate tokens 2 |
+| | 7, 8 | 0 | pass |
+
+- **Left over, pricing:** 16 px type is 2.1% narrower than the reference (limit 2%). The tokens step picks Inter Display; Inter Text is 7.7% wider. Closing it needs the brand font or the user's acceptance. Letter-spacing can't close it without breaking the 0.01em check.
+- **Left over, cal.com** (round limit reached; seen by the judge, not gated):
+  - The 24 px avatar's warm face covers about 10% in small buckets under 10% each, so the media rule doesn't require it.
+  - The third tool icon is dimmer in the reference; svg colours are not compared.
+  - The orange status dot is a pseudo-element, which the capture doesn't see. The master draws it the same way, with a colour from `pick`.
