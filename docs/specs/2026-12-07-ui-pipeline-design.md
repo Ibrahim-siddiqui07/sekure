@@ -203,3 +203,38 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
   - **Diagnostic, not a gate:** ink × advance (total ink per string) for Inter Tight 400 is −5.3% against the reference, versus −9% for density alone. Part of the "lighter" result is width.
   - **Result:** the display cut fails as required. The measured pick cuts the error by about two thirds and brings stem within the limit, but ink and advance still fail. No free family in the table renders cal.com's text cut within 6% ink and 2% advance. The thickness check therefore does not pass after the fix; the limits were not loosened to make it pass.
   - `tests/ui/fixtures/calcom_type.json` holds these numbers.
+
+### Part B: port
+- **`sekure ui port <project> --run <run>`** (`port.py`).
+  - **Detection.** It reads `package.json` (size-capped at 1 MB, parsed as data, never executed), the framework config, the Tailwind v3 config and the CSS entry. It recognises Next.js or Vite, with Tailwind v4, Tailwind v3 or plain CSS. Anything else exits 2.
+  - **Output.** It writes into `<app dir or src>/sekure/` through `fsutil.safe_write`, which now also accepts bytes:
+    - `theme.css` holds the master's tokens as `:root` variables. Port code that uses `var(--color-1)` therefore needs no changes.
+    - On Tailwind v4, `theme.css` also gets an `@theme inline` block with aliases that cannot collide (`--color-cN`, `--text-tN`, `--spacing-sN`, `--radius-rN`, `--leading-lN`, `--font-fN`, `--shadow-shN`).
+    - On Tailwind v3, `tailwind.theme.cjs` holds a `theme.extend` snippet.
+    - The fetched font files and their licence go in `fonts/`.
+    - On Next.js, `fonts.ts` loads them with `next/font/local`, exposing `--sekure-font-N`.
+  - **Font placement.** `--font-N` reads `--sekure-font-N`, so the font class goes on `<html>`. Without fetched fonts, the family name with its generic fallback is used.
+- **`sekure ui port-check <project> --run <run> --master <html> [--route /sekure-preview]`** (`portcheck.py`).
+  - **Build and serve.** It builds with the project's own CLI (`next build`, then `next start -H 127.0.0.1 -p <free port>`; or `vite build` + `vite preview`), using an argv list, never a shell.
+    - Timeouts: 600 s for the build, 120 s to become ready.
+    - The server runs in its own session and its whole process group is stopped on exit.
+    - A production build avoids the dev overlay and on-demand compile flakes.
+  - **Pixel gate.** It renders the master and the port at each width and runs `agent-browser diff screenshot` on the root. At most 1% of pixels may differ (`PIXEL_LIMIT_PCT`). A size mismatch is a finding, not a crash. When the screenshots are identical, agent-browser writes no diff image, and the report says so.
+  - **Per-region diff.** The red pixels of the diff image are counted inside each `data-ref` box, in a local canvas page.
+  - **Boxes.** Every `data-ref` must be within 1 px on x, y, width and height (`BOX_PX`).
+  - **Precision.** The Part A thickness and style checks run with the master as the reference. A port font that did not load (`wf = 0`) fails.
+  - **Text elements.** Each text element is paired one to one, in reading order within its innermost region, and must match on size, weight, italic, measured thickness, letter-spacing, colour and position within 1 px.
+    - Why this was added: in proof round 3, plan names one weight too heavy (600 instead of 500) changed only 0.05% of pixels, and the region's dominant 16 px style was still 400. That round passed until this check existed.
+  - **Gates.** Overflow and contrast run on the port capture. The static gates read HTML and CSS files, so they run on the master only, and the report lists them as not run.
+  - **Rounds.** Only finished rounds count toward the limit of 5. A failed build keeps its `server.log` for the next try.
+- **Proof** (pricing master, run `20261208-032438-cc26d5`, fresh `create-next-app` in the scratchpad):
+  - **Packages.** Next.js 16.5.1, React 19.3.1, Tailwind CSS 4.3.3 with `@tailwindcss/turbopack`, TypeScript 5.9.3. `node_modules` is 394 MB, most of it Next.js and its SWC binary.
+  - **Port.** The components use only the generated utilities. The create-next-app globals, Geist and `antialiased` were removed.
+
+  | Round | State | Diff % at 1440 / 768 / 390 | Result |
+  |---|---|---|---|
+  | 1 | first port | 0.00 / 0.00 / 0.00 | pass; byte-identical at 1440 |
+  | 2 | control: `antialiased` put back | 2.26 / 3.14 / 2.67 | fail; all plans |
+  | 3 | control: plan names `font-semibold` | 0.05 / 0.07 / 0.06 | pass: a gap |
+  | 4 | same as round 3, with the text-element check | 0.05 / 0.07 / 0.06 | fail; `plan-N: text 1 (16px at 43,22): font-weight 600 vs master 500` |
+  | 5 | controls reverted | 0.00 / 0.00 / 0.00 | pass |
