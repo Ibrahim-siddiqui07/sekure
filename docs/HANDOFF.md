@@ -1,6 +1,6 @@
 # Handoff: Sekure (2026-12-07)
 
-Read this first in a new session. The repo is `~/Developer/agents/sekure` and is published at github.com/Ibrahim-siddiqui07/sekure. `main` is at f59a04d or later and CI is green.
+Read this first in a new session. The repo is `~/Developer/agents/sekure` and is published at github.com/Ibrahim-siddiqui07/sekure. `main` is at dcbb696 or later and CI is green.
 
 ## Done
 - **Phase 1 (Foundation):** core rules (`sekure/templates/agents_core.md`), 13 skills (including `plan`), 5 agents (scout plus the 4by1 panel), profiles and presets, onboarding (`sekure detect/init`), doctor/setup (reuses tools already on PATH and the system Chrome), status line, off switch, routing hint, and a CLI shim at `bin/sekure`. Always-on cost is about 1.9k tokens.
@@ -51,8 +51,13 @@ Read this first in a new session. The repo is `~/Developer/agents/sekure` and is
      - Running the project needs `--run-project`, and secret-looking env vars are withheld unless `--keep-env`. Existing theme or font files are not overwritten without `--force`.
      - An independent review found 2 medium issues (server leak on errors and SIGTERM; running project code without consent) plus download issues. All are fixed and replayed.
      - Proofs: the pricing port matched its master exactly (0.00%). cal.com picks Cal Sans UI by measurement (body stem +1.1%). Its remaining detail findings are real misses in the master.
-     - Known: Pythons before 3.11.14, 3.12.12 and 3.13.6 have a quadratic HTMLParser, so the `ui` gates cap HTML at 16 KB there. The slop linearity test can flake under heavy load.
-   - Next: UI-3 (polish and brief modes) and UI-4 (extract a design system).
+     - Known: Pythons before 3.11.14, 3.12.12 and 3.13.6 have a quadratic HTMLParser, so the `ui` gates cap HTML at 16 KB there.
+   - **UI-2.5 merged (dcbb696):** `sekure ui inspect` (have/want per element with suggested CSS), `ui pick` (eyedropper and region palette from the reference screenshot) and `ui fixlist`.
+     - Per-element fidelity: texts pair by position (not as sets), with colour ΔE ≤ 3, exact weight, size within 0.5 px and letter-spacing within 0.01em. Boxes pair with background and border colour ΔE ≤ 3. Font smoothing and render scale (transforms and zoom) are captured (schema 7). Media placeholders must carry the reference's main colours.
+     - Clean-room allows a widget's pattern (selected cells, start weekday, counts), never its labels. The judge goes region by region with a six-item checklist.
+     - Proofs: cal.com passes (rounds 7 and 8 and a verify run). Pricing stops at a 2.1% font-width gap (limit 2%) that needs the brand font or the user's acceptance. Leftovers are listed in the spec's "UI-2.5 as built".
+   - **Known, slop:** on CPython 3.12 and 3.14 (3.14.5 included; 3.15 is fine), `ast.parse` is quadratic on long invalid f-string input (1 MB takes about 2.7 s), so `test_slop_comment_scanner_is_linear[slop.handlers.python]` fails locally on those versions. CI runs 3.11 and 3.13 and passes. Follow-up: cap or guard the handler parse on affected versions.
+   - Next: UI-3 (polish and brief modes, plus the directions, brief-expansion and one-question steps from `docs/research/research-creativity-and-intent.md`) and UI-4 (extract a design system).
 6. **Later phases:** 5 (automatic 4by1 triggers and model routing; also the deferred "starter prompts" and "prompt nudge" ideas), 6 (vault learning loop and integrations registry).
 7. **User actions pending:**
    - Update the installed Sekure plugin so it gets the hooks: `/plugin marketplace update sekure`.
