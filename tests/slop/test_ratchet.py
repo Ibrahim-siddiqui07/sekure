@@ -240,3 +240,34 @@ def test_one_unreadable_base_file_does_not_disable_a_signal_everywhere(repo, tmp
     write(repo, "b.py", "import os\n")
     result = scan.ratchet(repo, [], "HEAD")
     assert worse(result) == [("b.py", "unused-code", 0, 1)]
+
+
+def test_a_changed_file_the_linter_cannot_check_now_blocks_the_gate(repo, tmp_path, monkeypatch, capsys):
+    install_crashing_ruff(tmp_path / "crashbin", monkeypatch)
+    write(repo, "a.py", "x = 1\n")
+    write(repo, "b.py", "y = 1\n")
+    commit_all(repo)
+    write(repo, "a.py", "CRASH = 1\n")
+    write(repo, "b.py", "y = 2\n")
+    assert scan.ratchet(repo, [], "HEAD").unmeasured == {"a.py": "ruff could not check a.py"}
+    args = ["slop", "--root", str(repo), "--ratchet", "HEAD"]
+    assert cli.main(args) == 2
+    assert "cannot gate: ruff could not check a.py" in capsys.readouterr().err
+    assert cli.main([*args, "--allow-unmeasured"]) == 0
+    capsys.readouterr()
+    assert cli.main([*args, "--json", "--allow-unmeasured"]) == 0
+    import json
+    assert json.loads(capsys.readouterr().out)["unmeasured"] == {"a.py": "ruff could not check a.py"}
+
+
+def test_diff_gate_blocks_on_a_changed_file_the_linter_cannot_check(repo, tmp_path, monkeypatch, capsys):
+    install_crashing_ruff(tmp_path / "crashbin", monkeypatch)
+    write(repo, "a.py", "x = 1\n")
+    write(repo, "b.py", "y = 1\n")
+    commit_all(repo)
+    write(repo, "a.py", "CRASH = 1\n")
+    write(repo, "b.py", "y = 2\n")
+    args = ["slop", "--root", str(repo), "--diff", "HEAD", "--fail-under", "E"]
+    assert cli.main(args) == 2
+    assert "cannot gate: ruff could not check a.py" in capsys.readouterr().err
+    assert cli.main([*args, "--allow-unmeasured"]) == 0

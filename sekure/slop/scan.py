@@ -118,6 +118,12 @@ def _unmeasured(sources: dict[str, Source], runs: list[ToolRun]) -> dict[str, st
     return found
 
 
+def _unchecked(runs: list[ToolRun], paths: set[str]) -> dict[str, str]:
+    """Files among `paths` that a linter ran on but could not check: a gate must not pass them."""
+    return {path: f"{run.tool} could not check {path}"
+            for run in runs if run.measured for path in sorted(run.unmeasured_paths) if path in paths}
+
+
 def scan(root: Path, targets: list[str], base: str | None = None) -> Score:
     """Score the files under `targets` (default: the whole root). With `base`, only lines changed since it count."""
     started = time.monotonic()
@@ -144,6 +150,7 @@ def scan(root: Path, targets: list[str], base: str | None = None) -> Score:
             languages[lang] = Lang(sum(lines[p] for p in paths), len(paths), lang not in unmeasured,
                                    unmeasured.get(lang, ""))
     result = score(runs, sum(lines.values()), len(sources), languages, lambda path: sources[path].lang)
+    result.unchecked = _unchecked(runs, set(sources))
     result.elapsed_s = round(time.monotonic() - started, 2)
     return result
 
@@ -256,5 +263,7 @@ def ratchet(root: Path, targets: list[str], base: str) -> Ratchet:
                     if run.error is not None}
     for run in runs_now:
         not_measured.update(run.partial_note())
+    unmeasured = _unmeasured(now, runs_now)
+    unmeasured.update(_unchecked(runs_now, set(now)))
     return Ratchet(compared, sorted(worse, key=lambda w: (w.path, w.signal)), not_measured,
-                   dict(sorted(skipped.items())), _unmeasured(now, runs_now))
+                   dict(sorted(skipped.items())), unmeasured)

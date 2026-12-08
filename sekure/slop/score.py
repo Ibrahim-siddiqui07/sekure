@@ -56,6 +56,7 @@ class Score:
     languages: dict[str, LangScore] = field(default_factory=dict)
     graded_lines: int = 0  # lines of the graded languages: the overall denominator
     tier_a: int = 0  # tier-A findings in graded languages: shown beside the density, which a large change dilutes
+    unchecked: dict[str, str] = field(default_factory=dict)  # scanned files a linter ran on but could not check
     elapsed_s: float | None = None
 
     @property
@@ -64,8 +65,9 @@ class Score:
 
     @property
     def unmeasured(self) -> dict[str, str]:
-        """Scanned languages whose structural linter did not run, with the reason."""
-        return {name: lang.reason for name, lang in self.languages.items() if not lang.measured and lang.files}
+        """Scanned languages whose structural linter did not run, and files a linter could not check, with why."""
+        found = {name: lang.reason for name, lang in self.languages.items() if not lang.measured and lang.files}
+        return {**found, **self.unchecked}
 
 
 def _kloc(lines: int) -> float:

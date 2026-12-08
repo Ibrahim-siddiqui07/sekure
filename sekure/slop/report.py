@@ -88,4 +88,5 @@ def render_ratchet(result: Ratchet, base: str) -> str:
 
 def ratchet_json(result: Ratchet, base: str) -> str:
     return json.dumps({"base": base, "files": result.files, "worse": [asdict(w) for w in result.worse],
-                       "not_measured": result.not_measured, "skipped": result.skipped}, indent=2, ensure_ascii=False)
+                       "not_measured": result.not_measured, "skipped": result.skipped,
+                       "unmeasured": result.unmeasured}, indent=2, ensure_ascii=False)
