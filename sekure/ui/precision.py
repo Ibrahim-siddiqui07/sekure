@@ -9,7 +9,7 @@ from collections import Counter
 
 from .tokens import delta_e
 
-THICKNESS_LIMIT = 0.06     # ink density or stem width may differ by 6%
+THICKNESS_LIMIT = 0.06     # stem width may differ by 6% (ink density is reported, never gated)
 ADVANCE_LIMIT = 0.02       # advance width of the sample string may differ by 2%
 LETTER_SPACING_EM = 0.01
 COLOR_DELTA_E = 3.0
@@ -67,6 +67,11 @@ def _rel(master: float, ref: float) -> float:
     return master / ref - 1 if ref > 0 else 0.0
 
 
+def thickness_text(stem: float, ink: float, other: str) -> str:
+    return (f"type {'heavier' if stem > 0 else 'lighter'} than {other}: stem {stem:+.0%} "
+            f"(limit {THICKNESS_LIMIT:.0%}; ink {ink:+.0%}, diagnostic)")
+
+
 def _compare_style(label: str, r: dict, m: dict, r_ls: float, m_ls: float) -> tuple[dict, list, list, list]:
     findings, notes = [], []
     if m["fw"] != r["fw"]:
@@ -82,13 +87,15 @@ def _compare_style(label: str, r: dict, m: dict, r_ls: float, m_ls: float) -> tu
     if abs(advance) > ADVANCE_LIMIT:
         findings.append(f"{label}: type {'wider' if advance > 0 else 'narrower'} than the reference by "
                         f"{abs(advance):.1%} (limit {ADVANCE_LIMIT:.0%})")
+    # Thickness gates on stem width only. Ink per advance moves with width too, which advance already gates, so it
+    # is reported as a diagnostic and never gates.
     ink, stem = _rel(m["ink"], r["ink"]), _rel(m["stem"], r["stem"])
-    if max(abs(ink), abs(stem)) > THICKNESS_LIMIT:
-        lead = ink if abs(ink) >= abs(stem) else stem
-        findings.append(f"{label}: type {'heavier' if lead > 0 else 'lighter'} than the reference: ink {ink:+.0%}, "
-                        f"stem {stem:+.0%} (limit {THICKNESS_LIMIT:.0%})")
+    if abs(stem) > THICKNESS_LIMIT:
+        findings.append(f"{label}: {thickness_text(stem, ink, 'the reference')}")
+    elif abs(ink) > THICKNESS_LIMIT:
+        notes.append(f"{label}: ink density {ink:+.0%} vs the reference (diagnostic, not gated; stem {stem:+.0%})")
     info = {"reference": r, "master": m, "ink": round(ink, 4), "stem": round(stem, 4), "advance": round(advance, 4)}
-    scores = [max(0.0, 1.0 - max(abs(ink), abs(stem)) / THICKNESS_LIMIT / 2),
+    scores = [max(0.0, 1.0 - abs(stem) / THICKNESS_LIMIT / 2),
               max(0.0, 1.0 - abs(advance) / ADVANCE_LIMIT / 2)]
     return info, findings, notes, scores
 

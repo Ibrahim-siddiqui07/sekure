@@ -40,13 +40,16 @@ def test_identical_regions_have_no_precision_findings():
 def test_heavier_type_names_region_direction_and_amount():
     result = run(styled(ink=0.2492, stem=0.1062))
     assert result["findings"] == [
-        "card-1 (e3): type heavier than the reference: ink +10%, stem +12% (limit 6%)"]
+        "card-1 (e3): type heavier than the reference: stem +12% (limit 6%; ink +10%, diagnostic)"]
 
 
 def test_lighter_type_and_small_drift_within_limit():
     assert run(styled(ink=0.2197, stem=0.0920))["findings"] == []  # -3%: inside the 6% limit
     result = run(styled(ink=0.1812, stem=0.0948))
-    assert result["findings"] == ["card-1 (e3): type lighter than the reference: ink -20%, stem +0% (limit 6%)"]
+    assert result["findings"] == [], "ink density is a diagnostic, never a gate"
+    assert "card-1 (e3): ink density -20% vs the reference (diagnostic, not gated; stem +0%)" in result["notes"]
+    result = run(styled(ink=0.2265, stem=0.0850))
+    assert result["findings"] == ["card-1 (e3): type lighter than the reference: stem -10% (limit 6%; ink +0%, diagnostic)"]
 
 
 def test_weight_style_spacing_and_advance():
@@ -145,14 +148,14 @@ def test_thickness_is_compared_per_text_size():
     master = cap.sanitize(master_raw | {"ts": [STYLE, [0, 700, 0, 1, 18.9, 0.23, 0.14]]}, with_refs=True)
     result = match.compare({"1440": ref}, {"1440": master}, match.load_manifest(CARD))["widths"]["1440"]
     assert result["findings"] == [
-        "card-1 (e3) 24px text: type heavier than the reference: ink +15%, stem +17% (limit 6%)"]
+        "card-1 (e3) 24px text: type heavier than the reference: stem +17% (limit 6%; ink +15%, diagnostic)"]
     assert set(result["pairs"][0]["type"]) == {"24", "16"}
 
 
-def test_calcom_display_cut_fails_thickness_and_measured_pick_halves_the_error():
-    """Regression (real numbers): UI-1.5 matched calSans by name to Cal Sans, the display cut, and the body copy came
-    out far too heavy. Picking by measurement (Inter Tight) brings stem within the limit and cuts the ink error by more
-    than two thirds, but no free face in the table matches the reference's text cut within 6% ink / 2% advance."""
+def test_calcom_display_cut_fails_thickness_and_a_google_only_pick_still_fails_width():
+    """Regression (real numbers): UI-1.5 matched calSans by name to Cal Sans from Google Fonts, the display cut, and
+    the body copy came out far too heavy (stem +57%). The best Google-only pick (Inter Tight) passes thickness (stem
+    -4%) but is still 3.8% too wide; the official Cal Sans release fixes that (see test_ui_fonts)."""
     import json
     from pathlib import Path
 
@@ -166,7 +169,8 @@ def test_calcom_display_cut_fails_thickness_and_measured_pick_halves_the_error()
     before, before_findings = type_of("display_cut")
     after, after_findings = type_of("measured")
     assert before["ink"] > 0.25 and before["stem"] > 0.5
-    assert any("type heavier than the reference: ink +29%, stem +57%" in f for f in before_findings)
+    assert any("type heavier than the reference: stem +57% (limit 6%; ink +29%, diagnostic)" in f
+               for f in before_findings)
     assert abs(after["stem"]) <= precision.THICKNESS_LIMIT
-    assert abs(after["ink"]) < abs(before["ink"]) / 3
-    assert any("lighter than the reference: ink -9%, stem -4%" in f for f in after_findings)
+    assert not any("heavier" in f or "lighter" in f for f in after_findings)
+    assert any("type wider than the reference by 3.8%" in f for f in after_findings)

@@ -123,10 +123,8 @@ def _text_diffs(m: dict, p: dict, master: dict, port: dict, m_at: tuple, p_at: t
             out.append(f"italic in the {'port' if p_ts['it'] else 'master'} only")
         elif p["fw"] == m["fw"]:
             ink, stem = precision._rel(p_ts["ink"], m_ts["ink"]), precision._rel(p_ts["stem"], m_ts["stem"])
-            if max(abs(ink), abs(stem)) > precision.THICKNESS_LIMIT:
-                lead = ink if abs(ink) >= abs(stem) else stem
-                out.append(f"type {'heavier' if lead > 0 else 'lighter'} than the master: ink {ink:+.0%}, "
-                           f"stem {stem:+.0%} (limit {precision.THICKNESS_LIMIT:.0%})")
+            if abs(stem) > precision.THICKNESS_LIMIT:
+                out.append(precision.thickness_text(stem, ink, "the master"))
     m_ls, p_ls = m["ls"] / max(m["fs"], 1.0), p["ls"] / max(p["fs"], 1.0)
     if abs(p_ls - m_ls) > precision.LETTER_SPACING_EM:
         out.append(f"letter-spacing {p_ls:+.3f}em vs master {m_ls:+.3f}em")
