@@ -52,7 +52,8 @@ SLOP_DETECTORS = ("slop.comments.python", "slop.comments.js", "slop.dupes", "slo
                   "slop.handlers.js")
 SLOP_UNITS = ["a ", "`", "/*", "(", "'", "${", "a/**/", "x // y\n", "# x\n", "i += 1  # increment i\n",
               "# ... rest of the code ", "\n", "a\n", "x = 1\n", ";", "catch ", "catch(", "catch{", "} catch (e) { ",
-              "try:\n    x\nexcept Exception:\n    pass\n", "catch (e) { console.log(", "console.log(x);"]
+              "try:\n    x\nexcept Exception:\n    pass\n", "catch (e) { console.log(", "console.log(x);",
+              "/* alpha beta */x"]  # many comments on one long code line (review: per-comment vocabulary rebuild)
 
 
 def adversarial(unit: str, size: int = SIZE) -> str:

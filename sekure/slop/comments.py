@@ -149,17 +149,19 @@ def _step_narration(text: str) -> bool:
     return bool(_STEP.match(text.strip()))
 
 
-def _narrates(comment: Comment, lexed: Lexed, comment_lines: set[int]) -> bool:
+def _narrates(comment: Comment, lexed: Lexed, comment_lines: set[int], vocabulary: dict[int, set[str]]) -> bool:
+    """`vocabulary` caches each code line's words: a line carrying many comments is analysed once, not per comment."""
     if comment.trailing:
-        code = lexed.code.get(comment.line, "")
+        line = comment.line
     else:
         if comment.line - 1 in comment_lines or comment.line + 1 in comment_lines:
             return False  # part of a comment block: prose, not narration
-        code = lexed.code.get(comment.line + 1, "")
-    if not code.strip():
-        return False
+        line = comment.line + 1
+    if line not in vocabulary:
+        code = lexed.code.get(line, "")
+        vocabulary[line] = _code_vocabulary(code) if code.strip() else set()
     words = _content_words(comment.text[:MAX_COMMENT_CHARS])
-    return bool(words) and set(words) <= _code_vocabulary(code)
+    return bool(words) and bool(vocabulary[line]) and set(words) <= vocabulary[line]
 
 
 def unexplained(text: str, lang: str) -> bool:
@@ -178,10 +180,11 @@ def unexplained(text: str, lang: str) -> bool:
 def narrating_lines(lexed: Lexed) -> list[int]:
     """Lines of narrating comments (restating the code, or step narration), before the per-file threshold."""
     standalone = {c.line for c in lexed.comments if not c.trailing}
+    vocabulary: dict[int, set[str]] = {}
     lines: list[int] = []
     for comment in lexed.comments:
         head = comment.text[:MAX_COMMENT_CHARS]
-        if not _RESIDUE.search(head) and (_step_narration(head) or _narrates(comment, lexed, standalone)):
+        if not _RESIDUE.search(head) and (_step_narration(head) or _narrates(comment, lexed, standalone, vocabulary)):
             lines.append(comment.line)
     return lines
 
