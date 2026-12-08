@@ -15,9 +15,10 @@ from pathlib import Path
 from .browser import Session
 
 # Calibrated on the UI-1.5 proofs (spec, "UI-2 as built"), gated regions at three widths: cal.com round 3 min 0.746,
-# median 0.896 (1 of 21 under 0.75); pricing round 4 min 0.826, median 0.905 (0 of 12); the UI-1 wireframe min 0.441,
-# median 0.731 (14 of 21 under).
-SSIM_LIMIT = 0.75          # a gated region below this looks different from the reference
+# median 0.896; pricing round 4 min 0.826, median 0.905; the UI-1 wireframe min 0.441, median 0.731 (9 of 21 under
+# 0.70; the density gate is what rejects the wireframe). 0.75 failed a good master, so the limit is 0.70: it catches a
+# wrong layout inside a region (0.69 in the synthetic test), not a single missing divider or moved icon.
+SSIM_LIMIT = 0.70          # a gated region below this looks different from the reference
 SSIM_SIZE = 32             # crops are box-averaged to this width
 SSIM_BLUR_PX = 1.5         # Gaussian sigma at the compare size, so placeholder copy reads as texture
 MEDIA_SHARE = 0.25         # photo or video over this share of a region: clean-room shapes never match it

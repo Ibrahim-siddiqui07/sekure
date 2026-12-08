@@ -85,7 +85,7 @@ def test_check_fails_a_region_that_looks_different(fake, tmp_path, capsys, monke
     fake.env("FAKE_AB_SSIM", "0.4")
     assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 1
     out = capsys.readouterr().out
-    assert "card-1 (e3): looks different from the reference (SSIM 0.40, limit 0.75)" in out
+    assert "card-1 (e3): looks different from the reference (SSIM 0.40, limit 0.7)" in out
     assert "title (e1): text-only region, SSIM 0.40 (reported, not gated)" in out
 
 

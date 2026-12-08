@@ -69,7 +69,7 @@ Density is measured, so a box with a few chips fails. Rebuild each widget as the
   - column counts, which must be equal;
   - **type thickness** for each region's main text sizes, measured on canvas: font-weight and italic equal, letter-spacing within 0.01em, advance width within 2%, ink density and stem width within 6%. A finding says "heavier" or "lighter" and by how much. Fix it with the font (re-run `tokens`), never by faking weight;
   - **region style**: background and text colour (ΔE ≤ 3), border width and colour, radius (1 px), shadow on both or neither, opacity, and icon size (1 px);
-  - **region similarity**: blurred grayscale SSIM of each region crop, which must be at least 0.75. This catches a wrong widget shape, a missing divider or a misplaced icon. Text-only and mostly-photo regions are reported but not gated.
+  - **region similarity**: blurred grayscale SSIM of each region crop, which must be at least 0.70. This catches a wrong layout inside a region, such as blocks moved or a widget of a different shape. It does not catch small details like a missing 2 px divider or one moved icon: look for those in the zoomed crops. Text-only and mostly-photo regions are reported but not gated.
 - The 0–100 score is context only; pass/fail is the gate.
 
 ## 6. Judge
