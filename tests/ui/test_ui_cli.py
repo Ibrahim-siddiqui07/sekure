@@ -210,6 +210,7 @@ def test_font_unavailable_fails_until_the_gap_is_accepted(fake, tmp_path, capsys
     assert "font: FAIL" in out and "font-unavailable: no available font matches Inter within the limits" in out
     assert "the closest is " in out and "advance -" in out and f"sekure ui tokens {run} --font <family>" in out
     assert "--accept-font-gap" in out
+    tokens.write_tokens(run, None, font="Inter")   # the master renders Inter, so its gap is the one to accept
     assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run, "--accept-font-gap"]) == 0
     out = capsys.readouterr().out
     assert "font: gap accepted by the user (--accept-font-gap)" in out
@@ -217,3 +218,21 @@ def test_font_unavailable_fails_until_the_gap_is_accepted(fake, tmp_path, capsys
     assert report["font"]["accepted"] and report["font"]["findings"]
     notes = [n for r in report["match"]["widths"].values() for n in r["notes"]]
     assert any(n.startswith("accepted font gap: ") and "narrower" in n for n in notes)
+
+
+
+def test_accepting_the_font_gap_only_covers_text_in_the_unfitting_font():
+    matched = {"missing_widths": [], "passed": False, "widths": {"1440": {
+        "passed": False, "notes": [],
+        "findings": ["a (e1) 12px text: type wider than the reference by 20.0% (limit 2%)",
+                     "a (e1) 14px text: type heavier than the reference: stem +30% (limit 6%; ink +20%, diagnostic)",
+                     "b (e9): type lighter than the reference: stem -9% (limit 6%; ink -6%, diagnostic)"],
+        "pairs": [{"id": "a", "ref": "e1", "type": {"12": {"master": {"ff": 1}}, "14": {"master": {"ff": 0}}}},
+                  {"id": "b", "ref": "e9", "type": {"12": {"master": {"ff": 1}}}}]}}}
+    caps = {"1440": {"fonts": [["Cal Sans UI", "sans-serif"], ["JetBrains Mono", "ui-monospace"]]}}
+    uck.accept_font_gap(matched, caps, {"JetBrains Mono"})
+    result = matched["widths"]["1440"]
+    assert result["findings"] == [
+        "a (e1) 14px text: type heavier than the reference: stem +30% (limit 6%; ink +20%, diagnostic)"]
+    assert len(result["notes"]) == 2 and all(n.startswith("accepted font gap: ") for n in result["notes"])
+    assert not result["passed"] and not matched["passed"]

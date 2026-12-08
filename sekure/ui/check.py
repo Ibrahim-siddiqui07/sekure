@@ -39,12 +39,38 @@ def font_findings(run_id: str) -> list[str]:
     return out
 
 
-def accept_font_gap(matched: dict) -> None:
-    """The user accepted the font gap: stem and advance findings become notes; weight, style and the rest still gate."""
-    for result in matched["widths"].values():
+def unfit_families(run_id: str) -> set[str]:
+    path = cap.run_dir(run_id) / "tokens.json"
+    if not path.is_file():
+        return set()
+    return {f["family"] for f in json.loads(path.read_text(encoding="utf-8")).get("font", [])
+            if f.get("gap") and not f["gap"].get("fits", True) and f.get("family")}
+
+
+def _gap_labels(pair: dict, fonts: list, unfit: set[str]) -> set[str]:
+    """Finding labels of the pair's text sizes that the master renders in a font whose gap was accepted."""
+    labels = set()
+    name = f"{pair['id']} ({pair['ref']})"
+    for size, info in (pair.get("type") or {}).items():
+        ff = info.get("master", {}).get("ff", -1)
+        family = fonts[ff][0] if 0 <= ff < len(fonts) and fonts[ff] else None
+        if family in unfit:
+            labels.add(f"{name} {size}px text")
+            if len(pair["type"]) == 1:
+                labels.add(name)
+    return labels
+
+
+def accept_font_gap(matched: dict, master_caps: dict, unfit: set[str]) -> None:
+    """The user accepted the font gap. Stem and advance findings on text the master renders in an unfitting font
+    become notes; everything else, including stem and advance on text in a fitting font, still gates."""
+    for width, result in matched["widths"].items():
+        fonts = master_caps.get(width, {}).get("fonts", [])
+        labels = set().union(*(_gap_labels(p, fonts, unfit) for p in result.get("pairs", []))) if result.get(
+            "pairs") else set()
         kept = []
         for finding in result["findings"]:
-            if any(kind in finding for kind in FONT_GAP_FINDINGS):
+            if any(kind in finding for kind in FONT_GAP_FINDINGS) and finding.split(":", 1)[0] in labels:
                 result["notes"].append(f"accepted font gap: {finding}")
             else:
                 kept.append(finding)
@@ -131,7 +157,7 @@ def check(master: Path, run_id: str, manifest: Path | None = None,
         matched["limits"]["ssim"] = similarity.SSIM_LIMIT
     font_gap = font_findings(run_id)
     if font_gap and accept_gap:
-        accept_font_gap(matched)
+        accept_font_gap(matched, master_caps, unfit_families(run_id))
     result_gates = static + gates.capture_gates(master.name, master_caps)
     report = {
         "round": number, "limit": ROUND_LIMIT, "run": run_id, "master": str(master.resolve()),

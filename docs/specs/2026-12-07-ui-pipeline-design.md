@@ -222,7 +222,7 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
   - `tokens --font <family>` forces a family (reason `forced`). Each font entry records `gap`: the worst style's weight, advance, stem, ink and whether all styles fit.
 - **Thickness gate.** Stem width ≤ 6%. Advance (≤ 2%), weight and style are gated as before. Ink density is printed as a diagnostic in the finding, or as a note when only ink is off, and never gates.
 - **font-unavailable.** When the run's chosen font does not fit, `check` adds a font finding. It names the closest font, its stem and advance gap, and the fix (`--font`, or the brand's own licensed files).
-  - The gate fails until `check --accept-font-gap`. That flag turns stem and advance findings into "accepted font gap" notes; weight, style and everything else still gate.
+  - The gate fails until `check --accept-font-gap`. That flag turns stem and advance findings into "accepted font gap" notes, but only on text the master renders in a family whose gap does not fit. Stem and advance on text in a fitting font, weight, style and everything else still gate.
   - The report records `font.accepted`. Nothing passes silently.
 - **SSIM limit 0.70.** Gated regions at all widths, at 32 px:
 
@@ -255,7 +255,8 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
 
   - Round 2 cut thickness findings from 26 to 9 at each width.
   - Of the remaining 11 type findings in round 3, 9 sit at a size where the master's CSS uses a different weight than the reference. Those are master bugs the weight findings name.
-  - The other 2 are the code sample in JetBrains Mono, where no free mono font fits. The font finding says so: stem −10%, advance −0.3%.
+  - The other 2 are card-5's 12 px code sample. The reference sets it in a mono stack, but the master renders it in Cal Sans UI: a master bug (advance −20.9%), not a font gap.
+  - Separately, no free mono font fits the reference's mono stack. The font-unavailable finding names JetBrains Mono: stem −10%, advance −0.3%.
   - `tests/ui/fixtures/calcom_type.json` now also holds the round 2 card text, which passes stem and advance.
 
 ### Part B: port
