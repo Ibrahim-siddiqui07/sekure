@@ -46,6 +46,12 @@ Polish and brief modes use these gates as their measured check.
 - **UI-1:** match mode end to end, in HTML/CSS only: capture, tokens, master, structural check, judge, 5-round loop. Shown working on one real reference before anything else is built.
 - **UI-2:** port to the stack, with the master as the pixel reference.
 - **UI-3:** polish and brief modes (quality gates plus the judge).
+  - **2026-12-08, from `docs/research/research-creativity-and-intent.md`:** UI-3 adds three on-demand steps.
+    1. **Directions:** 5 directions with verbalized probabilities; drop the known default looks; the user picks, or an autonomous run takes the least typical one that fits the brief.
+    2. **Brief expansion:** a one-turn brief with goal, repo constraints, checkable acceptance criteria, and numbered assumptions the user can veto.
+    3. **One question only:** asked only when the directions or assumptions split on something the repo can't settle.
+
+    None of them adds always-on tokens. No "be creative" lines or standalone ban lists.
 - **UI-4:** extract-design-system mode as its own command (mostly falls out of UI-1).
 
 ## Verified
