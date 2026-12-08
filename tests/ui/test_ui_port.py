@@ -125,3 +125,24 @@ def test_emit_without_fetched_fonts_uses_generic_fallbacks(tmp_path):
     written = {str(p.relative_to(root)) for p in port.emit(port.detect(root), run, root)}
     assert written == {"app/sekure/theme.css"}
     assert '--font-1: "Inter", system-ui, sans-serif;' in (root / "app/sekure/theme.css").read_text()
+
+
+def test_emit_refuses_to_overwrite_changed_files_without_force(tmp_path, capsys):
+    from sekure import cli
+
+    root = project(tmp_path, **NEXT_V4)
+    run = run_with_tokens(tmp_path)
+    stack = port.detect(root)
+    first = port.emit(stack, run, root)
+    assert sorted(port.emit(stack, run, root)) == sorted(first), "unchanged files are rewritten freely"
+    (root / "app/sekure/theme.css").write_text("/* edited by hand */\n")
+    (root / "app/sekure/fonts/inter-400.woff2").write_bytes(b"wOF2 other")
+    with pytest.raises(port.PortError) as err:
+        port.emit(stack, run, root)
+    assert "app/sekure/fonts/inter-400.woff2" in str(err.value) and "app/sekure/theme.css" in str(err.value)
+    assert "--force" in str(err.value) and "fonts.ts" not in str(err.value)
+    assert (root / "app/sekure/theme.css").read_text() == "/* edited by hand */\n", "nothing was written"
+    assert cli.main(["ui", "port", str(root), "--run", run]) == 2
+    assert "--force" in capsys.readouterr().err
+    assert cli.main(["ui", "port", str(root), "--run", run, "--force"]) == 0
+    assert ":root {" in (root / "app/sekure/theme.css").read_text()

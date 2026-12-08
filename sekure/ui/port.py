@@ -167,16 +167,32 @@ def _generic(font: dict) -> str:
     return value.split(", ", 1)[1] if font.get("family") and ", " in value else "sans-serif"
 
 
-def emit(stack: Stack, run_id: str, project: Path) -> list[Path]:
-    """Write the run's tokens (and fetched fonts with their licences) into <app or src>/sekure/ in the project."""
+MAX_EXISTING_BYTES = 8 * 1024 * 1024
+
+
+def _differs(target: Path, content: str | bytes) -> bool:
+    """True when target exists with other content (or cannot be compared safely)."""
+    if not target.exists() and not target.is_symlink():
+        return False
+    if target.is_symlink() or not target.is_file():
+        return True
+    try:
+        existing = fsutil.read_capped(target, MAX_EXISTING_BYTES)
+    except (ValueError, OSError):
+        return True
+    return existing != (content.encode("utf-8") if isinstance(content, str) else content)
+
+
+def emit(stack: Stack, run_id: str, project: Path, force: bool = False) -> list[Path]:
+    """Write the run's tokens (and fetched fonts with their licences) into <app or src>/sekure/ in the project.
+    Files that already exist with other content (edited by hand, or from another run) are not overwritten without
+    `force`: they are listed and nothing is written."""
     built = _built(run_id)
     base = project / stack.sekure_dir
-    written: list[Path] = []
+    planned: list[tuple[Path, str | bytes]] = []
 
     def write(rel: str, content: str | bytes) -> None:
-        target = base / rel
-        fsutil.safe_write(target, content, root=project)
-        written.append(target)
+        planned.append((base / rel, content))
 
     root_lines, theme_lines, faces, local_fonts = [], [], [], []
     for group, master_prefix, tw_prefix in TOKEN_ALIASES:
@@ -236,7 +252,16 @@ def emit(stack: Stack, run_id: str, project: Path) -> list[Path]:
             names.append(f"font{number}.variable")
         lines.append(f"export const sekureFonts = [{', '.join(names)}].join(\" \");")
         write("fonts.ts", "\n".join(lines) + "\n")
-    return written
+    changed = [target for target, content in planned if _differs(target, content)]
+    if changed and not force:
+        root = project.resolve()
+        names = ", ".join(str(p.resolve().relative_to(root)) if p.resolve().is_relative_to(root) else str(p)
+                          for p in changed)
+        raise PortError(f"{len(changed)} file(s) already exist with other content: {names}. Nothing was written; "
+                        "rerun with --force to overwrite them")
+    for target, content in planned:
+        fsutil.safe_write(target, content, root=project)
+    return [target for target, _ in planned]
 
 
 # ---------- serving the project ----------

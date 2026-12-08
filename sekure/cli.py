@@ -303,7 +303,7 @@ def cmd_ui_port(args: argparse.Namespace) -> int:
     project = Path(args.project)
     stack = uip.detect(project)
     print(f"stack: {stack.describe()}")
-    for path in uip.emit(stack, args.run, project):
+    for path in uip.emit(stack, args.run, project, force=args.force):
         print(f"wrote {path.relative_to(project.resolve()) if path.is_absolute() else path}")
     print(f"next: write the components, a preview route that renders the master's section, then "
           f"sekure ui port-check {args.project} --run {args.run} --master <master.html> --route <route>")
@@ -351,6 +351,7 @@ def _add_ui(sub: argparse._SubParsersAction) -> None:
     port_p = actions.add_parser("port", help="detect the project's stack and write the run's tokens and fonts into it")
     port_p.add_argument("project")
     port_p.add_argument("--run", required=True)
+    port_p.add_argument("--force", action="store_true", help="overwrite sekure/ files that were changed since")
     port_p.set_defaults(fn=cmd_ui_port)
     pc_p = actions.add_parser("port-check", help="one port round: build, serve, and diff the port against the master")
     pc_p.add_argument("project")

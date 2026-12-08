@@ -348,6 +348,7 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
     - On Tailwind v3, `tailwind.theme.cjs` holds a `theme.extend` snippet.
     - The fetched font files and their licence go in `fonts/`.
     - On Next.js, `fonts.ts` loads them with `next/font/local`, exposing `--sekure-font-N`.
+  - **No silent overwrite.** If `theme.css`, `fonts.ts`, `tailwind.theme.cjs` or a font file already exists with other content, `port` lists them, writes nothing and exits 2. `--force` overwrites them.
   - **Font placement.** `--font-N` reads `--sekure-font-N`, so the font class goes on `<html>`. Without fetched fonts, the family name with its generic fallback is used.
 - **`sekure ui port-check <project> --run <run> --master <html> [--route /sekure-preview]`** (`portcheck.py`).
   - **Build and serve.** It builds with the project's own CLI (`next build`, then `next start -H 127.0.0.1 -p <free port>`; or `vite build` + `vite preview`), using an argv list, never a shell.

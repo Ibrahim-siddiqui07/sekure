@@ -11,6 +11,7 @@ Do this only after `sekure ui check` passes, or after the user accepts what is s
   - `tailwind.theme.cjs` (Tailwind v3). Spread it into `theme.extend`.
   - `fonts/`: the free font files fetched by `sekure ui tokens`, with their licence next to them.
   - `fonts.ts` (Next). This is `next/font/local` with a CSS variable per font. Put `sekureFonts` in the `className` of `<html>` in the root layout. `--font-N` is defined on `:root`, so it can only read the variable there.
+- If a file there already exists with other content (edited by hand, or from another run), port lists it, writes nothing and exits 2. Ask the user before rerunning with `--force`.
 - Without fetched fonts, `--font-N` falls back to the family name and generic family. Run `sekure ui tokens <run>` first if you want the files.
 
 ## 2. Wire the theme
