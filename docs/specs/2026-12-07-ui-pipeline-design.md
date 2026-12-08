@@ -214,6 +214,13 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
   - The source and licence are written in `tokens.css` and in `<run>/fonts/LICENSE`, which records every family, its source, its licence URL and the licence text.
   - calcom/font's Cal Sans 2.020 has four real weights, so it supersedes Google's older single-weight Cal Sans.
   - Every cut was measured like the Google table and is a candidate.
+  - **Download checks.**
+    - Only https URLs on the fixed hosts are fetched, and the final URL after redirects must pass the same check.
+    - The body must match `Content-Length`; a short read is an error.
+    - A family's weights are written under temporary names and renamed into the cache only when every weight and the licence succeeded.
+    - Official files and licences must match the SHA-256 pinned in `fonts.OFFICIAL_SHA256` (198 files at the pinned commits).
+    - A Google Fonts licence must name the licence with its version (`SIL Open Font License` and `Version 1.1`, or `Apache License` and `Version 2.0`) and must not negate it ("not released under", "not licensed under", and similar).
+    - A cached fallback notice is retried and never reported as verified. `tokens.json` records `licence_verified`, and the tokens notes say "licence text NOT verified" when it is false.
 - **Chooser.**
   - Ranking is:
     1. whether every reference style fits the gate limits (stem ≤ 6%, advance ≤ 2%);

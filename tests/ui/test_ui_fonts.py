@@ -2,7 +2,7 @@ import pytest
 
 from sekure.ui import fonts
 
-from .conftest import FakeFontServer
+from .conftest import LICENCE_TEXT as LICENCE, FakeFontServer
 
 REAL_OPEN = fonts._open  # captured before the autouse no-network guard replaces it
 
@@ -89,6 +89,11 @@ def test_default_opener_errors_become_font_errors(monkeypatch):
         REAL_OPEN("https://fonts.googleapis.com/css2?family=Inter", 1, 10)
 
     class Big:
+        headers: dict = {}
+
+        def geturl(self):
+            return "https://fonts.googleapis.com/css2?family=Inter"
+
         def __enter__(self):
             return self
 
@@ -175,7 +180,7 @@ def test_official_cuts_are_pinned_and_open_licensed():
     assert fonts.source_url("Inter") == "https://fonts.google.com/specimen/Inter"
 
 
-def test_official_fetch_verifies_the_licence_before_any_font(tmp_path):
+def test_official_fetch_verifies_the_licence_before_any_font(tmp_path, fake_official_hashes):
     server = FakeFontServer()
     faces = fonts.fetch("Cal Sans UI", tmp_path, opener=server)
     commit = fonts.OFFICIAL_REPOS["calcom/font"][0]
@@ -263,3 +268,132 @@ def test_latin_faces_accept_google_kit_urls():
                 "https://fonts.gstatic.com/../x", "http://fonts.gstatic.com/x.woff2"):
         sheet = f"@font-face{{font-weight:400;src:url({bad});unicode-range:U+0000-00FF}}"
         assert fonts.latin_faces(sheet) == [], bad
+
+
+def _serve(handler):
+    import http.server
+    import threading
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def test_open_rejects_a_short_read_against_content_length():
+    import http.server
+
+    class Short(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "100000")
+            self.end_headers()
+            self.wfile.write(b"wOF2" + b"\0" * 6)
+            self.wfile.flush()
+            self.close_connection = True
+
+        def log_message(self, *a):
+            pass
+
+    server = _serve(Short)
+    url = f"http://127.0.0.1:{server.server_address[1]}/x.woff2"
+    with pytest.raises(fonts.FontError, match="short read|could not fetch"):
+        REAL_OPEN(url, 5, fonts.MAX_FONT_BYTES, allowed=lambda u: True)
+    server.shutdown()
+
+
+def test_open_checks_the_final_url_after_redirects():
+    import http.server
+
+    class Other(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"wOF2-from-OTHER-host")
+
+        def log_message(self, *a):
+            pass
+
+    other = _serve(Other)
+
+    class Hop(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://localhost:{other.server_address[1]}/evil")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    hop = _serve(Hop)
+    start = f"http://127.0.0.1:{hop.server_address[1]}/"
+    with pytest.raises(fonts.FontError, match="redirected"):
+        REAL_OPEN(start + "x.woff2", 5, 1000, allowed=lambda u: u.startswith(start))
+    with pytest.raises(fonts.FontError, match="not an allowed"):
+        REAL_OPEN("http://fonts.gstatic.com/s/x.woff2", 5, 1000)   # plain http is never allowed
+    assert fonts.allowed_url("https://fonts.gstatic.com/s/inter/x.woff2")
+    assert fonts.allowed_url(fonts.licence_url("Inter")) and fonts.allowed_url(fonts.official_file_url("Cal Sans UI", 400))
+    assert not fonts.allowed_url("https://fonts.gstatic.com.evil.test/x.woff2")
+    assert not fonts.allowed_url("https://raw.githubusercontent.com/someone/else/main/x.woff2")
+    hop.shutdown()
+    other.shutdown()
+
+
+def test_a_partial_download_never_reaches_the_cache(tmp_path, fake_official_hashes):
+    calls = []
+
+    def flaky(url, timeout, limit):
+        calls.append(url)
+        if url.endswith("SemiBold.woff2"):
+            raise fonts.FontError("connection reset")
+        return FakeFontServer()(url, timeout, limit)
+
+    with pytest.raises(fonts.FontError, match="connection reset"):
+        fonts.fetch("Cal Sans", tmp_path, flaky)
+    assert not [p.name for p in tmp_path.iterdir() if not p.name.endswith("LICENSE.txt")]
+    faces = fonts.fetch("Cal Sans", tmp_path, FakeFontServer())
+    assert [w for w, _, _ in faces] == [400, 500, 600, 700]
+
+
+def test_official_files_must_match_their_pinned_hashes(tmp_path, fake_official_hashes):
+    def tampered(url, timeout, limit):
+        if url.endswith("Bold.woff2"):
+            return b"wOF2" + b"\1" * 32
+        return FakeFontServer()(url, timeout, limit)
+
+    with pytest.raises(fonts.FontError, match="SHA-256"):
+        fonts.fetch("Cal Sans UI", tmp_path, tampered)
+    assert not list(tmp_path.glob("*.woff2"))
+
+    def other_licence(url, timeout, limit):
+        if url.endswith(".txt"):
+            return (LICENCE + " (edited)").encode()
+        return FakeFontServer()(url, timeout, limit)
+
+    with pytest.raises(fonts.FontError, match="licence"):
+        fonts.fetch("Cal Sans UI", tmp_path / "b", other_licence)
+
+
+def test_every_official_file_and_licence_has_a_pinned_hash():
+    for family in fonts.OFFICIAL:
+        for weight in fonts.TABLE_WEIGHTS:
+            assert len(fonts.pinned_sha256(fonts.official_file_url(family, weight)) or "") == 64, (family, weight)
+        assert len(fonts.pinned_sha256(fonts.licence_url(family)) or "") == 64, family
+
+
+def test_google_licence_needs_the_ofl_identifier_and_no_negation():
+    ofl = "Copyright 2020 The Inter Project Authors\nThis Font Software is licensed under the SIL Open Font License, Version 1.1.\n"
+    assert fonts.licence_verified(ofl, "OFL-1.1")
+    assert not fonts.licence_verified("This font is NOT released under the SIL Open Font License, Version 1.1.", "OFL-1.1")
+    assert not fonts.licence_verified("It is not licensed under the SIL Open Font License, Version 1.1.", "OFL-1.1")
+    assert not fonts.licence_verified("SIL Open Font License, all rights reserved", "OFL-1.1"), "no version 1.1"
+    assert fonts.licence_verified("Apache License\nVersion 2.0, January 2004\n", "Apache-2.0")
+
+
+def test_a_cached_licence_notice_is_not_reported_as_verified(tmp_path):
+    def offline(url, timeout, limit):
+        raise fonts.FontError("404")
+
+    assert fonts._fetch_licence("Inter", tmp_path, offline)[1] is False
+    assert fonts._fetch_licence("Inter", tmp_path, offline)[1] is False, "the notice is not a licence"
+    assert fonts._fetch_licence("Inter", tmp_path, FakeFontServer())[1] is True, "retried and replaced"
+    assert fonts.licence_status("Inter", tmp_path) is True

@@ -55,3 +55,17 @@ GOOGLE_CSS = """/* cyrillic */
 @font-face { font-family: 'Inter'; font-weight: 500; src: url(https://evil.example/x.woff2) format('woff2');
   unicode-range: U+0000-00FF; }
 """
+
+
+@pytest.fixture
+def fake_official_hashes(monkeypatch):
+    """Pin the fake server's bytes as the official files' hashes, so official fetches can run offline."""
+    import hashlib
+
+    from sekure.ui import fonts
+
+    font = hashlib.sha256(b"wOF2" + b"\0" * 32).hexdigest()
+    licence = hashlib.sha256(LICENCE_TEXT.encode()).hexdigest()
+    pinned = {path: (licence if path.endswith(".txt") else font) for path in fonts.OFFICIAL_SHA256}
+    monkeypatch.setattr(fonts, "OFFICIAL_SHA256", pinned)
+    return pinned

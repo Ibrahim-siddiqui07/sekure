@@ -192,3 +192,18 @@ def test_fetched_fonts_are_recorded_in_one_licence_file(tmp_path):
     record = (cap.run_dir(run) / "fonts" / "LICENSE").read_text()
     assert record.startswith("Fonts in this folder") and "Inter (OFL-1.1)" in record
     assert "source: https://fonts.google.com/specimen/Inter" in record and "SIL OPEN FONT LICENSE" in record
+
+
+def test_an_unverified_licence_is_named_in_the_notes(tmp_path):
+    def no_licence(url, timeout, limit):
+        if "githubusercontent" in url:
+            raise tokens.fontlib.FontError("404")
+        return FakeFontServer()(url, timeout, limit)
+
+    run = cap.new_run_id()
+    cap.write_json(cap.run_dir(run) / "capture.json", {"version": cap.SCHEMA_VERSION,
+                                                        "widths": {"1440": cap.sanitize(section())}})
+    _, notes = tokens.write_tokens(run, None, fetch=True, opener=no_licence)
+    assert notes == ["Inter (OFL-1.1): weights 400, 700; licence text NOT verified: fetch it before shipping"]
+    font = json.loads((cap.run_dir(run) / "tokens.json").read_text())["font"][0]
+    assert font["licence_verified"] is False

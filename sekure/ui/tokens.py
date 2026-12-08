@@ -200,8 +200,10 @@ def fetch_fonts(built: dict, directory: Path, opener: fontlib.Opener | None = No
             continue
         font["files"] = [str(path) for _, path, _ in fetched]
         font["licence_file"] = str(fontlib.licence_path(font["family"], directory / "fonts"))
+        font["licence_verified"] = fontlib.licence_status(font["family"], directory / "fonts")
         faces.append(fontlib.font_face_css(font["family"], fetched))
-        notes.append(f"{font['family']} ({font['licence']}): weights {', '.join(str(w) for w, _, _ in fetched)}")
+        note = f"{font['family']} ({font['licence']}): weights {', '.join(str(w) for w, _, _ in fetched)}"
+        notes.append(note if font["licence_verified"] else note + "; licence text NOT verified: fetch it before shipping")
     _licence_record(built, directory / "fonts")
     return "".join(faces), notes
 

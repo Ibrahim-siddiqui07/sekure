@@ -254,6 +254,406 @@ OFFICIAL_REPOS = {
     "rsms/inter": ("353b61b9f4430d5f420d56605a6e7993e0941470", "OFL-1.1", "LICENSE.txt", "docs/font-files"),
 }
 WEIGHT_FILES = {400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold"}
+# SHA-256 of every allow-listed file at the pinned commits above ("repo/path" -> hex); a download must match exactly.
+# Regenerate with the commit: every licence and every TABLE_WEIGHTS file of every OFFICIAL family.
+OFFICIAL_SHA256: dict[str, str] = {
+    "calcom/font/OFL.txt":
+        "c6bd569e2bb98d55fcdaeb53918c023741772ea882d470844195f858a41c5551",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSans-Bold.woff2":
+        "e5a781c9ca70ba1e09cce17838ac1e3c764a268bc97342b6be0714200a49935b",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSans-Medium.woff2":
+        "b5315ee2a90bb25fe82c9c9b8e258fc0d7be24e8ae002fc660e5b88f65770d7f",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSans-Regular.woff2":
+        "18a505bea335a2d4e321eafb88b4ab7919df6db24b59876a3261e999dea33943",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSans-SemiBold.woff2":
+        "59c0ae03a8f0d62f920986bf67fdc181bc283eba9f43e6542d05059a854d418d",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansA11y-Bold.woff2":
+        "c77b056d5929851f374138a99fc32f7d55583950086fe5b349149a91e869bfa7",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansA11y-Medium.woff2":
+        "c96528db6da83764ba294f9a5936505a1026554f2d83e12f2fac4724eb6bc2d3",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansA11y-Regular.woff2":
+        "e2e226efe88b2623f36fd5bf6cbd3d306d70e8555673c626122def2ad599e3db",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansA11y-SemiBold.woff2":
+        "a5f9f2f030c15824e6acfa8c95c15aab9b9bf60bf8bc1b7886101564d841dae4",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansA11ySharp-Bold.woff2":
+        "b97b19c298410337ce1ad8a57416f1b74d4f658aa5c18d816f62cc13ad8c5c24",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansA11ySharp-Medium.woff2":
+        "38650cc8f88cc54e5616e195edfa7bafe594548f9630e06e2fa145abb01fc7ea",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansA11ySharp-Regular.woff2":
+        "b8d0289e3c2e2e0fa1faaa06c52dd73da2488880a3b8a08203e90f4ae1b7f237",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansA11ySharp-SemiBold.woff2":
+        "6436acaafbe0f273f9a3ed5a48b3043e957c1c17e6863483013154da792c625f",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansA11yTall-Bold.woff2":
+        "1c16fbd7ac9063986ef908aaab814c78807391fd66095beb5d24cbaaa7c407d7",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansA11yTall-Medium.woff2":
+        "0a9765e4c25bb4566f75207fe135f90baec415cea7314312d182e23f1db6c6a0",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansA11yTall-Regular.woff2":
+        "07bc2619d615b5364f963e50f4070504863246d057b398150ee99a91cf87b251",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansA11yTall-SemiBold.woff2":
+        "4d5c1fa157779977d93c551d35b7c640a20abc8c7041727789470f04d06d0640",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansA11yTallSharp-Bold.woff2":
+        "4e2b275b8d55212845f086e4b617a6b19466f78a2ffce44fbb85e81483bfa631",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansA11yTallSharp-Medium.woff2":
+        "062d86557ce5a5828f431a91a78859000bbc7a50735911622dbb04e0c5ce658a",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansA11yTallSharp-Regular.woff2":
+        "aa72396ef2efce4b86516f0e28734189d1ef899535d464381b40b8a3943cb18d",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansA11yTallSharp-SemiBold.woff2":
+        "6e3b284c30e1d9288d21369582e3aa1f11e502aa2c75f5dc905e87cd0faf0f8d",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansGeo-Bold.woff2":
+        "ad5e53be3ed32f9bb1ebc74b8b9307baa24455da7c3e47d621fd6075dc23d2b1",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansGeo-Medium.woff2":
+        "c57a0b2d782e7bc81478dbea13f6648806deac06957b6d42dc630f5e7f0ad850",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansGeo-Regular.woff2":
+        "1ddc38740e9baee268a9bb4d510a6e443847a11d5c7dbc3a01a565a771ee5931",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansGeo-SemiBold.woff2":
+        "bf768c0a56272e5f3fdcc79ad1ef91f91ee6e332743b04abaec879d6aa53857d",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansGeoSharp-Bold.woff2":
+        "22a0d01727a98b0a69054482abef85e288ca3277c8aac7530a23c3c6f35b0a34",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansGeoSharp-Medium.woff2":
+        "949becba2f9e7132f01059f915cfcc282218fef19a7f00bca8940bfdb6e94e5d",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansGeoSharp-Regular.woff2":
+        "2d8f34afb713fcc4305dd2ccb19ed5656021e1c0dca399d9d71329dbc0c3142b",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansGeoSharp-SemiBold.woff2":
+        "906fc20f8b3173f4236b1d786570fbc8819ce477baae5d64ca1f9e337c322629",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansGeoTall-Bold.woff2":
+        "3be01692d888a4a72dbf7cc8ab2fe9561682a5d98f983b67a499715ecbb8a82d",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansGeoTall-Medium.woff2":
+        "68764800fe1a70eccf37be3cf6b33cb991dada5e3fa30dd4e11df3f94c00d5a8",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansGeoTall-Regular.woff2":
+        "ec59717949f519340b8dfb05e5e6fa2463ac2d83dfa94531a486b4c6cfe215d4",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansGeoTall-SemiBold.woff2":
+        "dbd3a5a2448c80ce7835b106862764297643b999e243b3cd5c523c46446874bb",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansGeoTallSharp-Bold.woff2":
+        "c66c934b38c46296a476d21becd3275b71ab61a571d3b2ed9df5e3ec49127501",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansGeoTallSharp-Medium.woff2":
+        "a28a92b31baa5e6b8a5ade8faa443d121d305a0426618b512e663d3f72249980",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansGeoTallSharp-Regular.woff2":
+        "6381564c08f7131fe2c34d005ea8e4617074064998673d0f028bd4663d07c597",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansGeoTallSharp-SemiBold.woff2":
+        "d5dd1effeeeef536cac5dfce1c234b9210702f19b261753465cf33b9cf3e3460",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicro-Bold.woff2":
+        "ee4d648efb1d936988a552b8ef5d6e43038b4433a5a4ca56f405384cb46f6c1f",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicro-Medium.woff2":
+        "99796ff976ec69dc131f68d371eaff30fd01f6c89e92f192889462f0609505f7",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicro-Regular.woff2":
+        "ddb55cdd38d3274f15cc1005da275aa19d48e8b1e7d9f5b8866aca63d749b3f8",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicro-SemiBold.woff2":
+        "5d421a64f105d790371cd37b4faa81854a488b21ef2199d9aa6f18c6f3e4452a",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroA11y-Bold.woff2":
+        "07acb67d5a3aea87ed14021d9ff5b857670d96b572f834721c2719fa2bdd4674",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroA11y-Medium.woff2":
+        "4e655521c3df2d2aed6478f27190ce3ca0eaed1e99dc5108c0aaeeb004bad531",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroA11y-Regular.woff2":
+        "6cb9e47094c2a95f8919d1e4a572d5cff4de69bb907b4d026f7f082398963d59",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroA11y-SemiBold.woff2":
+        "c6c183553391b53b2fc117f805fe2cfb609d5e0b5b982cd31b234e1a9c4f1889",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroA11ySharp-Bold.woff2":
+        "4107f740dcd4401e60754e33e2ab419931fd2dbf327f634d1d1928078a3d4b03",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroA11ySharp-Medium.woff2":
+        "284ccf4696cca6f172788343a9354aa3fcf73f39f0db1a9c17427b26db6d2994",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroA11ySharp-Regular.woff2":
+        "f86c17b7acd786e7940b7ac2428ac0b5b4252f6a2390b53c9e5050c87780cb64",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroA11ySharp-SemiBold.woff2":
+        "35f37b1412ab637f3a0e5d4bb2b5f0444ae5d32d26e3c88aae281dd5bd7ec5b0",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroA11yTall-Bold.woff2":
+        "c0510443852e77c121b53d5dad666e027860d28cc30c439728dc752a3ce0405f",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroA11yTall-Medium.woff2":
+        "b05110e5ed9c2989deebda6de50a3cd3834aef46681ed03e7271c3fe5dcc66ce",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroA11yTall-Regular.woff2":
+        "5800059d5e5700cd9129d2e5ac5185dbfc6bec85960d52fafb17c259219717a8",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroA11yTall-SemiBold.woff2":
+        "28ba19c22fd32d455302f52d5a4ece5973cf69b0a5a16801ca3536bc483b9e15",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroA11yTallSharp-Bold.woff2":
+        "9410887263a1f640505996fa6e57f34e82d935043d5a5e64595fa2d730c098b1",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroA11yTallSharp-Medium.woff2":
+        "e36ab5ac3b37ec4388e2deabe7f04830b2eeae7aa81050d713f8826141b6bbbe",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroA11yTallSharp-Regular.woff2":
+        "ec39b4d8956b787c6dff5d9a6b79680fdcb9b2e24859c36b5fb015528cc971a3",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroA11yTallSharp-SemiBold.woff2":
+        "98f915f8a8dba36ce691da604bb36266fb16127bf3d549b17c091ca9e0b75f50",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroGeo-Bold.woff2":
+        "5aa57d09d21147b5fddfe130b0d0a3cf4d4bfcce3a3d405ab407122e483cd82d",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroGeo-Medium.woff2":
+        "f4c05caeeee1489e4d0b19a8bb17587540bbd99d2330206d27a6b205b2e28f5e",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroGeo-Regular.woff2":
+        "0a972bb99ff6aa020a832648681ebdffaf51078e21dd9daba32730ebf53487e3",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroGeo-SemiBold.woff2":
+        "e368eaff84f65a315236a83b2f896c6abea4c82038fad69aced1a2ede31391ab",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroGeoSharp-Bold.woff2":
+        "0f57dc72a1d0c577c2d3292ca6a8ca7d43d127d65035474c58eaef81c23b5c5c",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroGeoSharp-Medium.woff2":
+        "f618639ad69117b5784a480992c0ebd86691009071caa79a93a283dd3664f83d",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroGeoSharp-Regular.woff2":
+        "868dbab42d6489ed2098687183bd8ce45d106711c24dbf551aec94d79a8a197a",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroGeoSharp-SemiBold.woff2":
+        "ae1ecf3dafb7e7b43d8a876d80b300e3d172324c0fb51ab1cd6f31087d030881",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroGeoTall-Bold.woff2":
+        "4c0f1457c3357a2b7aa9f2b8b94b6db6487ce11bfa56751bc7352291373cc72b",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroGeoTall-Medium.woff2":
+        "8bd8127bb6c062e80e0e71b728385343197c51751a9caf134ee27836eabf1777",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroGeoTall-Regular.woff2":
+        "3a8a7c13ba8e9445b029cf440806ccb9f7032b562139d0f8c3b2a5ce69af1212",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroGeoTall-SemiBold.woff2":
+        "14b1bc25e244d2906a64962bced5a43c392ba362a926d3649f7e7f6d9ad60721",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroGeoTallSharp-Bold.woff2":
+        "88917cee8abd9b1fa8819562c884fdb3bfa8464a19b0c28f6fff0106c407d76d",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroGeoTallSharp-Medium.woff2":
+        "b188d53191f9c87f1ea5c0b4b136617fb715bca3541f68465a549ea8d8a601d1",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroGeoTallSharp-Regular.woff2":
+        "438a2a5e280fd19086e74698ccdea1fca04fe166bb733235960f5b700c35a571",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroGeoTallSharp-SemiBold.woff2":
+        "684f70057378da0ee9c8329b50441beb9491888a7836a41e8d53eeaa798eb492",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroSharp-Bold.woff2":
+        "8a40b896321153fec7260b55b5afd86ef24db21cd708ab8d7f8c0c63f61cdbe7",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroSharp-Medium.woff2":
+        "277467a2a7b93e369115fbdbb6d4614579462f465570b7ca29046acd6df9eb2e",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroSharp-Regular.woff2":
+        "6cd98126249fdc00f6bda6bf813d047611a6d275eb1bc2a13eaec8ceea34312e",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroSharp-SemiBold.woff2":
+        "50760899cad8093ec1f61e20fbbc4242960ff56b442111fb8a3bf53a255b641e",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroTall-Bold.woff2":
+        "2dbd12409f799374c964bd58d19381b48db7a50508a5538744e42bf36ef7319e",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroTall-Medium.woff2":
+        "e91cac750c9c1cc5cbd45df2d1b2224e8442ee76ed83f434230f5e91eb5fd3a4",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroTall-Regular.woff2":
+        "402268cfd86f20b0d023e7fcea76789e5743221c50530eb58345a354e1e71f02",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroTall-SemiBold.woff2":
+        "4e41342bd656b2f4ba0920112d1bedda700d470155a00b1319ccb57939f91ee4",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroTallSharp-Bold.woff2":
+        "cf516e027909ab773ab3f889334f5735765fe5dcae5da0ecb690d2af4e5724d3",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroTallSharp-Medium.woff2":
+        "e7ee84afc90ca4aed8eacb7e431ff79bc96101a10187a7557fd7f27b9b2ea815",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroTallSharp-Regular.woff2":
+        "d6e1e611372c0ec1e8aaac5ed6f2d4874dfe1a6adafaf74c5cf745d6728672f8",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroTallSharp-SemiBold.woff2":
+        "b9687d71c63ec107de031413b3ba96f7c08ce18621cb875e711d921d696d584d",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroUI-Bold.woff2":
+        "b65569ab3d4e365a2178651c7aef17f09301b378b04a4656fcc88d29c264faf9",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroUI-Medium.woff2":
+        "5ab9995a7851d34d370d5a4160617475352c5a28d9c326e866bd5e64e323bc44",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroUI-Regular.woff2":
+        "3863902efd491ca7e97596c2e5beca4dcd4cdf1a5937951f53e80231411c08e5",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroUI-SemiBold.woff2":
+        "6e35a53c314d3d787495e04ba1378a662e2aa424591d5be0883785225857d4c7",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroUISharp-Bold.woff2":
+        "e6b49e63aa84134ef5bafd8dd94f99c362bc69a24d7fd38cf5556087752b07f5",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroUISharp-Medium.woff2":
+        "1c8a00ea830758c9bba91eb91637ffc47be042e2cf03f4fd9b408dbec8dd2d19",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroUISharp-Regular.woff2":
+        "3dc6b553d8f8895feba07defb481468f34dbc2517d7bf9cf97bbfd6b3506ff63",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroUISharp-SemiBold.woff2":
+        "270612fad78fde2857dffe67febd577b1c3bcceece21ef58ede96f20f9160de9",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroUITall-Bold.woff2":
+        "7d0a785253fd0ccd204f03d4f20ce746b6712b2cfcb140bf67dc0bcbff9b8edc",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroUITall-Medium.woff2":
+        "7fcdaba0d45633ef157448ea0c2828efb426aed160e6a805f2f090c46595fb01",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroUITall-Regular.woff2":
+        "712bf70eca173ddf900b92db47f4d05a2100cd08cdf89312764104ff3235e715",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroUITall-SemiBold.woff2":
+        "801ea647f14b63581dfee757bfcab8e5166b786bda1967e7522e82f1c7939b40",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroUITallSharp-Bold.woff2":
+        "23b5de5f5770cebb4ea0ecced0df3913e3decd9bb0ef41eac8785ce0d2817222",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroUITallSharp-Medium.woff2":
+        "b7bd082c751763c36bd535da08a462b6c241f96b49b9c96b8b03ae2a61e20e2c",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroUITallSharp-Regular.woff2":
+        "73f1e9ab392911725c80b1923a0e960058e856138336699214a27d6cc489f388",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansMicroUITallSharp-SemiBold.woff2":
+        "9c98c07c2bc930953600b59fdf8df0af24e6afaac79d2f23276ec6e47606c9dc",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansSharp-Bold.woff2":
+        "b757bf9d9457ba97db4081a39614bccaed92a054ff70480d931d9ce5fdf49b9b",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansSharp-Medium.woff2":
+        "39b85792ea25cea48d2e94431845a37bde18d954eabb635fcba4dae50c9ee6e3",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansSharp-Regular.woff2":
+        "045e9d8cdead4bd82d647fd372ad14762bc2f83bb4ffd7a481be5855047afbdc",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansSharp-SemiBold.woff2":
+        "16f5f28072338141c7543309215d0ff747763be95772940f1246f09dc09870b3",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTall-Bold.woff2":
+        "d350bf36ce348859b46d0e99bd652ea863ffc5919e09f8badf8818ba0e8c1ad1",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTall-Medium.woff2":
+        "69e7d6e10df00f7ad61b8587386f5989e12e8320b9b04845ccb9c84e8de97caa",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTall-Regular.woff2":
+        "b9043614a81a5b46750b9d0272a782fc017de918fb040175ae9545c38fa4a9c0",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTall-SemiBold.woff2":
+        "eee856a36b1d292d8228bc8e9fa83e7abea4ef6659b5b5382003e905c46d952c",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTallSharp-Bold.woff2":
+        "5ca4bd32eb6616d09c9903ec9ae531fffdd5cdf0ffbfe0251ca9a77a1e94814c",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTallSharp-Medium.woff2":
+        "452ed059e536e8cd24e8a6e969186993a29c80b7f5dc967d05a388d4e451e2c0",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTallSharp-Regular.woff2":
+        "665e318c5d063815a766ef1d50f7092ad1f6314ce34d41e20b751cbfc6c644f2",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTallSharp-SemiBold.woff2":
+        "6dcb0afcfe5106dcdccf3bbf8bdc3a4d0e7ff8523e1d545767e15bc9508d8883",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansText-Bold.woff2":
+        "a87f760b28ea5082c09931b2edeadf87913edab2b5657714029eb8090b7b66f1",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansText-Medium.woff2":
+        "4df1b00c53e7a882898ddf2dea4d74179bafa6a018a70b02f22d3b4981aff061",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansText-Regular.woff2":
+        "290e574e5c5c261906ba00136bc45139b40f79653d2116fa2c7ca047a369f156",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansText-SemiBold.woff2":
+        "49f4c5f3e22434f5f3feafba31657b79ae7ab302768aa88afd079c3211453a99",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextA11y-Bold.woff2":
+        "2cbb5b768a0086f67fb8687537e970be721d1c51415894da9d20d62cedd1a654",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextA11y-Medium.woff2":
+        "be9b76cc060eb936cfcfe1f45dbc9ddb78a019c57e6795106bd6ac1d073235cf",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextA11y-Regular.woff2":
+        "c0479f9b3b27591e125dae3fd22e693f891caa1cb0237a89160fdd7c3b65ed78",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextA11y-SemiBold.woff2":
+        "4f9dd07d9a681016dc60b56bd9704b18d45302bca545bb62e294bc733e9955da",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextA11ySharp-Bold.woff2":
+        "78ede93aea4ad926a3b2343dc069563ef0ef3b21361be289bca3fa5018c7cf48",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextA11ySharp-Medium.woff2":
+        "0bde033c6425b58fa44544ba552fc94a5630a41241da2ddd09e8367b113f5569",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextA11ySharp-Regular.woff2":
+        "ae15ec757a9c7814ad1ee4e43f2af66d9893ec76ec1b220eccccd28468775646",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextA11ySharp-SemiBold.woff2":
+        "8784ef490463fa58e3a1a09f4842de3ae215ae78321daadb103a760e35c2b64e",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextA11yTall-Bold.woff2":
+        "202df6ee688e0c3322ca5cc42e1f29b9c0c15ce3b38083752cf3c6f03226e85c",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextA11yTall-Medium.woff2":
+        "0bcede53df2a884d089e27dd1e6876e53935588f15528c7746fa3f83f264ef88",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextA11yTall-Regular.woff2":
+        "ba9ab8c5dc3052e8a12b010d07b54ef9f433d346a5a75c81795f47f349563469",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextA11yTall-SemiBold.woff2":
+        "854b0eae934e9eeb8842c4033b9176909beac94d960d2af5b04900dbd0e68451",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextA11yTallSharp-Bold.woff2":
+        "0d55217e50e9dcbb65fa791b9b5b69191583d4dca2015af1bd9b532e247016db",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextA11yTallSharp-Medium.woff2":
+        "d77cc8be25cea2ebe7db756425c768e26efddd894db49113a7384c953614ee5b",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextA11yTallSharp-Regular.woff2":
+        "bdfb18088aa8ddcbf8c5cf48bfbfcb04352fdd0e7c9a2b501859e69754bf71ab",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextA11yTallSharp-SemiBold.woff2":
+        "b0ddece40ad1bd8f4fdc41a71bc45d3290590eb8444f382e521bbabb5fb4efa5",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextGeo-Bold.woff2":
+        "35602fa6ca647257b0696e79a339d371b63e2fa97ea0920423bc7e0c4f477ab0",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextGeo-Medium.woff2":
+        "df0ef689fcc7de9d0b4cf544a815340d381023aa0f60094c6f28c5185bbfe3b1",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextGeo-Regular.woff2":
+        "daaa9f8cb2255d8d262f13d7b1e578f5ad5c4dd350688b17c1d325df2b80c001",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextGeo-SemiBold.woff2":
+        "37053f10a055645c79166acab053846ac97f8190f30e83ea8429ba67fc489cba",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextGeoSharp-Bold.woff2":
+        "15234d27fe8be946c3a88f4fe6e3fc35e3fe01e754dca10c5b955e36c8e8aa39",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextGeoSharp-Medium.woff2":
+        "cfc637ab995a8aad3c454d7956fd114e0ed06727b2d337b8eb83dc148e87c1b7",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextGeoSharp-Regular.woff2":
+        "aab21615f6c7f6095454e88ac537da78195631dd0f41a87c83c93b5a3de69691",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextGeoSharp-SemiBold.woff2":
+        "52820e200e5981c9002c90088cdfa2b2e0826d2efa73111901e743e1349e5f33",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextGeoTall-Bold.woff2":
+        "092ab6d0b0a35b426f0ee3bd4cf17a48240604838b37629eee30c66f42301e5f",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextGeoTall-Medium.woff2":
+        "2e90d8243558932880e0d320164ec681821bcff6bc2151f66eb3146bbbcdc17f",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextGeoTall-Regular.woff2":
+        "882818e3f7de4754c03cce305f8a3d84c4dbb378aaf93499d2d275ad6209f95d",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextGeoTall-SemiBold.woff2":
+        "fd213219de75f328c185b37ded1a420fb1ae9f26565395c267f9b607a60fde89",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextGeoTallSharp-Bold.woff2":
+        "bd9340568f231196d74439cca11d4193d186285a8cc79795e645e52281c1b832",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextGeoTallSharp-Medium.woff2":
+        "e8c1db3187fc52d0b767e821975678c4503caa01ddd1b33928a6e57d6e1a5a7d",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextGeoTallSharp-Regular.woff2":
+        "b39de54581de8d6efa58837a2724502c483c803f6f86e1579b7b752dc6f67e0c",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextGeoTallSharp-SemiBold.woff2":
+        "d18933cecaf69acf22c662e77b33acdef2b899c09aed29dd5ce4598586dcf224",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextSharp-Bold.woff2":
+        "669e6d02a5dcd7a26ba5a7fee98fe0d8216eea414d05345ee9415d42afa870ef",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextSharp-Medium.woff2":
+        "4e4fe2d89a45c6dae685f0a011be30db3f7544c07e8cf42451cc606c8975c426",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextSharp-Regular.woff2":
+        "217d556b4d5052e549e329bc830da806dcb088ba732a7ba0cd9cc9d29f01cf78",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextSharp-SemiBold.woff2":
+        "4c3728d883dcc450793b11b92da1f15bdaecaed7ed7b798d43f5e7decced300b",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextTall-Bold.woff2":
+        "05073433198642334411893cca3e334188bfca036fdde930f722da13c44eaaa2",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextTall-Medium.woff2":
+        "e3c3f6e0ff1040f3a2a3c49b5cc3b0b1d497c3bc0d3525c4a0816184f108fcf9",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextTall-Regular.woff2":
+        "9d4ff762ad63b2fb7943852d4b464550861e4e9f807b07745ead13430e633940",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextTall-SemiBold.woff2":
+        "4d33b383637e2dba509e8140f75955686aaefef312b630b37a3e6f7aa468c392",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextTallSharp-Bold.woff2":
+        "17b570abeb918fc5483c2839c906dccb094efbf3bd847e5cb71be683c5901ceb",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextTallSharp-Medium.woff2":
+        "3dad96e4539976e8260061956507b764c7520982fe6a644a94153cfa4301a63e",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextTallSharp-Regular.woff2":
+        "89a202c130c1361088c3ee2228a49a9d59ee9f7bfcc39bac21fc71b23fdee581",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextTallSharp-SemiBold.woff2":
+        "2ea1d907e9619d780bf8006301a5d9de33ba8b8f3f914ac239df819422d4a377",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextUI-Bold.woff2":
+        "7ae65836a5cc71c03f7b8bb62bfe38199bd93c667ff0b6df04f092cfacc2598d",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextUI-Medium.woff2":
+        "9ff04c1573ba90b7771bebbea49642b1e129e0c1dc05e78d112eb3756d0fad60",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextUI-Regular.woff2":
+        "794da58f5cb9380c0f7538e8d5279ec718910e629179b65a564ffe9399fc24c9",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextUI-SemiBold.woff2":
+        "ad039135af06ee70f54f25d3a62264ec7c723cbd7edff8b370188204b06c2eb7",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextUISharp-Bold.woff2":
+        "fe5a0fec4a9f91556a0a7e2eb920ee93b0f5d474ff02a69e401fc0f350d1ad3f",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextUISharp-Medium.woff2":
+        "0a5ecccb2ac68002b3f7757755a8bfa2fb67462f9a8259248381ff288286c5d8",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextUISharp-Regular.woff2":
+        "4718a0bd304d25a71687e2cd7a736882c5f97870f35ee10e605d78f3e8b3360a",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextUISharp-SemiBold.woff2":
+        "a198e68b1242e90702bc999ee3942bae17e9567b6bc0e15834270a10d02c17ee",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextUITall-Bold.woff2":
+        "5e7b70d4338c6a401932ab6d62d17ef57b458650f35b06c8f22e64a066176b30",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextUITall-Medium.woff2":
+        "a0bf29160638874fe1fc84da4a47093af9f36bf31ade676b65379de4e243d614",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextUITall-Regular.woff2":
+        "9cad38885d4fb465b4c72dad8f12fb6058d81dd7191f4123751d86973ead930f",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextUITall-SemiBold.woff2":
+        "59890a690bad5b9f1c6fb48805c3d2baec745310137a5c748d5f5e4443599270",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextUITallSharp-Bold.woff2":
+        "35dfbc762d03d9f0765eb5bbc92b1155880fbe70b61e93a4d931ef92e809ca96",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextUITallSharp-Medium.woff2":
+        "e665a50183295d7cff62eabe7257d67a61128e1db5fb7fea6f529c14afb5bc5a",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextUITallSharp-Regular.woff2":
+        "c4a7c5b7472d825aea9953f0038beaba533d00cd452886d3982004b383054e87",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansTextUITallSharp-SemiBold.woff2":
+        "77f63cf31f9ab4bcfef310f1a5d180b455c22e87839fe1635f10884475d4dad0",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansUI-Bold.woff2":
+        "b1ec7d704572917d84d12e856043e4cfb4c374e2f299bea296425a4c203154d2",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansUI-Medium.woff2":
+        "eca490c5646d27e34fcd0a20c874c499ef3eb9fc11e5c90ce119ea5f06880822",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansUI-Regular.woff2":
+        "c439ea95dfcf83de738fbdee5b81a583c30b661337e59749731b88aa12924010",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansUI-SemiBold.woff2":
+        "b1f7b2ab8a23bb705bd323efec0e2cbda01e76b284a832de337d7f4319e7a653",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansUISharp-Bold.woff2":
+        "29c3874086e83dab62f7ef3cdcde23f088bbb2e0e206f9f5fed5793c0db235d1",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansUISharp-Medium.woff2":
+        "ea143bb19f161734f68c55aaf66e655fe4be4d7d3ea2d19f2016a8c026d8376d",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansUISharp-Regular.woff2":
+        "ad9b9d98de2558215aef78da48aaf93f6230469e901725f1c218e2350fbd9a4f",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansUISharp-SemiBold.woff2":
+        "62f50a8503daea7ae3fa8fcdf06dd6bd4ed94cd81c1ab4752a2af75e30ae04d6",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansUITall-Bold.woff2":
+        "38d227880d659d5982e4c347c55656f80d234623e2f2cbb62f4681153b78e0e9",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansUITall-Medium.woff2":
+        "5f99aee4f2594c178b138af035eaa0976c56f5b59f8d56e8eae171560a18f554",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansUITall-Regular.woff2":
+        "d595a2486d9b571332098bfe3d20ff4fa52e46a066ea7dedd747a87287dc2041",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansUITall-SemiBold.woff2":
+        "fc1756f07d806fc30e24daa5b38a158b81d8d3a96f8d73d5c7c6486fae95e130",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansUITallSharp-Bold.woff2":
+        "da808a7ff780f1334fe2723b311d02b139eba7863c2274b8e86d2a974041d48a",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansUITallSharp-Medium.woff2":
+        "bf801e783b9151b9f1f11f08f8edd32979298892967b4668b58c3999e1e36460",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansUITallSharp-Regular.woff2":
+        "3306a00e54f20bea8705c3ed3f0db919e51d7a7e8cf5c6aa2318fe76474c03c7",
+    "calcom/font/fonts/calsans-static-full/woff2/CalSansUITallSharp-SemiBold.woff2":
+        "dcdb506dc0255de59ac87958d3dc7613df42c6800572848ada440fd348bed2c6",
+    "rsms/inter/LICENSE.txt":
+        "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a",
+    "rsms/inter/docs/font-files/InterDisplay-Bold.woff2":
+        "23bc37619593377e128f24660fedb2869d18277b4026cb46e5637be7643faf91",
+    "rsms/inter/docs/font-files/InterDisplay-Medium.woff2":
+        "f1227907684853882ad00d7f97ce9f64bc17b89a2a291a7d4ec84fccfa442934",
+    "rsms/inter/docs/font-files/InterDisplay-Regular.woff2":
+        "3a9463a58c3e7ba1e3cd65b5dbff91a35c508ff78a104cd1121feff83efeb787",
+    "rsms/inter/docs/font-files/InterDisplay-SemiBold.woff2":
+        "d9f63a82b826fb0117c92715c3a52a2d2247bc321bc39341420bf52d91e8277a",
+}
 # family -> (repo, file stem, metrics as in FREE_FONTS); measured like the Google table on 2026-12-08.
 OFFICIAL = {
     "Cal Sans": ("calcom/font", "CalSans", (15.819, 0.52, 0.72)),
@@ -364,6 +764,10 @@ GITHUB_RAW = "https://raw.githubusercontent.com/"
 SAFE_OFFICIAL = re.compile(r"https://raw\.githubusercontent\.com/[a-z0-9-]{1,39}/[a-z0-9._-]{1,100}/[0-9a-f]{40}/"
                            r"(?!.*\.\.)[A-Za-z0-9/_.\-]{1,200}")
 LICENCE_MARKERS = {"OFL-1.1": "sil open font license", "Apache-2.0": "apache license"}
+# identifiers a licence text must contain (whitespace and case folded), and wording that negates them
+LICENCE_IDS = {"OFL-1.1": ("sil open font license", "version 1.1"), "Apache-2.0": ("apache license", "version 2.0")}
+LICENCE_NEGATIONS = ("not released under", "not licensed under", "not available under", "not under the",
+                     "not distributed under", "isn't licensed", "is not licensed")
 FIT_ADVANCE = 0.02   # the same limits as precision.ADVANCE_LIMIT and THICKNESS_LIMIT (a test keeps them equal)
 FIT_STEM = 0.06
 
@@ -500,8 +904,46 @@ def source_url(family: str) -> str:
 
 
 def licence_verified(text: str, licence: str) -> bool:
-    marker = LICENCE_MARKERS.get(licence.split(" ")[0])
-    return bool(marker) and marker in text.lower()
+    """The text names the licence with its version and does not negate it (Google Fonts licences; official
+    releases are checked by their pinned hash instead)."""
+    ids = LICENCE_IDS.get(licence.split(" ")[0])
+    folded = " ".join(text.lower().replace(",", " ").split())
+    return bool(ids) and all(i in folded for i in ids) and not any(n in folded for n in LICENCE_NEGATIONS)
+
+
+def _official_key(url: str) -> str | None:
+    if not url.startswith(GITHUB_RAW):
+        return None
+    parts = url[len(GITHUB_RAW):].split("/")
+    if len(parts) < 4:
+        return None
+    repo = "/".join(parts[:2])
+    pinned = OFFICIAL_REPOS.get(repo)
+    if not pinned or parts[2] != pinned[0]:
+        return None
+    return f"{repo}/{'/'.join(parts[3:])}"
+
+
+def pinned_sha256(url: str) -> str | None:
+    """The pinned hash for an allow-listed official file's URL (None for anything else)."""
+    key_ = _official_key(url)
+    return OFFICIAL_SHA256.get(key_) if key_ else None
+
+
+def _check_pinned(url: str, data: bytes, what: str) -> None:
+    import hashlib
+
+    expected = pinned_sha256(url)
+    if expected is None:
+        raise FontError(f"{what}: no pinned SHA-256 for {url}")
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise FontError(f"{what}: SHA-256 does not match the pinned hash for {url}")
+
+
+def allowed_url(url: str) -> bool:
+    """https only, and only the hosts and paths fonts are fetched from."""
+    return bool(SAFE_URL.fullmatch(url) or SAFE_OFFICIAL.fullmatch(url)
+                or url.startswith(("https://fonts.googleapis.com/css2?", LICENCE_BASE)))
 
 
 def licence_url(family: str) -> str:
@@ -556,15 +998,27 @@ def choose(stack: list[str], metrics: list[float] | None = None, styles: list | 
     return Choice(None, "", category, "none", captured)
 
 
-def _open(url: str, timeout: float, limit: int) -> bytes:
+def _open(url: str, timeout: float, limit: int, allowed=None) -> bytes:
+    import http.client
+
+    allowed = allowed or allowed_url
+    shown = url.split("?")[0]
+    if not allowed(url):
+        raise FontError(f"{shown} is not an allowed font source (https, fixed hosts only)")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - fixed https hosts only
+            final = response.geturl()
+            if not allowed(final):
+                raise FontError(f"{shown} redirected to {final.split('?')[0]}, which is not an allowed font source")
+            length = response.headers.get("Content-Length")
             data = response.read(limit + 1)
-    except (urllib.error.URLError, OSError, ValueError) as exc:
-        raise FontError(f"could not fetch {url.split('?')[0]}: {exc}") from exc
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as exc:
+        raise FontError(f"could not fetch {shown}: {exc}") from exc
     if len(data) > limit:
-        raise FontError(f"{url.split('?')[0]} is larger than {limit} bytes")
+        raise FontError(f"{shown} is larger than {limit} bytes")
+    if length is not None and length.isdigit() and len(data) != int(length):
+        raise FontError(f"{shown}: short read ({len(data)} of {length} bytes)")
     return data
 
 
@@ -595,21 +1049,43 @@ def licence_path(family: str, dest: Path) -> Path:
     return dest / f"{slug(family)}-LICENSE.txt"
 
 
-def _fetch_licence(family: str, dest: Path, opener: Opener) -> tuple[Path, bool]:
-    """The family's licence text from the Google Fonts repo; a generated notice (and False) if it cannot be had."""
+def _licence_ok(family: str, text: str, data: bytes | None = None) -> bool:
+    if family in OFFICIAL:
+        import hashlib
+
+        expected = pinned_sha256(licence_url(family))
+        return expected is not None and hashlib.sha256(data if data is not None else text.encode("utf-8")).hexdigest() == expected
+    return "\x00" not in text and len(text.strip()) >= 100 and licence_verified(text, FREE_FONTS[family][0])
+
+
+def licence_status(family: str, dest: Path) -> bool:
+    """Whether the licence file in dest is the verified licence text (not the fallback notice)."""
     path = licence_path(family, dest)
-    if path.is_file():
+    try:
+        data = path.read_bytes()
+        return _licence_ok(family, data.decode("utf-8"), data)
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _fetch_licence(family: str, dest: Path, opener: Opener) -> tuple[Path, bool]:
+    """The family's licence text (Google Fonts repo, or the official release at its pinned commit); a generated
+    notice and False if it cannot be had. A cached notice is retried, never reported as verified."""
+    path = licence_path(family, dest)
+    if licence_status(family, dest):
         return path, True
     url = licence_url(family)
     try:
-        text = opener(url, FETCH_TIMEOUT, MAX_LICENCE_BYTES).decode("utf-8")
-        if "\x00" in text or len(text.strip()) < 100 or not licence_verified(text, FREE_FONTS[family][0]):
+        data = opener(url, FETCH_TIMEOUT, MAX_LICENCE_BYTES)
+        text = data.decode("utf-8")
+        if not _licence_ok(family, text, data):
             raise FontError(f"the licence file does not state {FREE_FONTS[family][0]}")
-        path.write_text(text, encoding="utf-8")
+        path.write_bytes(data)
         return path, True
     except (FontError, UnicodeDecodeError):
         if family in OFFICIAL:   # an allow-listed release is used only with its verified licence
-            raise FontError(f"{family}: the licence at {url} could not be verified as {FREE_FONTS[family][0]}") from None
+            raise FontError(f"{family}: the licence at {url} could not be verified as {FREE_FONTS[family][0]} "
+                            "(its SHA-256 must match the pinned hash)") from None
         path.write_text(f"{family} is licensed under {FREE_FONTS[family][0]}.\nFull text: {url}\n"
                         "Sekure could not download the licence text; fetch it before shipping the font.\n",
                         encoding="utf-8")
@@ -617,7 +1093,9 @@ def _fetch_licence(family: str, dest: Path, opener: Opener) -> tuple[Path, bool]
 
 
 def fetch(family: str, dest: Path, opener: Opener | None = None) -> list[tuple[int, Path, str]]:
-    """Download the Latin faces of a free family, and its licence, into dest (once; later calls reuse the files)."""
+    """Download the Latin faces of a free family, and its licence, into dest (once; later calls reuse the files).
+    Every weight is written under a temporary name and renamed only when the whole family succeeded, so a partial
+    set never becomes the cache."""
     if family not in FREE_FONTS:
         raise FontError(f"{family} is not in the free font table")
     opener = opener or _open
@@ -636,20 +1114,30 @@ def fetch(family: str, dest: Path, opener: Opener | None = None) -> list[tuple[i
         sheet = opener(CSS_API.format(family=family.replace(" ", "+")), FETCH_TIMEOUT, MAX_CSS_BYTES)
         faces = latin_faces(sheet.decode("utf-8", errors="replace"))
     if not faces:
-        raise FontError(f"no Latin faces for {family}")
-    out, seen = [], {}
-    for weight, url in faces:
-        data = seen.get(url) or opener(url, FETCH_TIMEOUT, MAX_FONT_BYTES)  # variable fonts share one file
-        seen[url] = data
-        kind = FONT_MAGIC.get(data[:4])
-        if kind is None:
-            raise FontError(f"{family} {weight}: not a font file")
-        ext = {"truetype": "ttf", "opentype": "otf"}.get(kind, kind)
-        path = dest / f"{slug(family)}-{weight}.{ext}"
-        path.write_bytes(data)
-        out.append((weight, path, kind))
-    _fetch_licence(family, dest, opener)
-    return out
+        raise FontError(f"{family}: no Latin faces")
+    staged: list[tuple[int, Path, Path, str]] = []
+    try:
+        seen: dict[str, bytes] = {}
+        for weight, url in faces:
+            data = seen.get(url) or opener(url, FETCH_TIMEOUT, MAX_FONT_BYTES)  # variable fonts share one file
+            seen[url] = data
+            if family in OFFICIAL:
+                _check_pinned(url, data, f"{family} {weight}")
+            kind = FONT_MAGIC.get(data[:4])
+            if kind is None:
+                raise FontError(f"{family} {weight}: not a font file")
+            ext = {"truetype": "ttf", "opentype": "otf"}.get(kind, kind)
+            final = dest / f"{slug(family)}-{weight}.{ext}"
+            part = dest / f".{final.name}.part"
+            part.write_bytes(data)
+            staged.append((weight, part, final, kind))
+        _fetch_licence(family, dest, opener)
+        for _, part, final, _ in staged:
+            part.replace(final)
+    finally:
+        for _, part, _, _ in staged:
+            part.unlink(missing_ok=True)
+    return [(weight, final, kind) for weight, _, final, kind in staged]
 
 
 def font_face_css(family: str, faces: list[tuple[int, Path, str]]) -> str:
