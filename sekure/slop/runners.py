@@ -97,12 +97,10 @@ class FileContext:
         return self.lines[number - 1] if 0 < number <= len(self.lines) else ""
 
 
-def keep(finding: Finding, context: FileContext | str) -> bool:
+def keep(finding: Finding, context: FileContext) -> bool:
     """Drop known false-positive contexts: pytest fixtures look like unused arguments; scripts and tests print;
     an empty function is often a deliberate no-op, so only an empty catch counts, and only once.
-    Pass one FileContext per file: a str is re-analysed on every call."""
-    if isinstance(context, str):
-        context = FileContext(context)
+    Takes one FileContext per file (never the raw text), so a file is analysed once however many findings it has."""
     if finding.rule.startswith("ARG"):
         return not is_test_path(finding.path)
     if finding.rule in ("T201", "noConsole"):

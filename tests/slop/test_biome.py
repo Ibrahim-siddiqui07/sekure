@@ -89,7 +89,7 @@ def test_biome_errors_are_not_measured(tmp_path, monkeypatch, output, code):
 def test_keep_for_biome_findings(rule, path, text, kept):
     line = text.count("\n")
     signal, tier = runners.biome_signal(f"lint/x/{rule}")
-    assert runners.keep(runners.Finding(path, line, signal, tier, rule, "m"), text) is kept
+    assert runners.keep(runners.Finding(path, line, signal, tier, rule, "m"), runners.FileContext(text)) is kept
 
 
 def test_scan_runs_biome_for_js_and_ts(tmp_path, monkeypatch):
@@ -133,6 +133,7 @@ def test_real_biome_ignores_repo_configs(tmp_path):
                        (4, "noUselessCatch"), (5, "noEmptyBlockStatements"), (5, "noUnusedVariables"),
                        (6, "noConsole"), (6, "noDoubleEquals"), (7, "noUnusedVariables"), (9, "noShadow"),
                        (12, "noEmptyBlockStatements")], path
-        kept = sorted((f.line, f.rule) for f in run.findings if f.path == path and runners.keep(f, SAMPLE_TS))
+        context = runners.FileContext(SAMPLE_TS)
+        kept = sorted((f.line, f.rule) for f in run.findings if f.path == path and runners.keep(f, context))
         assert (5, "noUnusedVariables") not in kept and (12, "noEmptyBlockStatements") not in kept
     assert sorted(p.name for p in root.rglob("*")) == ["a.ts", "b.ts", "biome.json", "biome.json", "src", "sub"]

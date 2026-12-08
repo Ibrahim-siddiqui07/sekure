@@ -107,7 +107,7 @@ def test_no_files_means_no_run(tmp_path, monkeypatch):
 def test_keep_suppresses_known_false_positive_contexts(rule, path, text, kept):
     signal, tier = runners.ruff_signal(rule)
     finding = runners.Finding(path, 1, signal, tier, rule, "m")
-    assert runners.keep(finding, text) is kept
+    assert runners.keep(finding, runners.FileContext(text)) is kept
 
 
 SAMPLE = '''import os
@@ -178,7 +178,8 @@ def test_keep_line_numbers_ignore_unicode_line_breaks():
     """Only "\n" ends a line, as in every linter: \f, \x85 and U+2028 must not shift the line being checked."""
     from sekure.slop.model import Finding
     text = "x = 1  # page\x0cbreak   \x85\ntry { f() } catch (e) {}\n"
-    assert runners.keep(Finding("a.js", 2, "swallowed-error", "A", "noEmptyBlockStatements", ""), text)
+    assert runners.keep(Finding("a.js", 2, "swallowed-error", "A", "noEmptyBlockStatements", ""),
+                        runners.FileContext(text))
 
 
 def test_a_failing_chunk_is_retried_file_by_file(tmp_path, monkeypatch):
