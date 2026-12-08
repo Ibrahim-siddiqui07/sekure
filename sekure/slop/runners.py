@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 from dataclasses import replace
+from functools import cached_property
 from pathlib import Path
 from typing import Callable
 
@@ -78,22 +79,38 @@ def biome_config_text() -> str:
     return (Path(__file__).with_name("biome.json")).read_text(encoding="utf-8")
 
 
-def _line(text: str, number: int) -> str:
-    lines = text.splitlines()
-    return lines[number - 1] if 0 < number <= len(lines) else ""
+class FileContext:
+    """What `keep` needs from one file, computed once however many findings the file has."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    @cached_property
+    def lines(self) -> list[str]:
+        return self.text.split("\n")  # only "\n" ends a line, as for the linters; splitlines() also splits on \f
+
+    @cached_property
+    def script(self) -> bool:
+        return is_script(self.text)
+
+    def line(self, number: int) -> str:
+        return self.lines[number - 1] if 0 < number <= len(self.lines) else ""
 
 
-def keep(finding: Finding, text: str) -> bool:
+def keep(finding: Finding, context: FileContext | str) -> bool:
     """Drop known false-positive contexts: pytest fixtures look like unused arguments; scripts and tests print;
-    an empty function is often a deliberate no-op, so only an empty catch counts, and only once."""
+    an empty function is often a deliberate no-op, so only an empty catch counts, and only once.
+    Pass one FileContext per file: a str is re-analysed on every call."""
+    if isinstance(context, str):
+        context = FileContext(context)
     if finding.rule.startswith("ARG"):
         return not is_test_path(finding.path)
     if finding.rule in ("T201", "noConsole"):
-        return not (is_test_path(finding.path) or is_script(text))
+        return not (is_test_path(finding.path) or context.script)
     if finding.rule == "noEmptyBlockStatements":
-        return bool(_CATCH.search(_line(text, finding.line)))
+        return bool(_CATCH.search(context.line(finding.line)))
     if finding.rule == "noUnusedVariables":  # an unused catch binding is the empty catch counted twice
-        return not _CATCH.search(_line(text, finding.line))
+        return not _CATCH.search(context.line(finding.line))
     return True
 
 

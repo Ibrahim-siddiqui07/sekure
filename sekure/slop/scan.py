@@ -84,11 +84,12 @@ def _runs(root: Path, sources: dict[str, Source], corpus: dict[str, Source],
     """Every tool's findings on `sources` that are in scope and not a known false positive. `corpus` (a superset of
     `sources`) is what duplicated blocks are matched against."""
     lexed = {path: files.lex(src.text, src.lang) for path, src in {**corpus, **sources}.items()}
+    contexts = {path: runners.FileContext(src.text) for path, src in sources.items()}
 
     def kept(run: ToolRun) -> ToolRun:
         return replace(run, findings=tuple(
             f for f in run.findings
-            if f.path in sources and in_scope(f.path, f.line) and runners.keep(f, sources[f.path].text)))
+            if f.path in sources and in_scope(f.path, f.line) and runners.keep(f, contexts[f.path])))
 
     comment_findings = [f for path, src in sources.items() for f in scan_comments(src, lexed[path])]
     handler_run, swallowing = _handlers(sources, lexed)

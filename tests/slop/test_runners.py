@@ -157,3 +157,24 @@ def test_rule_tiers_match_the_signal_table():
     from sekure.slop.model import SIGNAL_TIERS
     for signal, tier in runners.RUFF_RULES.values():
         assert SIGNAL_TIERS[signal] == tier, signal
+
+
+def test_keep_splits_each_file_once():
+    """Review: 40k findings in a 280 KB file took 53 s when every finding re-split the text."""
+    import time
+    from sekure.slop.model import Finding
+    n = 40_000
+    context = runners.FileContext("let a;\n" * n)
+    findings = [Finding("a.js", i + 1, "unused-code", "A", rule, "")
+                for i in range(n) for rule in ("noUnusedVariables", "noConsole")]
+    start = time.perf_counter()
+    kept = [f for f in findings if runners.keep(f, context)]
+    assert time.perf_counter() - start < 2.0
+    assert len(kept) == 2 * n
+
+
+def test_keep_line_numbers_ignore_unicode_line_breaks():
+    """Only "\n" ends a line, as in every linter: \f, \x85 and U+2028 must not shift the line being checked."""
+    from sekure.slop.model import Finding
+    text = "x = 1  # page\x0cbreak   \x85\ntry { f() } catch (e) {}\n"
+    assert runners.keep(Finding("a.js", 2, "swallowed-error", "A", "noEmptyBlockStatements", ""), text)
