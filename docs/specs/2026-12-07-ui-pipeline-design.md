@@ -109,3 +109,26 @@ Fidelity work (plan: `docs/plans/2026-12-08-ui-1-5-fidelity.md`). Decisions and 
   - The reference's own font files are never requested. `--no-font` skips the fetch, and a failed fetch is a note: the generic fallback is used.
   - **Caveat:** the absolute `file://` path ties the master to this machine's run directory. UI-2 (port) must replace it with the repo's own font loading.
 - **Widget guidance.** The skill and `references/loop.md` now say: rebuild the kind of component, never its content. No names, times, labels, code or copy, not even paraphrased. Avatars are initials or SVG, and photos become gradients or shapes. `loop.md` has a reference-to-build table for common widgets.
+
+### UI-1.5 proof runs (2026-12-08 UTC)
+Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed.
+
+**cal.com feature grid** (same selector as UI-1):
+- **Before:** the UI-1 round-5 wireframe, checked against the recaptured reference, fails at all three widths, only on density. For example, card-1 has 10 elements against 35 and is missing graphics; the grid has 66 against 210.
+- **After** (new run `20261208-032129-9f335f`):
+  - Round 1 scored 95 and failed. card-2 was missing rows, card-3 and card-5 were missing graphics, and two cards were 19 px short at 1440 because the description wrapped differently in Cal Sans.
+  - Round 2 scored 97 and passed. The avatars became generated SVG silhouettes, the calendar nav became SVG chevrons, the routing flow became an ordered list, and the copy was lengthened.
+  - The widgets were rebuilt by kind with neutral copy: an event row with a toggle and slot buttons, a question with a select and a person row, an avatar list, step cards with a status pill, a code block with a calendar, and a gradient video tile with SVG controls.
+  - **Judge:** the master reads as a designed section now. The remaining gap is the type: the captured `calSans` maps by name to Cal Sans, the display cut, whose canvas width is 16.39 em against the reference's 15.71 em, so body copy looks heavier and wider. A name match should also be checked against the captured metrics (follow-up).
+  - Capture to pass took 2.5 min.
+
+**Mintlify pricing cards** (found through Saaspo's pricing gallery; `sekure ui roots` r2, 1086×633 at 1440, 215 elements):
+- **Rounds:**
+  - Round 1 scored 93 and failed: the tokens gate flagged two `color-mix()` literals, and the narrow-width root was 49 px wider.
+  - Round 2 scored 99 and passed.
+  - Round 3 scored 96 and failed. Replacing a label that paraphrased the reference removed a wrap, and the section came out 27 px (4.0%) short at 768. The 16 px cap caught it; UI-1's 5% limit would have passed it.
+  - Round 4 scored 99 and passed.
+- Density passed from round 1, because the cards were built as real pricing cards: a plan icon, a billing toggle, a price, a feature list with check icons, and a CTA.
+- **Judge:** a close match. The plan names look slightly heavier in the master.
+- Roots to pass took 2.5 min.
+- **Images viewed:** 3 for cal.com (the reference 1440, compare r1 1440, compare r2 390) and 3 for pricing (the roots tile, compare r2 1440, compare r4 768).
