@@ -65,3 +65,18 @@ def test_binary_gitattributes_do_not_hide_changes(tmp_path):
     commit_all(root)
     write(root, "c.py", "import os\ndef h(c):\n    print(c)\n    return c\n")
     assert diff.changed_lines(root, "HEAD") == {"c.py": {1, 3}}
+
+
+def test_a_racily_clean_same_size_edit_is_seen(tmp_path):
+    """The snapshot copies the index: a fresh mtime on the copy would make git trust stale stat data and miss an
+    edit of the same size made in the same second as the index write."""
+    root = init_repo(tmp_path / "repo")
+    write(root, "b.py", "y = 1\n")
+    commit_all(root)
+    stamp = 1_700_000_000
+    os.utime(root / "b.py", (stamp, stamp))
+    git(root, "add", "b.py")  # the index entry now records mtime == stamp
+    write(root, "b.py", "y = 2\n")  # same size
+    os.utime(root / "b.py", (stamp, stamp))
+    os.utime(root / ".git" / "index", (stamp, stamp))  # racy: the entry is as new as the index
+    assert diff.changed_files(root, diff.resolve_base(root, "HEAD")) == {"b.py": "b.py"}

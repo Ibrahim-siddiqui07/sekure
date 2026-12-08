@@ -43,7 +43,7 @@ def snapshot(root: Path) -> Iterator[dict[str, str]]:
         index, objects = Path(tmp) / "index", Path(tmp) / "objects"
         objects.mkdir()
         if real_index.is_file():
-            shutil.copyfile(real_index, index)
+            shutil.copy2(real_index, index)  # keep the mtime: git rechecks "racily clean" entries by it
         alternates = [str(real_objects.resolve()), os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES", "")]
         env = {**os.environ, "GIT_INDEX_FILE": str(index), "GIT_OBJECT_DIRECTORY": str(objects),
                "GIT_ALTERNATE_OBJECT_DIRECTORIES": os.pathsep.join(a for a in alternates if a)}
