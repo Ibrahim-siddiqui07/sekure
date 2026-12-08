@@ -271,3 +271,43 @@ def test_diff_gate_blocks_on_a_changed_file_the_linter_cannot_check(repo, tmp_pa
     assert cli.main(args) == 2
     assert "cannot gate: ruff could not check a.py" in capsys.readouterr().err
     assert cli.main([*args, "--allow-unmeasured"]) == 0
+
+
+# --- deleted-file credit is by exact line, not by file (lead: unrelated files must not offset each other) ---
+
+def test_deleting_sloppy_a_and_adding_unrelated_sloppy_b_fails(repo):
+    write(repo, "a.py", "x = 1\n# TODO: alpha\n# TODO: beta\n")
+    commit_all(repo)
+    (repo / "a.py").unlink()
+    write(repo, "b.py", "y = 2\n# TODO: gamma\n# TODO: delta\n")
+    assert worse(scan.ratchet(repo, [], "HEAD")) == [("b.py", "todo-marker", 0, 2)]
+
+
+def test_only_a_shared_sloppy_line_carries_over(repo):
+    write(repo, "a.py", "x = 1\n# TODO: alpha\n# TODO: beta\n")
+    commit_all(repo)
+    (repo / "a.py").unlink()
+    write(repo, "b.py", "y = 2\n#   TODO:   alpha\n# TODO: gamma\n")  # whitespace-normalized match
+    assert worse(scan.ratchet(repo, [], "HEAD")) == [("b.py", "todo-marker", 1, 2)]
+
+
+def test_a_carried_line_offsets_one_new_file_only(repo):
+    write(repo, "a.py", "x = 1\n# TODO: alpha\n")
+    commit_all(repo)
+    (repo / "a.py").unlink()
+    write(repo, "b.py", "y = 2\n# TODO: alpha\n")
+    write(repo, "c.py", "z = 3\n# TODO: alpha\n")
+    assert worse(scan.ratchet(repo, [], "HEAD")) == [("c.py", "todo-marker", 0, 1)]
+
+
+@pytest.mark.skipif(shutil.which("ruff") is None, reason="ruff not installed")
+def test_reviewer_rename_with_heavy_edits_passes_with_real_ruff(tmp_path):
+    """Review case `rename`: Jaccard 0.14 between the versions; the only shared line carries the F401."""
+    root = init_repo(tmp_path / "repo")
+    write(root, "old.py", "import os\ndef f(a):\n    return a\n")
+    commit_all(root)
+    git(root, "mv", "old.py", "new.py")
+    write(root, "new.py", "import os\ndef g(b, c, d):\n    x = b + c\n    y = x * d\n    return y\n")
+    assert worse(scan.ratchet(root, [], "HEAD")) == []
+    write(root, "new.py", "import os\nimport sys\ndef g(b):\n    return b\n")
+    assert worse(scan.ratchet(root, [], "HEAD")) == [("new.py", "unused-code", 1, 2)]

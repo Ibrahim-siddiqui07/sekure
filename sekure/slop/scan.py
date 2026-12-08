@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import tempfile
 import time
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
@@ -205,6 +206,27 @@ def _base_sources(root: Path, sha: str, paths: list[str], old_paths: dict[str, s
     return before, incomparable
 
 
+def _line_key(src: Source, finding: Finding) -> tuple[str, str, str]:
+    lines = src.text.split("\n")
+    text = lines[finding.line - 1] if 0 < finding.line <= len(lines) else ""
+    return src.lang, finding.signal, " ".join(text.split())
+
+
+def _carried(runs_before: list[ToolRun], gone: dict[str, Source], runs_now: list[ToolRun],
+             new: dict[str, Source]) -> dict[tuple[str, str], int]:
+    """A rename git can't pair (heavy edits) is a delete plus an add. A new file's finding is carried over, not
+    blamed, only when a deleted file had the same finding on the same (whitespace-normalized) line at base; each
+    base finding is carried once. Unrelated files never offset each other."""
+    credit = Counter(_line_key(gone[f.path], f) for f in dedupe([f for run in runs_before if run.measured
+                                                                 for f in run.findings]) if f.path in gone)
+    carried: dict[tuple[str, str], int] = {}
+    for finding in dedupe([f for run in runs_now if run.measured for f in run.findings]):
+        if finding.path in new and credit[key := _line_key(new[finding.path], finding)] > 0:
+            credit[key] -= 1
+            carried[(finding.path, finding.signal)] = carried.get((finding.path, finding.signal), 0) + 1
+    return carried
+
+
 def _in_targets(path: str, targets: list[str], root: Path) -> bool:
     """A deleted path (no longer on disk) is under one of the targets; no targets means the whole root."""
     if not targets:
@@ -241,19 +263,14 @@ def ratchet(root: Path, targets: list[str], base: str) -> Ratchet:
     measured = sorted({s for run in runs_now if run.measured for s in run.signals} - broken_before)
     was, is_now = _counts(runs_before), _counts(runs_now)
     compared = sorted(set(now) - set(incomparable))
-    # A rename git can't pair (heavy edits) is a delete plus an add: a new file's findings are first offset by what
-    # the deleted files had, per signal, so moved code is never blamed and the total can still not grow.
-    credit = {signal: sum(was.get((path, signal), 0) for path in gone) for signal in measured}
+    carried = _carried(runs_before, gone, runs_now, {p: s for p, s in now.items() if old_paths.get(p) is None})
     worse = []
     for path in compared:
         for signal in measured:
             if (path, signal) in unchecked:
                 continue
-            then, count = was.get((path, signal), 0), is_now.get((path, signal), 0)
-            if old_paths.get(path) is None and count > then and credit[signal]:
-                offset = min(credit[signal], count - then)
-                credit[signal] -= offset
-                then += offset
+            then = was.get((path, signal), 0) + carried.get((path, signal), 0)
+            count = is_now.get((path, signal), 0)
             if count > then:
                 worse.append(Worse(path, signal, then, count))
     # A file that was ordinary at base and now carries a generated marker hides everything in it: worse.
