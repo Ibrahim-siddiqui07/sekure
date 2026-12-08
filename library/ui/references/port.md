@@ -24,7 +24,9 @@ Do this only after `sekure ui check` passes, or after the user accepts what is s
 - Add a preview route (default `/sekure-preview`) that renders only the section. Tell the user to delete it, or keep it dev-only, before shipping.
 
 ## 4. Check
-`sekure ui port-check <project> --run <run> --master <master dir>/master.html [--route /sekure-preview]`
+`sekure ui port-check <project> --run <run> --master <master dir>/master.html --run-project [--route /sekure-preview]`
+- **Ask the user before the first `--run-project` in a project.** The build and server run the project's own code: its framework config, plugins and every dependency in `node_modules`. Without the flag, port-check stops (exit 2) and says what would run.
+- Environment variables whose names look like secrets (token, secret, key, password, credential, auth, private, session, cookie) are withheld from the build and server; the report gives their count. Use `--keep-env` only when the build needs one and the user agrees.
 - It builds the project and serves it on 127.0.0.1 with the project's own CLI (`next build` + `next start`, or `vite build` + `vite preview`). The server's whole process group is stopped when the check ends, on errors, and on SIGTERM.
 - A production build can take minutes (the build limit is 600 s). Run port-check in the background or with a long command timeout, so a harness timeout does not cut the round short.
 - It renders the master and the port at each width, then checks:

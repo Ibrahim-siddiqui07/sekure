@@ -1,7 +1,9 @@
 """UI-2 port: detect the project's stack, write the master's tokens and fonts into it, and gate the port against
 the master (pixel diff per width, per-region diff, 1 px boxes, and the Part A precision checks).
 
-Project files are untrusted input: configs are size-capped and parsed as data, never executed by Sekure. Every write
+Project files are untrusted input: Sekure reads package.json and the configs as size-capped data. `port-check` does run
+the project's own build and server, which execute its configs, plugins and dependencies; it needs --run-project
+(the user's consent) and withholds secret-looking environment variables unless --keep-env is given. Every write
 goes through fsutil.safe_write. Font binaries come from the run directory (fetched by `sekure ui tokens`), never from
 the network here.
 """
@@ -27,6 +29,27 @@ TOKEN_ALIASES = (("colors", "--color-", "--color-c"), ("text", "--text-", "--tex
                  ("leading", "--leading-", "--leading-l"), ("space", "--space-", "--spacing-s"),
                  ("radius", "--radius-", "--radius-r"), ("shadow", "--shadow-", "--shadow-sh"))
 _VERSION = re.compile(r"\d+")
+# environment variable names withheld from the project's build and server unless --keep-env
+SECRET_ENV = re.compile(r"(?i)token|secret|key|passw(or)?d|credential|auth|private|session|cookie")
+
+
+def build_env(keep: bool = False) -> tuple[dict[str, str], int]:
+    """The environment for the project's build and server, and how many variables were withheld."""
+    import os
+
+    env = dict(os.environ)
+    if keep:
+        return env, 0
+    kept = {name: value for name, value in env.items() if not SECRET_ENV.search(name)}
+    return kept, len(env) - len(kept)
+
+
+def consent_text(stack: "Stack") -> str:
+    tool = stack.framework
+    serve = "start" if tool == "next" else "preview"
+    return (f"port-check runs the project's own code: `{tool} build` and `{tool} {serve}` execute its "
+            f"{tool} config, plugins and every dependency in node_modules on this machine, so ask the user first, then "
+            "rerun with --run-project (secret-looking environment variables are withheld unless --keep-env).")
 
 
 class PortError(UiError):

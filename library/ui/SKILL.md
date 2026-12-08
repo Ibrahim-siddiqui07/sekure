@@ -33,7 +33,7 @@ Full procedure: [references/port.md](references/port.md).
 
 1. `sekure ui port <project> --run <run>` writes the tokens, the local fonts and their licences into the project. Exit 2 means an unknown stack: stop and ask.
 2. Write the components (reuse the project's own) and a preview route. Keep every `data-ref`.
-3. `sekure ui port-check <project> --run <run> --master <master.html>`: at most 1% of pixels may differ from the master at each width, boxes must be within 1 px, and the precision checks must pass. View `port-diff-<width>.png`, fix, and stop at a pass or after round 5.
+3. `sekure ui port-check <project> --run <run> --master <master.html> --run-project`: it builds and serves the project, which runs the project's code, so ask the user before the first run in a project. At most 1% of pixels may differ from the master at each width, boxes must be within 1 px, and the precision checks must pass. View `port-diff-<width>.png`, fix, and stop at a pass or after round 5.
 
 ## Report
 For each round: the gate results, the score per width, and the judge notes. Then the final compare image paths and what is still open. For the port, also give the diff % per round, the failing regions, and the final diff image paths.

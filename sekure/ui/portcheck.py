@@ -24,7 +24,7 @@ from . import check as master_check
 from . import gates, match, precision, similarity
 from .tokens import delta_e
 from .browser import Session
-from .port import ROUTE, PortError, Server, detect
+from .port import ROUTE, PortError, Server, build_env, consent_text, detect
 
 PIXEL_LIMIT_PCT = 1.0
 BOX_PX = 1.0
@@ -286,11 +286,14 @@ def _dims(mismatch: dict) -> str:
 
 
 def check(project: Path, run_id: str, master: Path, route: str, build: bool = True,
-          session_factory=Session, server_factory=None) -> dict:
+          session_factory=Session, server_factory=None, run_project: bool = False, keep_env: bool = False) -> dict:
     if not ROUTE.fullmatch(route or ""):
         raise PortError(f"route must be a plain path like /sekure-preview, not {route!r}")
     started = time.monotonic()
     stack = detect(project)
+    if not run_project:
+        raise PortError(consent_text(stack))
+    env, withheld = build_env(keep_env)
     reference = cap.load_capture(run_id)
     widths = sorted((int(w) for w in reference["widths"]), reverse=True)
     number, directory = _round_dir(run_id)
@@ -298,7 +301,7 @@ def check(project: Path, run_id: str, master: Path, route: str, build: bool = Tr
     results: dict[str, dict] = {}
     with session_factory() as session:
         master_caps = master_check.capture_master(session, master, widths, directory)
-        with serve(stack, project, directory / "server.log", build=build) as url:
+        with serve(stack, project, directory / "server.log", build=build, env=env) as url:
             session.open(url + route)
             session.reduced_motion()
             port_caps, diffs = {}, {}
@@ -348,6 +351,7 @@ def check(project: Path, run_id: str, master: Path, route: str, build: bool = Tr
     report = {
         "round": number, "limit": ROUND_LIMIT, "run": run_id, "project": str(project.resolve()),
         "stack": stack.describe(), "route": route, "master": str(master.resolve()),
+        "env": {"withheld": withheld, "kept": keep_env},
         "limits": {"pixel_pct": PIXEL_LIMIT_PCT, "box_px": BOX_PX, "thickness": precision.THICKNESS_LIMIT,
                    "advance": precision.ADVANCE_LIMIT, "delta_e": precision.COLOR_DELTA_E},
         "widths": results, "failing_regions": failing, "gates": [g.to_dict() for g in port_gates],
@@ -367,6 +371,12 @@ def render(report: dict) -> str:
              f"({report['seconds']}s)", f"stack: {report['stack']}; route {report['route']}"]
     if report["round"] >= report["limit"]:
         lines.append("round limit reached: stop refining and report what is left.")
+    env = report.get("env") or {}
+    if env.get("kept"):
+        lines.append("env: passed in full to the build and server (--keep-env)")
+    elif env.get("withheld"):
+        lines.append(f"env: {env['withheld']} secret-looking variables withheld from the build and server "
+                     "(--keep-env passes them)")
     lines.append("gates: " + " | ".join(g["name"] + (" ok" if g["passed"] else f" FAIL ({len(g['findings'])})")
                                         for g in report["gates"]))
     lines.extend(f"  not run: {n}" for n in report["not_run"])

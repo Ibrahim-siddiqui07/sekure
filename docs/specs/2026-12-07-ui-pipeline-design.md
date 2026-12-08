@@ -334,7 +334,7 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
 
 ### Part B: port
 - **`sekure ui port <project> --run <run>`** (`port.py`).
-  - **Detection.** It reads `package.json` (size-capped at 1 MB, parsed as data, never executed), the framework config, the Tailwind v3 config and the CSS entry. It recognises Next.js or Vite, with Tailwind v4, Tailwind v3 or plain CSS. Anything else exits 2.
+  - **Detection.** It reads `package.json` (size-capped at 1 MB, parsed as data; `port` never runs project code, `port-check` does, with `--run-project` consent and secret-looking environment variables withheld unless `--keep-env`), the framework config, the Tailwind v3 config and the CSS entry. It recognises Next.js or Vite, with Tailwind v4, Tailwind v3 or plain CSS. Anything else exits 2.
   - **Output.** It writes into `<app dir or src>/sekure/` through `fsutil.safe_write`, which now also accepts bytes:
     - `theme.css` holds the master's tokens as `:root` variables. Port code that uses `var(--color-1)` therefore needs no changes.
     - On Tailwind v4, `theme.css` also gets an `@theme inline` block with aliases that cannot collide (`--color-cN`, `--text-tN`, `--spacing-sN`, `--radius-rN`, `--leading-lN`, `--font-fN`, `--shadow-shN`).

@@ -45,6 +45,7 @@ def setup(tmp_path):
 
 def check(tmp_path, **kw):
     root, run, master = setup(tmp_path)
+    kw.setdefault("run_project", True)
     return portcheck.check(root, run, master, "/sekure-preview", server_factory=fake_server, **kw)
 
 
@@ -120,7 +121,7 @@ def test_missing_ref_in_the_port_and_missing_local_font(fake, tmp_path):
 def test_round_limit_and_rendering(fake, tmp_path):
     root, run, master = setup(tmp_path)
     for _ in range(portcheck.ROUND_LIMIT):
-        report = portcheck.check(root, run, master, "/p", server_factory=fake_server)
+        report = portcheck.check(root, run, master, "/p", server_factory=fake_server, run_project=True)
     assert report["round"] == portcheck.ROUND_LIMIT
     text = portcheck.render(report)
     assert text.startswith(f"sekure ui port-check: round 5/5, run {run}: PASS")
@@ -131,7 +132,7 @@ def test_round_limit_and_rendering(fake, tmp_path):
 def test_route_must_be_a_plain_path(fake, tmp_path):
     root, run, master = setup(tmp_path)
     with pytest.raises(port.PortError, match="route"):
-        portcheck.check(root, run, master, "http://evil.example/", server_factory=fake_server)
+        portcheck.check(root, run, master, "http://evil.example/", server_factory=fake_server, run_project=True)
 
 
 def test_cli_port_and_port_check(fake, tmp_path, capsys, monkeypatch):
@@ -144,7 +145,7 @@ def test_cli_port_and_port_check(fake, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(portcheck, "Server", fake_server)
     fake.env("FAKE_AB_MISMATCH", "3")
     assert cli.main(["ui", "port-check", str(root), "--run", run, "--master", str(master),
-                     "--route", "/sekure-preview"]) == 1
+                     "--route", "/sekure-preview", "--run-project"]) == 1
     assert "pixels differ from the master: 3.00%" in capsys.readouterr().out
     assert cli.main(["ui", "port", str(tmp_path / "nowhere"), "--run", run]) == 2
     assert "no package.json" in capsys.readouterr().err
@@ -242,8 +243,8 @@ def test_a_round_that_fails_to_serve_does_not_use_up_a_round(fake, tmp_path):
         yield
 
     with pytest.raises(port.PortError):
-        portcheck.check(root, run, master, "/p", server_factory=broken)
-    assert portcheck.check(root, run, master, "/p", server_factory=fake_server)["round"] == 1
+        portcheck.check(root, run, master, "/p", server_factory=broken, run_project=True)
+    assert portcheck.check(root, run, master, "/p", server_factory=fake_server, run_project=True)["round"] == 1
 
 
 def test_identical_screenshots_have_no_diff_image(fake, tmp_path):
@@ -473,6 +474,42 @@ def test_cli_maps_http_and_similarity_errors_to_exit_2_without_a_traceback(tmp_p
 
     monkeypatch.setattr(uib, "require_tool", lambda: None)
     monkeypatch.setattr(portcheck, "check", boom)
-    assert cli.main(["ui", "port-check", str(tmp_path), "--run", "x", "--master", "m.html"]) == 2
+    assert cli.main(["ui", "port-check", str(tmp_path), "--run", "x", "--master", "m.html", "--run-project"]) == 2
     err = capsys.readouterr().err
     assert err.startswith("sekure: ") and "Traceback" not in err and len(err.strip().splitlines()) == 1
+
+
+def test_port_check_needs_explicit_consent_to_run_project_code(fake, tmp_path, capsys, monkeypatch):
+    root, run, master = setup(tmp_path)
+    with pytest.raises(port.PortError, match="--run-project"):
+        portcheck.check(root, run, master, "/sekure-preview", server_factory=fake_server)
+    from sekure.ui import browser as uib
+    monkeypatch.setattr(uib, "require_tool", lambda: None)
+    assert cli.main(["ui", "port-check", str(root), "--run", run, "--master", str(master)]) == 2
+    err = capsys.readouterr().err
+    assert "runs the project's own code" in err and "next build" in err and "ask the user" in err
+    assert not (cap.run_dir(run) / "port-rounds").exists() or not any((cap.run_dir(run) / "port-rounds").iterdir())
+
+
+def test_secret_looking_variables_are_withheld_from_the_build_unless_kept(fake, tmp_path, monkeypatch):
+    for name in ("GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "NPM_AUTH", "DB_PASSWORD", "GCP_CREDENTIALS", "API_KEY"):
+        monkeypatch.setenv(name, "x")
+    monkeypatch.setenv("SEKURE_PLAIN", "y")
+    env, dropped = port.build_env(keep=False)
+    assert dropped >= 6 and "GITHUB_TOKEN" not in env and "API_KEY" not in env and env["SEKURE_PLAIN"] == "y"
+    assert "PATH" in env and "HOME" in env
+    assert port.build_env(keep=True)[1] == 0
+    seen = {}
+
+    @contextlib.contextmanager
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        yield "http://127.0.0.1:9"
+
+    root, run, master = setup(tmp_path)
+    report = portcheck.check(root, run, master, "/sekure-preview", server_factory=spy, run_project=True)
+    assert "GITHUB_TOKEN" not in seen["env"] and report["env"] == {"withheld": dropped, "kept": False}
+    assert f"env: {dropped} secret-looking variables withheld from the build and server" in portcheck.render(report)
+    report = portcheck.check(root, run, master, "/sekure-preview", server_factory=spy, run_project=True,
+                             keep_env=True)
+    assert seen["env"]["GITHUB_TOKEN"] == "x" and report["env"] == {"withheld": 0, "kept": True}

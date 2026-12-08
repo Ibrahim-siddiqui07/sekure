@@ -315,7 +315,8 @@ def cmd_ui_port_check(args: argparse.Namespace) -> int:
     from .ui import browser as uib, portcheck as upc
 
     uib.require_tool()
-    report = upc.check(Path(args.project), args.run, Path(args.master), args.route, build=not args.no_build)
+    report = upc.check(Path(args.project), args.run, Path(args.master), args.route, build=not args.no_build,
+                       run_project=args.run_project, keep_env=args.keep_env)
     print(json.dumps(report, indent=1, sort_keys=True) if args.json else upc.render(report))
     return 0 if report["passed"] else 1
 
@@ -357,6 +358,11 @@ def _add_ui(sub: argparse._SubParsersAction) -> None:
     pc_p.add_argument("--master", required=True, help="the master's HTML file")
     pc_p.add_argument("--route", default="/sekure-preview", help="path of the preview route (default /sekure-preview)")
     pc_p.add_argument("--no-build", action="store_true", help="serve the existing build")
+    pc_p.add_argument("--run-project", action="store_true",
+                      help="consent to running the project's own build and server (its configs, plugins and "
+                           "dependencies execute on this machine); ask the user first")
+    pc_p.add_argument("--keep-env", action="store_true",
+                      help="pass secret-looking environment variables to the build and server too")
     pc_p.add_argument("--json", action="store_true")
     pc_p.set_defaults(fn=cmd_ui_port_check)
 
