@@ -36,7 +36,7 @@ class FakeFontServer:
         self.urls.append(url)
         if url.startswith("https://fonts.googleapis.com/"):
             return self.css.encode()
-        if url.startswith("https://raw.githubusercontent.com/google/fonts/"):
+        if url.startswith("https://raw.githubusercontent.com/") and url.endswith(".txt"):
             return LICENCE_TEXT.encode()
         return b"wOF2" + b"\0" * 32
 

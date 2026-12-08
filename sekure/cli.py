@@ -264,9 +264,14 @@ def cmd_ui_capture(args: argparse.Namespace) -> int:
 
 @_ui
 def cmd_ui_tokens(args: argparse.Namespace) -> int:
-    from .ui import tokens as uit
+    from .ui import fonts as uif, tokens as uit
 
-    path, notes = uit.write_tokens(args.run, Path(args.out) if args.out else None, fetch=not args.no_font)
+    try:
+        path, notes = uit.write_tokens(args.run, Path(args.out) if args.out else None, fetch=not args.no_font,
+                                       font=args.font)
+    except uif.FontError as exc:
+        print(f"sekure: {exc}", file=sys.stderr)
+        return 2
     print(f"wrote {path}")
     for note in notes:
         print(f"font: {note}")
@@ -323,7 +328,9 @@ def _add_ui(sub: argparse._SubParsersAction) -> None:
     tokens_p.add_argument("run")
     tokens_p.add_argument("--out", help="also write tokens.css into this folder")
     tokens_p.add_argument("--no-font", action="store_true",
-                          help="do not fetch the chosen free font (from Google Fonts) into the run")
+                          help="do not fetch the chosen free font into the run")
+    tokens_p.add_argument("--font", help="use this family from the font table for the main font (e.g. after a "
+                                         "font-unavailable finding)")
     tokens_p.set_defaults(fn=cmd_ui_tokens)
     check_p = actions.add_parser("check", help="one round: capture the master, run gates and the structural match")
     check_p.add_argument("master", help="the master's HTML file")

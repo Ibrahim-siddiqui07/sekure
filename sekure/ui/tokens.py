@@ -110,19 +110,22 @@ def _scale(prefix: str, groups: list[tuple[float, float]], unit: str = "px", dig
     return out
 
 
-def _font_entry(number: int, stack: list[str], metrics: list[float] | None, styles: dict | None = None) -> dict:
+def _font_entry(number: int, stack: list[str], metrics: list[float] | None, styles: dict | None = None,
+                force: str | None = None) -> dict:
     """A free family for the captured stack (never the reference's own files), with generic fallbacks. With the
-    reference's measured text styles, the family is chosen by measured advance, ink and stem."""
+    reference's measured text styles, the family is chosen by measured advance and stem (see fonts.choose)."""
     measured = [(*key, area) for key, area in sorted((styles or {}).items())]
-    choice = fontlib.choose(stack, metrics, measured)
+    choice = fontlib.choose(stack, metrics, measured, force=force)
     generics = [name for name in stack if name in GENERIC_FONTS] or [choice.category]
     names = ([f'"{choice.family}"'] if choice.family else []) + generics
     return {"name": f"--font-{number}", "value": ", ".join(dict.fromkeys(names)), "family": choice.family,
             "licence": choice.licence, "reason": choice.reason, "captured": list(stack),
-            "distance": choice.distance, "note": choice.note}
+            "distance": choice.distance, "note": choice.note, "gap": choice.gap,
+            "source": fontlib.source_url(choice.family) if choice.family else None}
 
 
-def build(data: dict) -> dict:
+def build(data: dict, font: str | None = None) -> dict:
+    """Tokens from a capture. `font` forces the family of the main (largest) font stack."""
     sizes, leadings, spaces, radii, fonts, metrics, styles = [], [], [], [], {}, {}, {}
     shadows = 0
     for cap, el in _elements(data):
@@ -154,7 +157,7 @@ def build(data: dict) -> dict:
         "space": _scale("--space", space_groups),
         "radius": [{**r, "value": 9999, "px": 9999} if r["px"] >= PILL else r
                    for r in _scale("--radius", radius_groups)],
-        "font": [_font_entry(n, list(stack), metrics.get(stack), styles.get(stack))
+        "font": [_font_entry(n, list(stack), metrics.get(stack), styles.get(stack), font if n == 1 else None)
                  for n, stack in enumerate(ranked_fonts, 1)],
         "shadow": [{"name": "--shadow-1", "value": SHADOW_PLACEHOLDER, "placeholder": True}] if shadows else [],
     }
@@ -166,7 +169,8 @@ def to_css(built: dict, font_faces: str = "") -> str:
     for font in built["font"]:
         if font["family"]:
             lines.append(f"   {font['name']}: {font['family']} ({font['licence']}, {font['reason']}; captured "
-                         f"{', '.join(font['captured'])})." + (f" {font['note']}." if font.get("note") else ""))
+                         f"{', '.join(font['captured'])})." + (f" {font['note']}." if font.get("note") else "")
+                         + (f" source {font['source']}" if font.get("source") else ""))
         else:
             lines.append(f"   {font['name']}: no free match for {', '.join(font['captured'])}; generic fallback.")
     lines[-1] += " */"
@@ -198,15 +202,30 @@ def fetch_fonts(built: dict, directory: Path, opener: fontlib.Opener | None = No
         font["licence_file"] = str(fontlib.licence_path(font["family"], directory / "fonts"))
         faces.append(fontlib.font_face_css(font["family"], fetched))
         notes.append(f"{font['family']} ({font['licence']}): weights {', '.join(str(w) for w, _, _ in fetched)}")
+    _licence_record(built, directory / "fonts")
     return "".join(faces), notes
 
 
+def _licence_record(built: dict, folder: Path) -> None:
+    """fonts/LICENSE: every fetched family, its licence, where it came from, and the licence text itself."""
+    parts = []
+    for font in built["font"]:
+        licence = Path(font.get("licence_file", ""))
+        if not font.get("files") or not licence.is_file():
+            continue
+        parts.append(f"== {font['family']} ({font['licence']})\nsource: {font['source']}\n"
+                     f"licence: {fontlib.licence_url(font['family'])}\n\n{licence.read_text(encoding='utf-8')}")
+    if parts:
+        (folder / "LICENSE").write_text("Fonts in this folder and their licences (written by sekure ui tokens).\n\n"
+                                        + "\n\n".join(parts), encoding="utf-8")
+
+
 def write_tokens(run_id: str, out_dir: Path | None = None, fetch: bool = False,
-                 opener: fontlib.Opener | None = None) -> tuple[Path, list[str]]:
+                 opener: fontlib.Opener | None = None, font: str | None = None) -> tuple[Path, list[str]]:
     """Write tokens.css/json into the run; with out_dir, also tokens.css there (through safe_write).
     With fetch, the chosen free fonts are downloaded once into the run and loaded by a local @font-face."""
     directory = run_dir(run_id)
-    built = build(load_capture(run_id))
+    built = build(load_capture(run_id), font=font)
     faces, notes = fetch_fonts(built, directory, opener) if fetch else ("", [])
     css = to_css(built, faces)
     (directory / "tokens.json").write_text(json.dumps(built, indent=1, sort_keys=True), encoding="utf-8")

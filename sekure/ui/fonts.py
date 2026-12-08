@@ -1,6 +1,8 @@
 """Pick a free font for a captured family and fetch it once into the run, so the master renders in a real face.
 
-Never fetches the reference's own font files: only Google Fonts' copies of free (OFL or Apache) families.
+Never fetches the reference site's own font files. Sources: Google Fonts' copies of free (OFL or Apache) families,
+and a bundled allow-list of official open-licence releases (OFFICIAL), pinned to a commit, whose licence file is
+fetched and verified before any font file. No URL is ever taken from the page or searched for at runtime.
 """
 from __future__ import annotations
 
@@ -72,7 +74,6 @@ FREE_FONTS: dict[str, tuple[str, str, tuple[float, float, float]]] = {
     "Arimo": ("OFL-1.1", "sans-serif", (16.845, 0.528, 0.688)),
     "Barlow": ("OFL-1.1", "sans-serif", (15.926, 0.506, 0.7)),
     "Bricolage Grotesque": ("OFL-1.1", "sans-serif", (17.62, 0.517, 0.66)),
-    "Cal Sans": ("OFL-1.1", "sans-serif", (16.389, 0.52, 0.7)),
     "Cousine": ("OFL-1.1", "monospace", (19.803, 0.528, 0.659)),
     "DM Sans": ("OFL-1.1", "sans-serif", (17.287, 0.504, 0.7)),
     "EB Garamond": ("OFL-1.1", "serif", (14.599, 0.405, 0.653)),
@@ -162,7 +163,6 @@ MEASURED: dict[str, dict[int, tuple[float, float, float]]] = {
     "Arimo": {400: (16.8447, 0.2238, 0.0938), 500: (17.1217, 0.2519, 0.1094), 600: (17.3988, 0.2788, 0.126), 700: (17.6758, 0.3031, 0.1427)},
     "Barlow": {400: (15.926, 0.1907, 0.075), 500: (16.105, 0.2454, 0.1), 600: (16.258, 0.2857, 0.1219), 700: (16.45, 0.3322, 0.1479)},
     "Bricolage Grotesque": {400: (17.624, 0.2223, 0.0958), 500: (17.883, 0.2529, 0.1146), 600: (18.142, 0.2815, 0.1313), 700: (18.401, 0.3092, 0.149)},
-    "Cal Sans": {400: (16.389, 0.3375, 0.1469), 500: (16.389, 0.3375, 0.1469), 600: (16.389, 0.4073, 0.1729), 700: (16.389, 0.4073, 0.1729)},
     "Cousine": {400: (19.8032, 0.1923, 0.0938), 500: (19.8032, 0.1923, 0.0938), 600: (19.8032, 0.2702, 0.1438), 700: (19.8032, 0.2702, 0.1438)},
     "DM Sans": {400: (17.287, 0.2132, 0.0885), 500: (17.5868, 0.2412, 0.1052), 600: (17.9619, 0.2737, 0.126), 700: (18.2431, 0.2958, 0.1417)},
     "EB Garamond": {400: (14.599, 0.1667, 0.0729), 500: (15.0841, 0.1951, 0.0958), 600: (15.5191, 0.2188, 0.1146), 700: (15.9709, 0.2428, 0.1354)},
@@ -245,6 +245,128 @@ MEASURED: dict[str, dict[int, tuple[float, float, float]]] = {
     "Wix Madefor Text": {400: (17.755, 0.1939, 0.0844), 500: (17.974, 0.2356, 0.1063), 600: (18.1264, 0.2639, 0.1219), 700: (18.2788, 0.2909, 0.1396)},
     "Afacad": {400: (15.1319, 0.1829, 0.0823), 500: (15.0938, 0.2249, 0.1063), 600: (15.0747, 0.2461, 0.1177), 700: (15.0556, 0.2661, 0.1281)},
 }
+# ---------- official open-licence releases (allow-list) ----------
+# repo -> (pinned commit, licence, licence file, folder of static woff2 files named <Stem>-<Regular|Medium|...>.woff2).
+# A family here supersedes a Google Fonts entry of the same name: calcom/font's Cal Sans 2.020 has four real weights
+# and every cut (display, Text, UI, Micro, A11y, Geo, ...), where Google serves an older single-weight display cut.
+OFFICIAL_REPOS = {
+    "calcom/font": ("5f316830c1292e726ed2d619621091bd174ea406", "OFL-1.1", "OFL.txt", "fonts/calsans-static-full/woff2"),
+    "rsms/inter": ("353b61b9f4430d5f420d56605a6e7993e0941470", "OFL-1.1", "LICENSE.txt", "docs/font-files"),
+}
+WEIGHT_FILES = {400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold"}
+# family -> (repo, file stem, metrics as in FREE_FONTS); measured like the Google table on 2026-12-08.
+OFFICIAL = {
+    "Cal Sans": ("calcom/font", "CalSans", (15.819, 0.52, 0.72)),
+    "Cal Sans A11y": ("calcom/font", "CalSansA11y", (15.672, 0.52, 0.72)),
+    "Cal Sans A11y Sharp": ("calcom/font", "CalSansA11ySharp", (15.705, 0.52, 0.72)),
+    "Cal Sans A11y Tall": ("calcom/font", "CalSansA11yTall", (15.672, 0.52, 0.72)),
+    "Cal Sans A11y Tall Sharp": ("calcom/font", "CalSansA11yTallSharp", (15.705, 0.52, 0.72)),
+    "Cal Sans Geo": ("calcom/font", "CalSansGeo", (15.659, 0.52, 0.72)),
+    "Cal Sans Geo Sharp": ("calcom/font", "CalSansGeoSharp", (15.673, 0.52, 0.72)),
+    "Cal Sans Geo Tall": ("calcom/font", "CalSansGeoTall", (15.659, 0.52, 0.72)),
+    "Cal Sans Geo Tall Sharp": ("calcom/font", "CalSansGeoTallSharp", (15.673, 0.52, 0.72)),
+    "Cal Sans Micro": ("calcom/font", "CalSansMicro", (18.54, 0.515, 0.72)),
+    "Cal Sans Micro A11y": ("calcom/font", "CalSansMicroA11y", (18.317, 0.515, 0.72)),
+    "Cal Sans Micro A11y Sharp": ("calcom/font", "CalSansMicroA11ySharp", (18.282, 0.515, 0.72)),
+    "Cal Sans Micro A11y Tall": ("calcom/font", "CalSansMicroA11yTall", (18.317, 0.515, 0.72)),
+    "Cal Sans Micro A11y Tall Sharp": ("calcom/font", "CalSansMicroA11yTallSharp", (18.282, 0.515, 0.72)),
+    "Cal Sans Micro Geo": ("calcom/font", "CalSansMicroGeo", (18.405, 0.515, 0.72)),
+    "Cal Sans Micro Geo Sharp": ("calcom/font", "CalSansMicroGeoSharp", (18.367, 0.515, 0.72)),
+    "Cal Sans Micro Geo Tall": ("calcom/font", "CalSansMicroGeoTall", (18.405, 0.515, 0.72)),
+    "Cal Sans Micro Geo Tall Sharp": ("calcom/font", "CalSansMicroGeoTallSharp", (18.367, 0.515, 0.72)),
+    "Cal Sans Micro Sharp": ("calcom/font", "CalSansMicroSharp", (18.505, 0.515, 0.72)),
+    "Cal Sans Micro Tall": ("calcom/font", "CalSansMicroTall", (18.54, 0.515, 0.72)),
+    "Cal Sans Micro Tall Sharp": ("calcom/font", "CalSansMicroTallSharp", (18.505, 0.515, 0.72)),
+    "Cal Sans Micro UI": ("calcom/font", "CalSansMicroUI", (18.464, 0.515, 0.72)),
+    "Cal Sans Micro UI Sharp": ("calcom/font", "CalSansMicroUISharp", (18.429, 0.515, 0.72)),
+    "Cal Sans Micro UI Tall": ("calcom/font", "CalSansMicroUITall", (18.464, 0.515, 0.72)),
+    "Cal Sans Micro UI Tall Sharp": ("calcom/font", "CalSansMicroUITallSharp", (18.429, 0.515, 0.72)),
+    "Cal Sans Sharp": ("calcom/font", "CalSansSharp", (15.852, 0.52, 0.72)),
+    "Cal Sans Tall": ("calcom/font", "CalSansTall", (15.819, 0.52, 0.72)),
+    "Cal Sans Tall Sharp": ("calcom/font", "CalSansTallSharp", (15.852, 0.52, 0.72)),
+    "Cal Sans Text": ("calcom/font", "CalSansText", (18.091, 0.515, 0.72)),
+    "Cal Sans Text A11y": ("calcom/font", "CalSansTextA11y", (17.872, 0.515, 0.72)),
+    "Cal Sans Text A11y Sharp": ("calcom/font", "CalSansTextA11ySharp", (17.837, 0.515, 0.72)),
+    "Cal Sans Text A11y Tall": ("calcom/font", "CalSansTextA11yTall", (17.872, 0.515, 0.72)),
+    "Cal Sans Text A11y Tall Sharp": ("calcom/font", "CalSansTextA11yTallSharp", (17.837, 0.515, 0.72)),
+    "Cal Sans Text Geo": ("calcom/font", "CalSansTextGeo", (17.956, 0.515, 0.72)),
+    "Cal Sans Text Geo Sharp": ("calcom/font", "CalSansTextGeoSharp", (17.918, 0.515, 0.72)),
+    "Cal Sans Text Geo Tall": ("calcom/font", "CalSansTextGeoTall", (17.956, 0.515, 0.72)),
+    "Cal Sans Text Geo Tall Sharp": ("calcom/font", "CalSansTextGeoTallSharp", (17.918, 0.515, 0.72)),
+    "Cal Sans Text Sharp": ("calcom/font", "CalSansTextSharp", (18.056, 0.515, 0.72)),
+    "Cal Sans Text Tall": ("calcom/font", "CalSansTextTall", (18.091, 0.515, 0.72)),
+    "Cal Sans Text Tall Sharp": ("calcom/font", "CalSansTextTallSharp", (18.056, 0.515, 0.72)),
+    "Cal Sans Text UI": ("calcom/font", "CalSansTextUI", (18.008, 0.515, 0.72)),
+    "Cal Sans Text UI Sharp": ("calcom/font", "CalSansTextUISharp", (17.973, 0.515, 0.72)),
+    "Cal Sans Text UI Tall": ("calcom/font", "CalSansTextUITall", (18.008, 0.515, 0.72)),
+    "Cal Sans Text UI Tall Sharp": ("calcom/font", "CalSansTextUITallSharp", (17.973, 0.515, 0.72)),
+    "Cal Sans UI": ("calcom/font", "CalSansUI", (15.723, 0.52, 0.72)),
+    "Cal Sans UI Sharp": ("calcom/font", "CalSansUISharp", (15.756, 0.52, 0.72)),
+    "Cal Sans UI Tall": ("calcom/font", "CalSansUITall", (15.723, 0.52, 0.72)),
+    "Cal Sans UI Tall Sharp": ("calcom/font", "CalSansUITallSharp", (15.756, 0.52, 0.72)),
+    "Inter Display": ("rsms/inter", "InterDisplay", (16.63, 0.516, 0.728)),
+}
+OFFICIAL_MEASURED = {
+    "Cal Sans": {400: (15.8195, 0.2498, 0.0948), 500: (16.1305, 0.2799, 0.1083), 600: (16.6655, 0.3262, 0.1344), 700: (16.9735, 0.3485, 0.151)},
+    "Cal Sans A11y": {400: (15.6725, 0.2537, 0.0958), 500: (15.9735, 0.2833, 0.1094), 600: (16.492, 0.3296, 0.1344), 700: (16.7905, 0.3516, 0.15)},
+    "Cal Sans A11y Sharp": {400: (15.7055, 0.2509, 0.0958), 500: (16.011, 0.2799, 0.1104), 600: (16.5365, 0.3251, 0.1354), 700: (16.8395, 0.3475, 0.15)},
+    "Cal Sans A11y Tall": {400: (15.6725, 0.2552, 0.0958), 500: (15.9735, 0.285, 0.1094), 600: (16.492, 0.3316, 0.1344), 700: (16.7905, 0.3537, 0.15)},
+    "Cal Sans A11y Tall Sharp": {400: (15.7055, 0.2523, 0.0958), 500: (16.011, 0.2816, 0.1104), 600: (16.5365, 0.3271, 0.1354), 700: (16.8395, 0.3497, 0.15)},
+    "Cal Sans Geo": {400: (15.6595, 0.2486, 0.0927), 500: (15.9835, 0.2785, 0.1083), 600: (16.543, 0.3244, 0.1344), 700: (16.8645, 0.3475, 0.15)},
+    "Cal Sans Geo Sharp": {400: (15.6735, 0.2472, 0.0948), 500: (16.0045, 0.2761, 0.1083), 600: (16.5745, 0.3212, 0.1354), 700: (16.9025, 0.3439, 0.15)},
+    "Cal Sans Geo Tall": {400: (15.6595, 0.2501, 0.0927), 500: (15.9835, 0.2802, 0.1083), 600: (16.543, 0.3264, 0.1344), 700: (16.8645, 0.3496, 0.15)},
+    "Cal Sans Geo Tall Sharp": {400: (15.6735, 0.2487, 0.0948), 500: (16.0045, 0.2779, 0.1083), 600: (16.5745, 0.3231, 0.1354), 700: (16.9025, 0.3461, 0.15)},
+    "Cal Sans Micro": {400: (18.5405, 0.2153, 0.0958), 500: (18.8395, 0.2411, 0.1115), 600: (19.348, 0.2817, 0.1365), 700: (19.642, 0.3035, 0.1521)},
+    "Cal Sans Micro A11y": {400: (18.3175, 0.2175, 0.0958), 500: (18.6125, 0.2433, 0.1115), 600: (19.115, 0.2842, 0.1354), 700: (19.4055, 0.3057, 0.1521)},
+    "Cal Sans Micro A11y Sharp": {400: (18.2825, 0.2171, 0.0958), 500: (18.5885, 0.2424, 0.1115), 600: (19.1115, 0.2832, 0.1375), 700: (19.4135, 0.3044, 0.1531)},
+    "Cal Sans Micro A11y Tall": {400: (18.3175, 0.2189, 0.0958), 500: (18.6125, 0.2447, 0.1115), 600: (19.115, 0.2862, 0.1354), 700: (19.4055, 0.3076, 0.1521)},
+    "Cal Sans Micro A11y Tall Sharp": {400: (18.2825, 0.2184, 0.0958), 500: (18.5885, 0.2439, 0.1115), 600: (19.1115, 0.2851, 0.1375), 700: (19.4135, 0.3063, 0.1531)},
+    "Cal Sans Micro Geo": {400: (18.4055, 0.214, 0.0958), 500: (18.7115, 0.2393, 0.1104), 600: (19.2335, 0.2802, 0.1354), 700: (19.536, 0.3022, 0.1521)},
+    "Cal Sans Micro Geo Sharp": {400: (18.3675, 0.2134, 0.0958), 500: (18.685, 0.2386, 0.1104), 600: (19.229, 0.2794, 0.1375), 700: (19.543, 0.3005, 0.1531)},
+    "Cal Sans Micro Geo Tall": {400: (18.4055, 0.2152, 0.0958), 500: (18.7115, 0.2407, 0.1104), 600: (19.2335, 0.2819, 0.1354), 700: (19.536, 0.3041, 0.1521)},
+    "Cal Sans Micro Geo Tall Sharp": {400: (18.3675, 0.2147, 0.0958), 500: (18.685, 0.24, 0.1104), 600: (19.229, 0.2811, 0.1375), 700: (19.543, 0.3023, 0.1531)},
+    "Cal Sans Micro Sharp": {400: (18.5055, 0.2148, 0.0958), 500: (18.8155, 0.2405, 0.1115), 600: (19.3445, 0.2812, 0.1385), 700: (19.65, 0.3026, 0.1521)},
+    "Cal Sans Micro Tall": {400: (18.5405, 0.2165, 0.0958), 500: (18.8395, 0.2425, 0.1115), 600: (19.348, 0.2834, 0.1365), 700: (19.642, 0.3054, 0.1521)},
+    "Cal Sans Micro Tall Sharp": {400: (18.5055, 0.216, 0.0958), 500: (18.8155, 0.2419, 0.1115), 600: (19.3445, 0.2829, 0.1385), 700: (19.65, 0.3044, 0.1521)},
+    "Cal Sans Micro UI": {400: (18.4645, 0.216, 0.0958), 500: (18.757, 0.242, 0.1115), 600: (19.255, 0.2828, 0.1354), 700: (19.543, 0.3045, 0.1521)},
+    "Cal Sans Micro UI Sharp": {400: (18.4295, 0.2156, 0.0969), 500: (18.733, 0.2409, 0.1115), 600: (19.2515, 0.2821, 0.1385), 700: (19.551, 0.3035, 0.1521)},
+    "Cal Sans Micro UI Tall": {400: (18.4645, 0.2173, 0.0958), 500: (18.757, 0.2435, 0.1115), 600: (19.255, 0.2847, 0.1354), 700: (19.543, 0.3064, 0.1521)},
+    "Cal Sans Micro UI Tall Sharp": {400: (18.4295, 0.2171, 0.0969), 500: (18.733, 0.2423, 0.1115), 600: (19.2515, 0.2839, 0.1385), 700: (19.551, 0.3054, 0.1521)},
+    "Cal Sans Sharp": {400: (15.8525, 0.2473, 0.0958), 500: (16.168, 0.2766, 0.1094), 600: (16.71, 0.3224, 0.1344), 700: (17.0225, 0.345, 0.15)},
+    "Cal Sans Tall": {400: (15.8195, 0.2513, 0.0948), 500: (16.1305, 0.2816, 0.1083), 600: (16.6655, 0.3281, 0.1344), 700: (16.9735, 0.3507, 0.151)},
+    "Cal Sans Tall Sharp": {400: (15.8525, 0.2488, 0.0958), 500: (16.168, 0.2782, 0.1094), 600: (16.71, 0.3244, 0.1344), 700: (17.0225, 0.3471, 0.15)},
+    "Cal Sans Text": {400: (18.091, 0.22, 0.0958), 500: (18.39, 0.2466, 0.1104), 600: (18.899, 0.2889, 0.1354), 700: (19.1935, 0.3117, 0.1521)},
+    "Cal Sans Text A11y": {400: (17.872, 0.2226, 0.0948), 500: (18.167, 0.2489, 0.1094), 600: (18.6695, 0.2909, 0.1354), 700: (18.96, 0.3134, 0.151)},
+    "Cal Sans Text A11y Sharp": {400: (17.837, 0.2226, 0.0958), 500: (18.143, 0.2487, 0.1115), 600: (18.666, 0.2894, 0.1354), 700: (18.968, 0.3115, 0.1531)},
+    "Cal Sans Text A11y Tall": {400: (17.872, 0.224, 0.0948), 500: (18.167, 0.2504, 0.1094), 600: (18.6695, 0.2927, 0.1354), 700: (18.96, 0.3154, 0.151)},
+    "Cal Sans Text A11y Tall Sharp": {400: (17.837, 0.2239, 0.0958), 500: (18.143, 0.2501, 0.1115), 600: (18.666, 0.2911, 0.1354), 700: (18.968, 0.3134, 0.1531)},
+    "Cal Sans Text Geo": {400: (17.956, 0.2192, 0.0958), 500: (18.262, 0.2453, 0.1115), 600: (18.7845, 0.2871, 0.1354), 700: (19.0875, 0.3095, 0.1521)},
+    "Cal Sans Text Geo Sharp": {400: (17.918, 0.2183, 0.0958), 500: (18.2355, 0.2444, 0.1104), 600: (18.78, 0.2862, 0.1375), 700: (19.0945, 0.3078, 0.1531)},
+    "Cal Sans Text Geo Tall": {400: (17.956, 0.2205, 0.0958), 500: (18.262, 0.2467, 0.1115), 600: (18.7845, 0.289, 0.1354), 700: (19.0875, 0.3114, 0.1521)},
+    "Cal Sans Text Geo Tall Sharp": {400: (17.918, 0.2197, 0.0958), 500: (18.2355, 0.2457, 0.1104), 600: (18.78, 0.2879, 0.1375), 700: (19.0945, 0.3098, 0.1531)},
+    "Cal Sans Text Sharp": {400: (18.056, 0.2201, 0.0958), 500: (18.366, 0.2467, 0.1115), 600: (18.8955, 0.2874, 0.1375), 700: (19.2015, 0.3092, 0.1521)},
+    "Cal Sans Text Tall": {400: (18.091, 0.2213, 0.0958), 500: (18.39, 0.248, 0.1104), 600: (18.899, 0.2907, 0.1354), 700: (19.1935, 0.3136, 0.1521)},
+    "Cal Sans Text Tall Sharp": {400: (18.056, 0.2214, 0.0958), 500: (18.366, 0.2481, 0.1115), 600: (18.8955, 0.2891, 0.1375), 700: (19.2015, 0.3111, 0.1521)},
+    "Cal Sans Text UI": {400: (18.008, 0.2205, 0.0948), 500: (18.3035, 0.2473, 0.1115), 600: (18.8065, 0.2891, 0.1354), 700: (19.0975, 0.3115, 0.1521)},
+    "Cal Sans Text UI Sharp": {400: (17.973, 0.2203, 0.0958), 500: (18.2795, 0.2468, 0.1115), 600: (18.803, 0.2879, 0.1354), 700: (19.1055, 0.31, 0.1521)},
+    "Cal Sans Text UI Tall": {400: (18.008, 0.2218, 0.0948), 500: (18.3035, 0.2488, 0.1115), 600: (18.8065, 0.2911, 0.1354), 700: (19.0975, 0.3135, 0.1521)},
+    "Cal Sans Text UI Tall Sharp": {400: (17.973, 0.2216, 0.0958), 500: (18.2795, 0.2483, 0.1115), 600: (18.803, 0.2897, 0.1354), 700: (19.1055, 0.312, 0.1521)},
+    "Cal Sans UI": {400: (15.7235, 0.2513, 0.0948), 500: (16.0325, 0.281, 0.1104), 600: (16.565, 0.3275, 0.1354), 700: (16.8715, 0.3502, 0.151)},
+    "Cal Sans UI Sharp": {400: (15.7565, 0.2489, 0.0958), 500: (16.07, 0.2777, 0.1104), 600: (16.6095, 0.3232, 0.1344), 700: (16.9205, 0.3458, 0.15)},
+    "Cal Sans UI Tall": {400: (15.7235, 0.2528, 0.0948), 500: (16.0325, 0.2827, 0.1104), 600: (16.565, 0.3295, 0.1354), 700: (16.8715, 0.3524, 0.151)},
+    "Cal Sans UI Tall Sharp": {400: (15.7565, 0.2504, 0.0958), 500: (16.07, 0.2793, 0.1104), 600: (16.6095, 0.3252, 0.1344), 700: (16.9205, 0.3479, 0.15)},
+    "Inter Display": {400: (16.6304, 0.2304, 0.0885), 500: (16.9868, 0.2669, 0.1094), 600: (17.3423, 0.3007, 0.1292), 700: (17.6982, 0.3321, 0.151)},
+}
+for _family, (_repo, _stem, _metrics) in OFFICIAL.items():
+    FREE_FONTS[_family] = (OFFICIAL_REPOS[_repo][1], "sans-serif", _metrics)
+MEASURED.update(OFFICIAL_MEASURED)
+GITHUB_RAW = "https://raw.githubusercontent.com/"
+SAFE_OFFICIAL = re.compile(r"https://raw\.githubusercontent\.com/[a-z0-9-]{1,39}/[a-z0-9._-]{1,100}/[0-9a-f]{40}/"
+                           r"(?!.*\.\.)[A-Za-z0-9/_.\-]{1,200}")
+LICENCE_MARKERS = {"OFL-1.1": "sil open font license", "Apache-2.0": "apache license"}
+FIT_ADVANCE = 0.02   # the same limits as precision.ADVANCE_LIMIT and THICKNESS_LIMIT (a test keeps them equal)
+FIT_STEM = 0.06
+
 TABLE_WEIGHTS = (400, 500, 600, 700)
 NAME_PREFERENCE = 0.03   # keep the named family unless another measures at least this much closer
 LICENCE_BASE = "https://raw.githubusercontent.com/google/fonts/main/"
@@ -278,6 +400,7 @@ class Choice:
     captured: tuple[str, ...]
     distance: float | None = None
     note: str = ""
+    gap: dict | None = None   # the worst reference style: weight, advance, stem, ink (diagnostic) and whether all fit
 
 
 def key(name: str) -> str:
@@ -297,58 +420,119 @@ def _table_weight(weight: float) -> int:
     return min(TABLE_WEIGHTS, key=lambda w: (abs(w - weight), -w))
 
 
+def _errors(family: str, style: tuple) -> tuple[float, float, float]:
+    """Relative error of advance, stem and ink (diagnostic) for one reference style (weight, adv, ink, stem, area)."""
+    weight, adv, ink, stem, _area = style
+    c_adv, c_ink, c_stem = MEASURED[family][_table_weight(weight)]
+    rel = lambda c, r: c / r - 1 if r > 0 else 0.0  # noqa: E731
+    return rel(c_adv, adv), rel(c_stem, stem), rel(c_ink, ink)
+
+
 def distance(family: str, styles: list[tuple[float, float, float, float, float]]) -> float:
-    """Area-weighted mean of |relative error| in advance, ink and stem over the reference's styles
-    (weight, advance, ink, stem, area), using what the family renders at each weight."""
+    """Area-weighted mean of |relative error| in advance and stem over the reference's styles (weight, advance,
+    ink, stem, area), using what the family renders at each weight. Ink is not used: it moves with width, which
+    advance already measures, so it would count the same error twice."""
     total = weight_sum = 0.0
-    for weight, adv, ink, stem, area in styles:
-        c_adv, c_ink, c_stem = MEASURED[family][_table_weight(weight)]
-        error = sum(abs(c / r - 1) for c, r in ((c_adv, adv), (c_ink, ink), (c_stem, stem)) if r > 0)
-        total += error * area
-        weight_sum += area
+    for style in styles:
+        adv, stem, _ink = _errors(family, style)
+        total += (abs(adv) + abs(stem)) * style[4]
+        weight_sum += style[4]
     return round(total / weight_sum, 4) if weight_sum else 0.0
 
 
+def gap(family: str, styles: list) -> dict:
+    """The family's worst reference style against the gate limits, and whether every style fits."""
+    rows = [(max(abs(a) / FIT_ADVANCE, abs(s) / FIT_STEM), style[0], a, s, i)
+            for style in styles for a, s, i in [_errors(family, style)]]
+    worst = max(rows, key=lambda r: (r[0], -r[1]))
+    return {"family": family, "weight": int(_table_weight(worst[1])), "advance": round(worst[2], 4),
+            "stem": round(worst[3], 4), "ink": round(worst[4], 4), "fits": all(r[0] <= 1.0 for r in rows)}
+
+
 def _heavier(family: str, styles: list) -> str:
-    ink = sum(MEASURED[family][_table_weight(w)][1] / i * a for w, _, i, _, a in styles if i > 0)
-    area = sum(a for *_, a in styles)
-    return "heavier" if area and ink / area > 1 else "lighter"
+    stem = sum(_errors(family, s)[1] * s[4] for s in styles)
+    return "heavier" if stem > 0 else "lighter"
 
 
-def _measured(stack: list[str], styles: list, category: str, captured: tuple) -> Choice | None:
+def _rank(family: str, styles: list) -> tuple:
+    return (not gap(family, styles)["fits"], distance(family, styles), family)
+
+
+def _measured(stack: list[str], styles: list, category: str, captured: tuple, pool: dict) -> Choice | None:
     styles = [s for s in styles if s[4] > 0 and s[1] > 0]
     if not styles:
         return None
-    named = next((_BY_KEY.get(key(n)) for n in stack if n not in GENERIC and _BY_KEY.get(key(n))), None)
-    pool = sorted((distance(name, styles), name) for name, data in FREE_FONTS.items() if data[1] == category)
-    best_distance, best = pool[0]
-    if named:
-        named_distance = distance(named, styles)
-        if named_distance <= best_distance + NAME_PREFERENCE:
-            licence, cat, _ = FREE_FONTS[named]
-            return Choice(named, licence, cat, "free", captured, named_distance)
-        note = (f"{named} matches the name but measures {_heavier(named, styles)} "
-                f"(distance {named_distance:.3f} vs {best_distance:.3f})")
-    else:
-        note = f"nearest by measured advance, ink and stem (distance {best_distance:.3f})"
-    licence, cat, _ = FREE_FONTS[best]
-    return Choice(best, licence, cat, "measured", captured, best_distance, note)
+    names = [n for n in pool if pool[n][1] == category]
+    best = min(names, key=lambda n: _rank(n, styles))
+    named = next((key(n) for n in stack if n not in GENERIC and any(key(f).startswith(key(n)) for f in names)), None)
+    cuts = [n for n in names if named and key(n).startswith(named)]
+    chosen, reason, note = best, "measured", f"nearest by measured advance and stem (distance {distance(best, styles):.3f})"
+    if cuts:
+        cut = min(cuts, key=lambda n: _rank(n, styles))
+        exact = key(cut) == named
+        if gap(cut, styles)["fits"] or distance(cut, styles) <= distance(best, styles) + NAME_PREFERENCE:
+            chosen, reason = cut, "free" if exact else "measured"
+            note = "" if exact and len(cuts) == 1 else (f"{cut}: the {_display(cuts, named)} cut that measures closest "
+                                                         f"(distance {distance(cut, styles):.3f})")
+        else:
+            note = (f"{cut} matches the name but measures {_heavier(cut, styles)} "
+                    f"(distance {distance(cut, styles):.3f} vs {distance(best, styles):.3f})")
+    licence, cat, _ = pool[chosen]
+    return Choice(chosen, licence, cat, reason, captured, distance(chosen, styles), note, gap(chosen, styles))
+
+
+def _display(cuts: list[str], named: str) -> str:
+    return next((c for c in sorted(cuts, key=len) if key(c) == named), min(cuts, key=len).rsplit(" ", 1)[0])
+
+
+def official_file_url(family: str, weight: int) -> str:
+    repo, stem, _ = OFFICIAL[family]
+    commit, _, _, folder = OFFICIAL_REPOS[repo]
+    return f"{GITHUB_RAW}{repo}/{commit}/{folder}/{stem}-{WEIGHT_FILES[weight]}.woff2"
+
+
+def source_url(family: str) -> str:
+    if family in OFFICIAL:
+        repo = OFFICIAL[family][0]
+        commit, _, _, folder = OFFICIAL_REPOS[repo]
+        return f"https://github.com/{repo}/tree/{commit}/{folder}"
+    return f"https://fonts.google.com/specimen/{family.replace(' ', '+')}"
+
+
+def licence_verified(text: str, licence: str) -> bool:
+    marker = LICENCE_MARKERS.get(licence.split(" ")[0])
+    return bool(marker) and marker in text.lower()
 
 
 def licence_url(family: str) -> str:
+    if family in OFFICIAL:
+        repo = OFFICIAL[family][0]
+        commit, _, licence_file, _ = OFFICIAL_REPOS[repo]
+        return f"{GITHUB_RAW}{repo}/{commit}/{licence_file}"
     folder = "apache" if FREE_FONTS[family][0].startswith("Apache") else "ofl"
     name = "LICENSE.txt" if folder == "apache" else "OFL.txt"
     return f"{LICENCE_BASE}{folder}/{re.sub(r'[^a-z0-9]', '', family.lower())}/{name}"
 
 
-def choose(stack: list[str], metrics: list[float] | None = None, styles: list | None = None) -> Choice:
-    """A free family for a captured stack. With the reference's measured styles (weight, advance, ink, stem, area),
-    the closest free family by measurement (keeping the named family when it is about as close). Without them: the
-    family itself if free, a known look-alike, or the nearest by canvas metrics."""
+def choose(stack: list[str], metrics: list[float] | None = None, styles: list | None = None,
+           force: str | None = None, pool: dict | None = None) -> Choice:
+    """A free family for a captured stack. With the reference's measured styles (weight, advance, ink, stem, area):
+    the family that fits the gate limits and measures closest, preferring a cut of the named family (every cut of an
+    allow-listed release is a candidate). Without them: the family itself if free, a known look-alike, or the nearest
+    by canvas metrics. `force` picks a family from the table by name (`sekure ui tokens --font`)."""
     captured = tuple(stack)
     category = _category(stack)
-    if styles and any(n not in GENERIC for n in stack):
-        picked = _measured(stack, styles, category, captured)
+    pool = pool or FREE_FONTS
+    usable = [s for s in styles or [] if s[4] > 0 and s[1] > 0]
+    if force:
+        family = _BY_KEY.get(key(force))
+        if family is None:
+            raise FontError(f"{force} is not in the font table (see sekure/ui/fonts.py FREE_FONTS)")
+        licence, cat, _ = FREE_FONTS[family]
+        return Choice(family, licence, cat, "forced", captured, distance(family, usable) if usable else None,
+                      "chosen with --font", gap(family, usable) if usable else None)
+    if usable and any(n not in GENERIC for n in stack):
+        picked = _measured(stack, usable, category, captured, pool)
         if picked:
             return picked
     for name in stack:
@@ -419,11 +603,13 @@ def _fetch_licence(family: str, dest: Path, opener: Opener) -> tuple[Path, bool]
     url = licence_url(family)
     try:
         text = opener(url, FETCH_TIMEOUT, MAX_LICENCE_BYTES).decode("utf-8")
-        if "\x00" in text or len(text.strip()) < 100:
-            raise FontError("not a licence text")
+        if "\x00" in text or len(text.strip()) < 100 or not licence_verified(text, FREE_FONTS[family][0]):
+            raise FontError(f"the licence file does not state {FREE_FONTS[family][0]}")
         path.write_text(text, encoding="utf-8")
         return path, True
     except (FontError, UnicodeDecodeError):
+        if family in OFFICIAL:   # an allow-listed release is used only with its verified licence
+            raise FontError(f"{family}: the licence at {url} could not be verified as {FREE_FONTS[family][0]}") from None
         path.write_text(f"{family} is licensed under {FREE_FONTS[family][0]}.\nFull text: {url}\n"
                         "Sekure could not download the licence text; fetch it before shipping the font.\n",
                         encoding="utf-8")
@@ -441,8 +627,14 @@ def fetch(family: str, dest: Path, opener: Opener | None = None) -> list[tuple[i
     if cached:
         _fetch_licence(family, dest, opener)
         return [(weight, p, FONT_MAGIC.get(p.read_bytes()[:4], "woff2")) for weight, p in cached]
-    sheet = opener(CSS_API.format(family=family.replace(" ", "+")), FETCH_TIMEOUT, MAX_CSS_BYTES)
-    faces = latin_faces(sheet.decode("utf-8", errors="replace"))
+    if family in OFFICIAL:
+        _fetch_licence(family, dest, opener)   # verified first: no font file is fetched without it
+        faces = [(weight, official_file_url(family, weight)) for weight in TABLE_WEIGHTS]
+        if not all(SAFE_OFFICIAL.fullmatch(url) for _, url in faces):
+            raise FontError(f"{family}: unexpected source URL")
+    else:
+        sheet = opener(CSS_API.format(family=family.replace(" ", "+")), FETCH_TIMEOUT, MAX_CSS_BYTES)
+        faces = latin_faces(sheet.decode("utf-8", errors="replace"))
     if not faces:
         raise FontError(f"no Latin faces for {family}")
     out, seen = [], {}

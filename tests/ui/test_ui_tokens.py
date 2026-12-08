@@ -6,6 +6,7 @@ from sekure.ui import capture as cap
 from sekure.ui import tokens
 
 from .canned import element, reply, section
+from .conftest import FakeFontServer
 
 
 def captured(*replies):
@@ -166,6 +167,28 @@ def test_font_is_chosen_by_measured_thickness():
     els = [element(0, -1, w=1000, h=400), element(1, 0, t=1, s=0, w=400, h=40), element(2, 0, t=1, s=1, w=600, h=80)]
     data = captured(reply(els, fonts=["calSans, sans-serif"], styles=styles))
     font = tokens.build(data)["font"][0]
-    assert font["reason"] == "measured" and font["family"] != "Cal Sans"
-    assert font["note"].startswith("Cal Sans matches the name but measures heavier")
-    assert "measured; captured calSans, sans-serif). Cal Sans matches the name" in tokens.to_css(tokens.build(data))
+    assert font["reason"] == "measured" and font["family"] == "Cal Sans UI"
+    assert font["note"].startswith("Cal Sans UI: the Cal Sans cut that measures closest")
+    assert font["gap"]["fits"] and font["source"].startswith("https://github.com/calcom/font/tree/")
+    css = tokens.to_css(tokens.build(data))
+    assert "measured; captured calSans, sans-serif). Cal Sans UI: the Cal Sans cut" in css
+    assert "source https://github.com/calcom/font/tree/" in css
+
+
+def test_font_can_be_forced_and_the_gap_is_recorded():
+    styles = [[0, 400, 0, 1, 15.708, 0.2607, 0.0938]]
+    els = [element(0, -1, w=1000, h=400), element(1, 0, t=1, s=0, w=400, h=40)]
+    data = captured(reply(els, fonts=["calSans, sans-serif"], styles=styles))
+    font = tokens.build(data, font="Inter Tight")["font"][0]
+    assert (font["family"], font["reason"]) == ("Inter Tight", "forced")
+    assert not font["gap"]["fits"] and font["gap"]["family"] == "Inter Tight"
+
+
+def test_fetched_fonts_are_recorded_in_one_licence_file(tmp_path):
+    run = cap.new_run_id()
+    cap.write_json(cap.run_dir(run) / "capture.json", {"version": cap.SCHEMA_VERSION,
+                                                        "widths": {"1440": cap.sanitize(section())}})
+    tokens.write_tokens(run, None, fetch=True, opener=FakeFontServer())
+    record = (cap.run_dir(run) / "fonts" / "LICENSE").read_text()
+    assert record.startswith("Fonts in this folder") and "Inter (OFL-1.1)" in record
+    assert "source: https://fonts.google.com/specimen/Inter" in record and "SIL OPEN FONT LICENSE" in record

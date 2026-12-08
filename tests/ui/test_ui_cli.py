@@ -184,3 +184,11 @@ def test_ui_check_real_browser(tmp_path, real_ab, capsys):
     assert report["match"]["score"] == 100
     png = report["images"]["800"]
     assert open(png, "rb").read(8) == b"\x89PNG\r\n\x1a\n"
+
+
+def test_tokens_with_an_unknown_forced_font_is_a_usage_error(fake, tmp_path, capsys):
+    run = cap.capture("https://example.invalid/", "#s")
+    assert cli.main(["ui", "tokens", run, "--no-font", "--font", "Comic Sans MS"]) == 2
+    assert "not in the font table" in capsys.readouterr().err
+    assert cli.main(["ui", "tokens", run, "--no-font", "--font", "Inter Tight"]) == 0
+    assert "Inter Tight (OFL-1.1, forced" in capsys.readouterr().out

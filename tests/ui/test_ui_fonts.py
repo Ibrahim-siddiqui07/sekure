@@ -9,7 +9,8 @@ REAL_OPEN = fonts._open  # captured before the autouse no-network guard replaces
 
 @pytest.mark.parametrize("stack,family,reason", [
     (["calSans", "calSans Fallback", "system-ui", "sans-serif"], "Cal Sans", "free"),
-    (["Inter Display", "Inter", "sans-serif"], "Inter", "free"),
+    (["Inter Display", "Inter", "sans-serif"], "Inter Display", "free"),
+    (["Inter", "sans-serif"], "Inter", "free"),
     (["Helvetica Neue", "Arial", "sans-serif"], "Inter", "lookalike"),
     (["Proxima Nova", "sans-serif"], "Montserrat", "lookalike"),
     (["SF Mono", "Menlo", "monospace"], "JetBrains Mono", "lookalike"),
@@ -134,13 +135,74 @@ def test_measured_table_covers_every_family_and_weight():
             assert 10 < adv < 25 and 0.1 < ink < 0.6 and 0.03 < stem < 0.3, name
 
 
-def test_measurement_beats_a_heavier_name_match():
+def test_reference_text_cut_is_found_among_the_official_cuts():
+    """cal.com's calSans is a text cut: the official calcom/font release has every cut, and one fits the limits."""
     choice = fonts.choose(["calSans", "calSans Fallback", "system-ui", "sans-serif"], styles=CAL_REFERENCE)
-    assert choice.reason == "measured" and choice.family != "Cal Sans"
-    assert fonts.FREE_FONTS[choice.family][1] == "sans-serif"
-    assert "Cal Sans" in choice.note and "heavier" in choice.note
-    named = fonts.distance("Cal Sans", CAL_REFERENCE)
-    assert choice.distance < named
+    assert choice.family.startswith("Cal Sans") and choice.family != "Cal Sans"
+    assert choice.gap["fits"] and abs(choice.gap["stem"]) <= 0.06 and abs(choice.gap["advance"]) <= 0.02
+    assert "Cal Sans cut that measures closest" in choice.note
+    assert choice.distance < fonts.distance("Cal Sans", CAL_REFERENCE)
+
+
+def test_without_the_official_cuts_the_gap_is_named():
+    google_only = {n: v for n, v in fonts.FREE_FONTS.items() if n not in fonts.OFFICIAL}
+    choice = fonts.choose(["calSans", "sans-serif"], styles=CAL_REFERENCE, pool=google_only)
+    assert not choice.gap["fits"] and choice.gap["family"] == choice.family
+    assert choice.gap["weight"] in (400, 500, 600, 700) and abs(choice.gap["advance"]) > 0.02
+
+
+def test_forced_family_and_unknown_force():
+    choice = fonts.choose(["calSans", "sans-serif"], styles=CAL_REFERENCE, force="inter tight")
+    assert (choice.family, choice.reason) == ("Inter Tight", "forced") and choice.gap is not None
+    with pytest.raises(fonts.FontError, match="not in the font table"):
+        fonts.choose(["calSans"], styles=CAL_REFERENCE, force="Comic Sans MS")
+
+
+def test_fit_limits_match_the_gates():
+    from sekure.ui import precision
+    assert (fonts.FIT_ADVANCE, fonts.FIT_STEM) == (precision.ADVANCE_LIMIT, precision.THICKNESS_LIMIT)
+
+
+def test_official_cuts_are_pinned_and_open_licensed():
+    for family, (repo, stem, metrics) in fonts.OFFICIAL.items():
+        commit, licence, licence_file, folder = fonts.OFFICIAL_REPOS[repo]
+        assert len(commit) == 40 and licence in fonts.LICENCE_MARKERS and family in fonts.MEASURED
+        assert fonts.FREE_FONTS[family][0] == licence
+        for weight in fonts.TABLE_WEIGHTS:
+            assert fonts.SAFE_OFFICIAL.fullmatch(fonts.official_file_url(family, weight))
+    assert len([f for f in fonts.OFFICIAL if f.startswith("Cal Sans")]) >= 40, "every cut, display and text"
+    assert fonts.source_url("Cal Sans UI").startswith("https://github.com/calcom/font/tree/")
+    assert fonts.source_url("Inter") == "https://fonts.google.com/specimen/Inter"
+
+
+def test_official_fetch_verifies_the_licence_before_any_font(tmp_path):
+    server = FakeFontServer()
+    faces = fonts.fetch("Cal Sans UI", tmp_path, opener=server)
+    commit = fonts.OFFICIAL_REPOS["calcom/font"][0]
+    assert server.urls[0] == f"https://raw.githubusercontent.com/calcom/font/{commit}/OFL.txt"
+    assert [w for w, _, _ in faces] == [400, 500, 600, 700]
+    assert all(u.startswith(f"https://raw.githubusercontent.com/calcom/font/{commit}/") for u in server.urls)
+    assert server.urls[1].endswith("/fonts/calsans-static-full/woff2/CalSansUI-Regular.woff2")
+    assert (tmp_path / "cal-sans-ui-LICENSE.txt").read_text().startswith("Copyright")
+
+    def unlicensed(url, timeout, limit):
+        if url.endswith(".txt"):
+            return b"All rights reserved. " * 20
+        return FakeFontServer()(url, timeout, limit)
+
+    with pytest.raises(fonts.FontError, match="licence"):
+        fonts.fetch("Cal Sans Text", tmp_path / "x", opener=unlicensed)
+    assert not list((tmp_path / "x").glob("*.woff2"))
+
+
+def test_google_licence_without_the_licence_name_is_not_trusted(tmp_path):
+    def odd(url, timeout, limit):
+        if url.endswith(".txt"):
+            return b"Some other terms apply to this file. " * 10
+        return FakeFontServer()(url, timeout, limit)
+
+    fonts.fetch("Inter", tmp_path, opener=odd)
+    assert "could not download" in (tmp_path / "inter-LICENSE.txt").read_text()
 
 
 def test_name_match_kept_when_it_measures_close():
