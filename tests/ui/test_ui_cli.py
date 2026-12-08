@@ -252,3 +252,13 @@ def test_check_warns_when_the_reference_predates_a_measurement_fix(fake, tmp_pat
     assert "warning: the reference was captured before these measurement fixes" in out
     assert "border width from any side (f73be5f)" in out and "box-shadow rings" in out
     assert "recapture recommended" in out
+
+
+def test_stale_warning_names_unmeasured_thickness_on_old_schema_references():
+    old = {"version": 3, "widths": {"1440": {"els": []}}}
+    warning = " ".join(uck.stale_capture(old))
+    assert "thickness not measured: recapture" in warning and "schema 3" in warning
+    assert "border width from any side (f73be5f)" in warning
+    assert "thickness not measured" in " ".join(uck.stale_capture({"version": 3}))
+    current = {"version": cap.SCHEMA_VERSION, "code": cap.CAPTURE_CODE, "widths": {"1440": {"els": [], "ts": []}}}
+    assert uck.stale_capture(current) == []

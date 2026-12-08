@@ -181,11 +181,18 @@ def stale_capture(reference: dict) -> list[str]:
     code = reference.get("code", 1)
     code = code if isinstance(code, int) and not isinstance(code, bool) else 1
     fixes = [cap.CAPTURE_FIXES[c] for c in range(code + 1, cap.CAPTURE_CODE + 1) if c in cap.CAPTURE_FIXES]
-    if not fixes:
-        return []
-    return [f"the reference was captured before these measurement fixes: {'; '.join(fixes)}. The master is captured "
-            "with the current code, so the two can differ for that reason alone; recapture recommended "
-            "(sekure ui capture, then rerun check)."]
+    out = []
+    widths = reference.get("widths") or {}
+    version = reference.get("version")
+    old_schema = isinstance(version, int) and not isinstance(version, bool) and version < 4   # text styles came in 4
+    if old_schema or any(isinstance(w, dict) and "ts" not in w for w in widths.values()):
+        out.append(f"the reference has no text styles (schema {reference.get('version', '?')}), so type thickness "
+                   "and width were skipped: thickness not measured: recapture (sekure ui capture).")
+    if fixes:
+        out.append(f"the reference was captured before these measurement fixes: {'; '.join(fixes)}. The master is "
+                   "captured with the current code, so the two can differ for that reason alone; recapture "
+                   "recommended (sekure ui capture, then rerun check).")
+    return out
 
 
 def render(report: dict) -> str:
