@@ -36,7 +36,12 @@ class FakeFontServer:
         self.urls.append(url)
         if url.startswith("https://fonts.googleapis.com/"):
             return self.css.encode()
+        if url.startswith("https://raw.githubusercontent.com/google/fonts/"):
+            return LICENCE_TEXT.encode()
         return b"wOF2" + b"\0" * 32
+
+
+LICENCE_TEXT = "Copyright 2020 The Example Project Authors\n\n" + "SIL OPEN FONT LICENSE Version 1.1\n" * 8
 
 
 GOOGLE_CSS = """/* cyrillic */

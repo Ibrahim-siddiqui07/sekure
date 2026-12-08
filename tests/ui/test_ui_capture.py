@@ -22,7 +22,7 @@ def test_sanitize_keeps_text_styles_and_borders():
     raw = section()
     raw["els"][3].update(bw=1, bc=[0, 0, 0, 0.1])
     out = cap.sanitize(raw)
-    assert out["ts"] == [{"ff": 0, "fw": 400, "it": 0, "wf": 1, "adv": 17.916, "ink": 0.15, "stem": 0.09}]
+    assert out["ts"] == [{"ff": 0, "fw": 400, "it": 0, "wf": 1, "adv": 17.916, "ink": 0.2265, "stem": 0.0948}]
     assert out["els"][1]["s"] == 0 and out["els"][2]["s"] == -1
     assert out["els"][3]["bw"] == 1 and out["els"][3]["bc"] == [0, 0, 0, 0.1]
 

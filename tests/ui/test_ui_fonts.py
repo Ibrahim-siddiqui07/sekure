@@ -58,8 +58,10 @@ def test_fetch_downloads_once_into_dest(tmp_path):
     faces = fonts.fetch("Inter", tmp_path / "fonts", opener=server)
     assert [(w, p.name, k) for w, p, k in faces] == [(400, "inter-400.woff2", "woff2"), (700, "inter-700.woff2", "woff2")]
     assert server.urls[0] == "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+    assert server.urls[-1] == fonts.licence_url("Inter")
+    assert (tmp_path / "fonts" / "inter-LICENSE.txt").read_text().startswith("Copyright 2020")
     again = fonts.fetch("Inter", tmp_path / "fonts", opener=server)
-    assert len(server.urls) == 3 and [w for w, _, _ in again] == [400, 700]
+    assert len(server.urls) == 4 and [w for w, _, _ in again] == [400, 700]
 
 
 def test_fetch_refuses_unknown_families_and_bad_payloads(tmp_path):
@@ -116,3 +118,76 @@ def test_cache_never_mixes_families_that_share_a_prefix(tmp_path):
     assert sorted(p.name for _, p, _ in faces) == ["geist-400.woff2", "geist-700.woff2"]
     again = fonts.fetch("Geist", dest, opener=FakeFontServer())
     assert sorted(p.name for _, p, _ in again) == ["geist-400.woff2", "geist-700.woff2"]
+
+
+# ---------- choosing the cut by measurement ----------
+
+CAL_REFERENCE = [  # the cal.com reference's calSans styles at 1440 (UI-2 capture): weight, advance, ink, stem, area
+    (400, 15.708, 0.2607, 0.0938, 1.0), (500, 16.0188, 0.2898, 0.1146, 3.0), (700, 16.859, 0.3604, 0.1458, 1.0)]
+
+
+def test_measured_table_covers_every_family_and_weight():
+    assert set(fonts.MEASURED) == set(fonts.FREE_FONTS)
+    for name, weights in fonts.MEASURED.items():
+        assert sorted(weights) == [400, 500, 600, 700], name
+        for adv, ink, stem in weights.values():
+            assert 10 < adv < 25 and 0.1 < ink < 0.6 and 0.03 < stem < 0.3, name
+
+
+def test_measurement_beats_a_heavier_name_match():
+    choice = fonts.choose(["calSans", "calSans Fallback", "system-ui", "sans-serif"], styles=CAL_REFERENCE)
+    assert choice.reason == "measured" and choice.family != "Cal Sans"
+    assert fonts.FREE_FONTS[choice.family][1] == "sans-serif"
+    assert "Cal Sans" in choice.note and "heavier" in choice.note
+    named = fonts.distance("Cal Sans", CAL_REFERENCE)
+    assert choice.distance < named
+
+
+def test_name_match_kept_when_it_measures_close():
+    archivo = [(w, *fonts.MEASURED["Archivo"][w], 1.0) for w in (400, 700)]
+    choice = fonts.choose(["Archivo", "sans-serif"], styles=archivo)
+    assert (choice.family, choice.reason) == ("Archivo", "free") and choice.distance == 0
+
+
+def test_measurement_finds_an_unnamed_family():
+    barlow = [(500, *fonts.MEASURED["Barlow"][500], 2.0)]
+    choice = fonts.choose(["Mystery Grotesk", "sans-serif"], styles=barlow)
+    assert (choice.family, choice.reason) == ("Barlow", "measured")
+
+
+def test_weights_outside_the_table_clamp():
+    assert fonts.distance("Inter", [(300, *fonts.MEASURED["Inter"][400], 1.0)]) == 0
+    assert fonts.distance("Inter", [(900, *fonts.MEASURED["Inter"][700], 1.0)]) == 0
+    assert fonts.distance("Inter", [(650, *fonts.MEASURED["Inter"][700], 1.0)]) == 0
+
+
+def test_licence_urls_point_at_the_google_fonts_repo():
+    assert fonts.licence_url("Inter") == "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/OFL.txt"
+    assert fonts.licence_url("Tinos") == "https://raw.githubusercontent.com/google/fonts/main/apache/tinos/LICENSE.txt"
+
+
+def test_variable_font_file_is_downloaded_once(tmp_path):
+    shared = GOOGLE.replace("lat700", "lat400")
+    server = FakeFontServer(css_text=shared)
+    faces = fonts.fetch("Inter", tmp_path, opener=server)
+    assert [w for w, _, _ in faces] == [400, 700]
+    assert server.urls.count("https://fonts.gstatic.com/s/inter/lat400.woff2") == 1
+
+
+def test_licence_failure_writes_a_notice(tmp_path):
+    def no_licence(url, timeout, limit):
+        if "githubusercontent" in url:
+            raise fonts.FontError("404")
+        return FakeFontServer()(url, timeout, limit)
+
+    fonts.fetch("Inter", tmp_path, opener=no_licence)
+    notice = (tmp_path / "inter-LICENSE.txt").read_text()
+    assert "OFL-1.1" in notice and fonts.licence_url("Inter") in notice and "could not download" in notice
+
+    def binary(url, timeout, limit):
+        if "githubusercontent" in url:
+            return b"\xff\xfe\x00"
+        return FakeFontServer()(url, timeout, limit)
+
+    fonts.fetch("Arimo", tmp_path, opener=binary)
+    assert "could not download" in (tmp_path / "arimo-LICENSE.txt").read_text()

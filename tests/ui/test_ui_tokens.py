@@ -59,10 +59,10 @@ def test_unstable_and_hidden_elements_are_ignored():
 
 
 def test_font_fallback_added_when_missing():
-    data = captured(reply([element(0, -1, t=1)], fonts=["Söhne, Arial"]))
+    data = captured(reply([element(0, -1, t=1, s=-1)], fonts=["Söhne, Arial"], styles=[]))
     font = tokens.build(data)["font"][0]
     assert font["value"] == '"Arimo", sans-serif' and font["reason"] == "lookalike" and font["captured"] == ["Arial"]
-    data = captured(reply([element(0, -1, t=1)], fonts=["'bad;name'"]))
+    data = captured(reply([element(0, -1, t=1, s=-1)], fonts=["'bad;name'"], styles=[]))
     assert tokens.build(data)["font"] == []
 
 
@@ -124,7 +124,7 @@ def test_tokens_name_the_font_and_its_licence():
 
 
 def test_unmatched_font_uses_metrics_then_generic():
-    data = captured(reply([element(0, -1, t=1)], fonts=["Mystery Serif, serif"]))
+    data = captured(reply([element(0, -1, t=1, s=-1)], fonts=["Mystery Serif, serif"], styles=[]))
     data["widths"]["1440"]["fm"] = [[16.77, 0.485, 0.69]]
     font = tokens.build(data)["font"][0]
     assert (font["family"], font["reason"], font["value"]) == ("Gelasio", "metrics", '"Gelasio", serif')
@@ -159,3 +159,13 @@ def test_fetch_failure_is_a_note_not_an_error(tmp_path):
     path, notes = tokens.write_tokens(run, None, fetch=True, opener=offline)
     assert notes == ["Inter: offline; the generic fallback will be used"]
     assert "@font-face" not in path.read_text()
+
+
+def test_font_is_chosen_by_measured_thickness():
+    styles = [[0, 400, 0, 1, 15.708, 0.2607, 0.0938], [0, 500, 0, 1, 16.0188, 0.2898, 0.1146]]
+    els = [element(0, -1, w=1000, h=400), element(1, 0, t=1, s=0, w=400, h=40), element(2, 0, t=1, s=1, w=600, h=80)]
+    data = captured(reply(els, fonts=["calSans, sans-serif"], styles=styles))
+    font = tokens.build(data)["font"][0]
+    assert font["reason"] == "measured" and font["family"] != "Cal Sans"
+    assert font["note"].startswith("Cal Sans matches the name but measures heavier")
+    assert "measured; captured calSans, sans-serif). Cal Sans matches the name" in tokens.to_css(tokens.build(data))

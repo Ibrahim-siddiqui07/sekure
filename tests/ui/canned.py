@@ -21,7 +21,7 @@ def element(i: int, p: int = 0, **over) -> dict:
 
 
 # One text style: [font index, weight, italic, web font matched, advance em, ink density, stem em].
-STYLE = [0, 400, 0, 1, 17.916, 0.1500, 0.0900]
+STYLE = [0, 400, 0, 1, 17.916, 0.2265, 0.0948]   # Inter 400, as measured for the free font table
 
 
 def reply(els: list[dict], width: float = 1440, height: float = 600, refs: dict | None = None,

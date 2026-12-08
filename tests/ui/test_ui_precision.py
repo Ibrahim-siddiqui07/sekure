@@ -34,18 +34,18 @@ def test_identical_regions_have_no_precision_findings():
     result = run()
     assert result["findings"] == []
     pair = result["pairs"][0]
-    assert pair["type"]["16"]["reference"]["ink"] == pytest.approx(0.15) and pair["style"]["passed"]
+    assert pair["type"]["16"]["reference"]["ink"] == pytest.approx(0.2265) and pair["style"]["passed"]
 
 
 def test_heavier_type_names_region_direction_and_amount():
-    result = run(styled(ink=0.165, stem=0.1008))
+    result = run(styled(ink=0.2492, stem=0.1062))
     assert result["findings"] == [
         "card-1 (e3): type heavier than the reference: ink +10%, stem +12% (limit 6%)"]
 
 
 def test_lighter_type_and_small_drift_within_limit():
-    assert run(styled(ink=0.1455, stem=0.0873))["findings"] == []  # -3%: inside the 6% limit
-    result = run(styled(ink=0.12, stem=0.09))
+    assert run(styled(ink=0.2197, stem=0.0920))["findings"] == []  # -3%: inside the 6% limit
+    result = run(styled(ink=0.1812, stem=0.0948))
     assert result["findings"] == ["card-1 (e3): type lighter than the reference: ink -20%, stem +0% (limit 6%)"]
 
 

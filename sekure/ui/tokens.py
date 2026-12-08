@@ -110,17 +110,20 @@ def _scale(prefix: str, groups: list[tuple[float, float]], unit: str = "px", dig
     return out
 
 
-def _font_entry(number: int, stack: list[str], metrics: list[float] | None) -> dict:
-    """A free family for the captured stack (never the reference's own files), with generic fallbacks."""
-    choice = fontlib.choose(stack, metrics)
+def _font_entry(number: int, stack: list[str], metrics: list[float] | None, styles: dict | None = None) -> dict:
+    """A free family for the captured stack (never the reference's own files), with generic fallbacks. With the
+    reference's measured text styles, the family is chosen by measured advance, ink and stem."""
+    measured = [(*key, area) for key, area in sorted((styles or {}).items())]
+    choice = fontlib.choose(stack, metrics, measured)
     generics = [name for name in stack if name in GENERIC_FONTS] or [choice.category]
     names = ([f'"{choice.family}"'] if choice.family else []) + generics
     return {"name": f"--font-{number}", "value": ", ".join(dict.fromkeys(names)), "family": choice.family,
-            "licence": choice.licence, "reason": choice.reason, "captured": list(stack)}
+            "licence": choice.licence, "reason": choice.reason, "captured": list(stack),
+            "distance": choice.distance, "note": choice.note}
 
 
 def build(data: dict) -> dict:
-    sizes, leadings, spaces, radii, fonts, metrics = [], [], [], [], {}, {}
+    sizes, leadings, spaces, radii, fonts, metrics, styles = [], [], [], [], {}, {}, {}
     shadows = 0
     for cap, el in _elements(data):
         if el["t"]:
@@ -132,6 +135,11 @@ def build(data: dict) -> dict:
                 fonts[key] = fonts.get(key, 0.0) + el["w"] * el["h"]
                 if el["ff"] < len(cap.get("fm", [])):
                     metrics.setdefault(key, cap["fm"][el["ff"]])
+                if 0 <= el.get("s", -1) < len(cap.get("ts", [])):
+                    st = cap["ts"][el["s"]]
+                    shape = (st["fw"], st["adv"], st["ink"], st["stem"])
+                    bucket = styles.setdefault(key, {})
+                    bucket[shape] = bucket.get(shape, 0.0) + el["w"] * el["h"]
         spaces.extend((v, 1.0) for v in (*el["pd"], *el["mg"], *el["gp"]) if 0 < v <= SPACE_MAX)
         if el["r"] > 0:
             radii.append((min(el["r"], PILL), 1.0))
@@ -146,7 +154,8 @@ def build(data: dict) -> dict:
         "space": _scale("--space", space_groups),
         "radius": [{**r, "value": 9999, "px": 9999} if r["px"] >= PILL else r
                    for r in _scale("--radius", radius_groups)],
-        "font": [_font_entry(n, list(stack), metrics.get(stack)) for n, stack in enumerate(ranked_fonts, 1)],
+        "font": [_font_entry(n, list(stack), metrics.get(stack), styles.get(stack))
+                 for n, stack in enumerate(ranked_fonts, 1)],
         "shadow": [{"name": "--shadow-1", "value": SHADOW_PLACEHOLDER, "placeholder": True}] if shadows else [],
     }
 
@@ -157,7 +166,7 @@ def to_css(built: dict, font_faces: str = "") -> str:
     for font in built["font"]:
         if font["family"]:
             lines.append(f"   {font['name']}: {font['family']} ({font['licence']}, {font['reason']}; captured "
-                         f"{', '.join(font['captured'])}).")
+                         f"{', '.join(font['captured'])})." + (f" {font['note']}." if font.get("note") else ""))
         else:
             lines.append(f"   {font['name']}: no free match for {', '.join(font['captured'])}; generic fallback.")
     lines[-1] += " */"
@@ -186,6 +195,7 @@ def fetch_fonts(built: dict, directory: Path, opener: fontlib.Opener | None = No
             notes.append(f"{font['family']}: {exc}; the generic fallback will be used")
             continue
         font["files"] = [str(path) for _, path, _ in fetched]
+        font["licence_file"] = str(fontlib.licence_path(font["family"], directory / "fonts"))
         faces.append(fontlib.font_face_css(font["family"], fetched))
         notes.append(f"{font['family']} ({font['licence']}): weights {', '.join(str(w) for w, _, _ in fetched)}")
     return "".join(faces), notes

@@ -22,6 +22,7 @@ USER_AGENT = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.3
 FETCH_TIMEOUT = 20.0
 MAX_CSS_BYTES = 256 * 1024
 MAX_FONT_BYTES = 2 * 1024 * 1024
+MAX_LICENCE_BYTES = 64 * 1024
 SAFE_URL = re.compile(r"https://fonts\.gstatic\.com/[A-Za-z0-9/_.\-]{1,300}")
 FONT_MAGIC = {b"wOF2": "woff2", b"wOFF": "woff", b"\x00\x01\x00\x00": "truetype", b"OTTO": "opentype",
               b"true": "truetype"}
@@ -30,9 +31,9 @@ GENERIC = frozenset({"serif", "sans-serif", "monospace", "cursive", "fantasy", "
 # Metrics: canvas width of METRIC_SAMPLE at 1px (em units), x-height and cap height per em, weight 400.
 # Measured in Chrome from Google Fonts on 2026-12-08. The sample string is Sekure's own, never page text.
 METRIC_SAMPLE = "Sekure 0123456789 Hamburgefonstiv"
-MEASURE_PX = 96
+MEASURE_PX = 192          # large, so a 1px stem step is about 5%, under the 6% thickness limit
 # Thickness of one font style, measured on Sekure's own string: [web font matched, advance (em), ink density
-# (inked pixels / advance x size), stem (median inked run at half x-height, em)]. Shared by the capture script and
+# (inked pixels / advance x size), stem (mean of the median inked run on five rows across the x-height, em)]. Shared by the capture script and
 # the free-font table measurement, so both sides use exactly the same numbers.
 MEASURE_JS = r"""const sekureMeasure = async (fam, weight, italic, sample) => {
   const SIZE = __PX__;
@@ -50,24 +51,28 @@ MEASURE_JS = r"""const sekureMeasure = async (fam, weight, italic, sample) => {
   const d = x.getImageData(0, 0, c.width, c.height).data;
   let inked = 0;
   for (let k = 3; k < d.length; k += 4) if (d[k] >= 128) inked++;
-  const row = Math.max(0, Math.min(c.height - 1, base - Math.round(xh / 2)));
-  const runs = []; let run = 0;
-  for (let px = 0; px < c.width; px++) {
-    if (d[(row * c.width + px) * 4 + 3] >= 128) run++; else if (run) { runs.push(run); run = 0; }
+  const medians = [];
+  for (const f of [0.3, 0.4, 0.5, 0.6, 0.7]) {
+    const row = Math.max(0, Math.min(c.height - 1, base - Math.round(xh * f)));
+    const runs = []; let run = 0;
+    for (let px = 0; px < c.width; px++) {
+      if (d[(row * c.width + px) * 4 + 3] >= 128) run++; else if (run) { runs.push(run); run = 0; }
+    }
+    if (run) runs.push(run);
+    runs.sort((a, b) => a - b);
+    if (runs.length) medians.push(runs[runs.length >> 1]);
   }
-  if (run) runs.push(run);
-  runs.sort((a, b) => a - b);
-  const stem = runs.length ? runs[runs.length >> 1] : 0;
+  const stem = medians.length ? medians.reduce((a, b) => a + b, 0) / medians.length : 0;
   const r4 = (v) => Number.isFinite(v) ? Math.round(v * 10000) / 10000 : 0;
   return [wf, r4(adv / SIZE), r4(adv > 0 ? inked / (adv * SIZE) : 0), r4(stem / SIZE)];
 };""".replace("__PX__", str(MEASURE_PX))
 FREE_FONTS: dict[str, tuple[str, str, tuple[float, float, float]]] = {
     "Archivo": ("OFL-1.1", "sans-serif", (16.868, 0.526, 0.686)),
-    "Arimo": ("Apache-2.0", "sans-serif", (16.845, 0.528, 0.688)),
+    "Arimo": ("OFL-1.1", "sans-serif", (16.845, 0.528, 0.688)),
     "Barlow": ("OFL-1.1", "sans-serif", (15.926, 0.506, 0.7)),
     "Bricolage Grotesque": ("OFL-1.1", "sans-serif", (17.62, 0.517, 0.66)),
     "Cal Sans": ("OFL-1.1", "sans-serif", (16.389, 0.52, 0.7)),
-    "Cousine": ("Apache-2.0", "monospace", (19.803, 0.528, 0.659)),
+    "Cousine": ("OFL-1.1", "monospace", (19.803, 0.528, 0.659)),
     "DM Sans": ("OFL-1.1", "sans-serif", (17.287, 0.504, 0.7)),
     "EB Garamond": ("OFL-1.1", "serif", (14.599, 0.405, 0.653)),
     "Figtree": ("OFL-1.1", "sans-serif", (17.044, 0.5, 0.7)),
@@ -104,8 +109,8 @@ FREE_FONTS: dict[str, tuple[str, str, tuple[float, float, float]]] = {
     "Plus Jakarta Sans": ("OFL-1.1", "sans-serif", (17.903, 0.536, 0.745)),
     "Poppins": ("OFL-1.1", "sans-serif", (18.385, 0.548, 0.697)),
     "Raleway": ("OFL-1.1", "sans-serif", (17.258, 0.521, 0.71)),
-    "Roboto": ("Apache-2.0", "sans-serif", (16.868, 0.528, 0.711)),
-    "Roboto Mono": ("Apache-2.0", "monospace", (19.803, 0.528, 0.711)),
+    "Roboto": ("OFL-1.1", "sans-serif", (16.868, 0.528, 0.711)),
+    "Roboto Mono": ("OFL-1.1", "monospace", (19.803, 0.528, 0.711)),
     "Rubik": ("OFL-1.1", "sans-serif", (17.623, 0.52, 0.7)),
     "Schibsted Grotesk": ("OFL-1.1", "sans-serif", (17.308, 0.527, 0.703)),
     "Sora": ("OFL-1.1", "sans-serif", (19.032, 0.534, 0.73)),
@@ -118,6 +123,68 @@ FREE_FONTS: dict[str, tuple[str, str, tuple[float, float, float]]] = {
     "Urbanist": ("OFL-1.1", "sans-serif", (16.177, 0.502, 0.7)),
     "Work Sans": ("OFL-1.1", "sans-serif", (18.104, 0.5, 0.66)),
 }
+# Thickness per weight, measured with MEASURE_JS in Chrome (2026-12-08): weight -> (advance em, ink, stem em).
+# Weights a family lacks are what the browser renders for them (nearest face or synthetic bold), as in a master.
+MEASURED: dict[str, dict[int, tuple[float, float, float]]] = {
+    "Archivo": {400: (16.8662, 0.2366, 0.0938), 500: (17.1094, 0.2646, 0.1094), 600: (17.383, 0.2963, 0.1281), 700: (17.9885, 0.3167, 0.1458)},
+    "Arimo": {400: (16.8447, 0.2238, 0.0938), 500: (17.1217, 0.2519, 0.1094), 600: (17.3988, 0.2788, 0.126), 700: (17.6758, 0.3031, 0.1427)},
+    "Barlow": {400: (15.926, 0.1907, 0.075), 500: (16.105, 0.2454, 0.1), 600: (16.258, 0.2857, 0.1219), 700: (16.45, 0.3322, 0.1479)},
+    "Bricolage Grotesque": {400: (17.624, 0.2223, 0.0958), 500: (17.883, 0.2529, 0.1146), 600: (18.142, 0.2815, 0.1313), 700: (18.401, 0.3092, 0.149)},
+    "Cal Sans": {400: (16.389, 0.3375, 0.1469), 500: (16.389, 0.3375, 0.1469), 600: (16.389, 0.4073, 0.1729), 700: (16.389, 0.4073, 0.1729)},
+    "Cousine": {400: (19.8032, 0.1923, 0.0938), 500: (19.8032, 0.1923, 0.0938), 600: (19.8032, 0.2702, 0.1438), 700: (19.8032, 0.2702, 0.1438)},
+    "DM Sans": {400: (17.287, 0.2132, 0.0885), 500: (17.5868, 0.2412, 0.1052), 600: (17.9619, 0.2737, 0.126), 700: (18.2431, 0.2958, 0.1417)},
+    "EB Garamond": {400: (14.599, 0.1667, 0.0729), 500: (15.0841, 0.1951, 0.0958), 600: (15.5191, 0.2188, 0.1146), 700: (15.9709, 0.2428, 0.1354)},
+    "Figtree": {400: (17.0407, 0.2112, 0.0875), 500: (17.1658, 0.2397, 0.1021), 600: (17.3152, 0.2722, 0.1219), 700: (17.4923, 0.3083, 0.1438)},
+    "Fira Code": {400: (19.7997, 0.183, 0.0885), 500: (19.7997, 0.2306, 0.1146), 600: (19.7997, 0.2639, 0.1354), 700: (19.7997, 0.3072, 0.1625)},
+    "Fraunces": {400: (17.6698, 0.2202, 0.1094), 500: (18.0022, 0.2468, 0.1271), 600: (18.3347, 0.273, 0.1458), 700: (18.9999, 0.3214, 0.1813)},
+    "Geist": {400: (17.328, 0.23, 0.0927), 500: (17.7464, 0.2672, 0.1135), 600: (18.1649, 0.3008, 0.1365), 700: (18.5832, 0.331, 0.1573)},
+    "Geist Mono": {400: (19.8, 0.2106, 0.0917), 500: (19.7997, 0.2424, 0.1094), 600: (19.7997, 0.2721, 0.126), 700: (19.7997, 0.301, 0.1448)},
+    "Gelasio": {400: (16.7676, 0.2152, 0.0979), 500: (17.2631, 0.2274, 0.1094), 600: (18.6048, 0.2578, 0.1406), 700: (19.4102, 0.2748, 0.1615)},
+    "Hanken Grotesk": {400: (16.809, 0.2123, 0.0906), 500: (16.8934, 0.2392, 0.1042), 600: (16.9778, 0.2645, 0.1177), 700: (17.0622, 0.2887, 0.1323)},
+    "IBM Plex Mono": {400: (19.8, 0.1885, 0.0844), 500: (19.8, 0.2388, 0.1146), 600: (19.8, 0.2698, 0.1344), 700: (19.8, 0.3017, 0.151)},
+    "IBM Plex Sans": {400: (17.296, 0.2038, 0.0844), 500: (17.5501, 0.2578, 0.1146), 600: (17.7155, 0.2908, 0.1333), 700: (17.891, 0.3244, 0.1531)},
+    "Instrument Sans": {400: (17.286, 0.2138, 0.0854), 500: (17.4943, 0.2578, 0.1115), 600: (17.7027, 0.2997, 0.1354), 700: (17.911, 0.339, 0.1604)},
+    "Instrument Serif": {400: (12.416, 0.1966, 0.0719), 500: (12.416, 0.1966, 0.0719), 600: (12.416, 0.2865, 0.0958), 700: (12.416, 0.2865, 0.0958)},
+    "Inter": {400: (17.916, 0.2265, 0.0948), 500: (18.1488, 0.2613, 0.1146), 600: (18.3816, 0.2938, 0.1333), 700: (18.6145, 0.3251, 0.1531)},
+    "JetBrains Mono": {400: (19.8, 0.2027, 0.0938), 500: (19.7997, 0.2355, 0.1104), 600: (19.7997, 0.2511, 0.1198), 700: (19.7997, 0.2658, 0.1281)},
+    "Jost": {400: (16.18, 0.2088, 0.0875), 500: (17.0207, 0.257, 0.1188), 600: (17.6213, 0.2869, 0.1417), 700: (18.2698, 0.3173, 0.1646)},
+    "Karla": {400: (17.061, 0.1906, 0.0833), 500: (17.4056, 0.2224, 0.101), 600: (17.6487, 0.2439, 0.1125), 700: (17.8717, 0.263, 0.125)},
+    "Lato": {400: (16.908, 0.2141, 0.0938), 500: (16.908, 0.2141, 0.0938), 600: (17.1565, 0.2813, 0.1302), 700: (17.1565, 0.2813, 0.1302)},
+    "Lexend": {400: (17.956, 0.2496, 0.1115), 500: (18.2998, 0.2826, 0.1323), 600: (18.6125, 0.3096, 0.151), 700: (18.9251, 0.3338, 0.1708)},
+    "Libre Baskerville": {400: (19.097, 0.2242, 0.1063), 500: (19.4165, 0.2516, 0.124), 600: (19.5763, 0.2647, 0.1333), 700: (19.8, 0.2828, 0.1469)},
+    "Lora": {400: (17.093, 0.2028, 0.0906), 500: (17.266, 0.237, 0.1094), 600: (17.439, 0.2696, 0.1292), 700: (17.612, 0.2998, 0.1458)},
+    "Manrope": {400: (17.2193, 0.2063, 0.0802), 500: (17.5185, 0.2376, 0.0958), 600: (17.8177, 0.2673, 0.1125), 700: (18.1168, 0.2935, 0.1292)},
+    "Merriweather": {400: (17.7719, 0.2516, 0.1094), 500: (17.8357, 0.2586, 0.1146), 600: (17.9634, 0.274, 0.125), 700: (18.276, 0.3096, 0.149)},
+    "Montserrat": {400: (18.6253, 0.1785, 0.0781), 500: (18.881, 0.2291, 0.1021), 600: (19.1719, 0.2808, 0.1323), 700: (19.4777, 0.3295, 0.1677)},
+    "Mulish": {400: (17.7005, 0.199, 0.0854), 500: (17.7945, 0.2177, 0.0948), 600: (17.8884, 0.2356, 0.1052), 700: (18.114, 0.2778, 0.1313)},
+    "Newsreader": {400: (16.478, 0.1833, 0.0823), 500: (16.969, 0.2132, 0.1042), 600: (17.5189, 0.2435, 0.126), 700: (18.0689, 0.2726, 0.1521)},
+    "Noto Sans": {400: (17.687, 0.2145, 0.0938), 500: (17.9078, 0.2479, 0.1115), 600: (18.1532, 0.2831, 0.1333), 700: (18.4353, 0.3194, 0.1563)},
+    "Noto Serif": {400: (17.802, 0.2216, 0.099), 500: (18.0298, 0.2441, 0.1146), 600: (18.3146, 0.2711, 0.1354), 700: (18.628, 0.299, 0.1552)},
+    "Nunito Sans": {400: (17.3811, 0.197, 0.0844), 500: (17.4806, 0.2159, 0.0938), 600: (17.5801, 0.2336, 0.1052), 700: (17.819, 0.2757, 0.1323)},
+    "Onest": {400: (17.586, 0.2234, 0.0906), 500: (17.709, 0.26, 0.1115), 600: (17.832, 0.2939, 0.1302), 700: (17.955, 0.3282, 0.15)},
+    "Open Sans": {400: (17.5493, 0.2018, 0.0875), 500: (17.7672, 0.2339, 0.1042), 600: (17.9851, 0.2637, 0.1198), 700: (18.4209, 0.3185, 0.1552)},
+    "Outfit": {400: (16.4955, 0.228, 0.0969), 500: (16.567, 0.2694, 0.1198), 600: (16.8505, 0.3034, 0.1406), 700: (17.134, 0.3355, 0.1615)},
+    "Playfair Display": {400: (16.161, 0.186, 0.0938), 500: (16.414, 0.2118, 0.1094), 600: (16.667, 0.2372, 0.1302), 700: (16.92, 0.2622, 0.1458)},
+    "Plus Jakarta Sans": {400: (17.903, 0.2032, 0.0833), 500: (18.025, 0.2429, 0.1021), 600: (18.147, 0.2781, 0.1219), 700: (18.269, 0.3129, 0.1438)},
+    "Poppins": {400: (18.385, 0.2278, 0.0969), 500: (18.661, 0.2701, 0.1198), 600: (18.846, 0.3169, 0.15), 700: (19.058, 0.3659, 0.1823)},
+    "Raleway": {400: (17.2576, 0.1788, 0.0729), 500: (17.491, 0.2198, 0.0938), 600: (17.6987, 0.2619, 0.1156), 700: (17.9253, 0.3033, 0.1406)},
+    "Roboto": {400: (16.8677, 0.2272, 0.0938), 500: (17.0415, 0.2775, 0.1219), 600: (17.1149, 0.2981, 0.1344), 700: (17.1883, 0.3174, 0.1458)},
+    "Roboto Mono": {400: (19.8032, 0.1982, 0.0938), 500: (19.8032, 0.2431, 0.1198), 600: (19.8032, 0.2593, 0.1302), 700: (19.8032, 0.2748, 0.1406)},
+    "Rubik": {400: (17.6229, 0.2338, 0.1), 500: (18.3384, 0.2968, 0.1427), 600: (18.6859, 0.3244, 0.1635), 700: (19.0537, 0.3512, 0.1844)},
+    "Schibsted Grotesk": {400: (17.3076, 0.221, 0.0938), 500: (17.5792, 0.2516, 0.1104), 600: (17.9224, 0.2872, 0.1313), 700: (18.3084, 0.3248, 0.1563)},
+    "Sora": {400: (19.032, 0.2303, 0.101), 500: (19.1973, 0.2707, 0.1229), 600: (19.3625, 0.3099, 0.1458), 700: (19.5277, 0.3474, 0.1667)},
+    "Source Code Pro": {400: (19.7997, 0.1704, 0.0875), 500: (19.7997, 0.1971, 0.1021), 600: (19.7997, 0.2226, 0.1198), 700: (19.7997, 0.2701, 0.151)},
+    "Source Sans 3": {400: (15.4819, 0.2029, 0.0844), 500: (15.7289, 0.2331, 0.1042), 600: (15.9674, 0.2606, 0.1198), 700: (16.4358, 0.3081, 0.151)},
+    "Source Serif 4": {400: (17.357, 0.21, 0.0958), 500: (17.5508, 0.2324, 0.1125), 600: (17.7448, 0.2545, 0.1302), 700: (18.1888, 0.301, 0.1677)},
+    "Space Grotesk": {400: (18.0279, 0.2058, 0.0865), 500: (18.0589, 0.254, 0.1115), 600: (18.074, 0.2756, 0.1229), 700: (18.089, 0.2979, 0.1333)},
+    "Space Mono": {400: (20.196, 0.1954, 0.0885), 500: (20.196, 0.1954, 0.0885), 600: (20.196, 0.2857, 0.1385), 700: (20.196, 0.2857, 0.1385)},
+    "Tinos": {400: (15.2573, 0.1927, 0.0865), 500: (15.2573, 0.1927, 0.0865), 600: (15.9819, 0.2708, 0.1438), 700: (15.9819, 0.2708, 0.1438)},
+    "Urbanist": {400: (16.177, 0.1992, 0.076), 500: (16.3387, 0.229, 0.0917), 600: (16.5696, 0.2684, 0.1135), 700: (16.7776, 0.3011, 0.1354)},
+    "Work Sans": {400: (18.104, 0.1957, 0.0833), 500: (18.2131, 0.2399, 0.1115), 600: (18.3344, 0.2865, 0.1406), 700: (18.4661, 0.3329, 0.175)},
+}
+TABLE_WEIGHTS = (400, 500, 600, 700)
+NAME_PREFERENCE = 0.03   # keep the named family unless another measures at least this much closer
+LICENCE_BASE = "https://raw.githubusercontent.com/google/fonts/main/"
 # Common commercial families -> a free look-alike. Keys are normalised names (see `key`).
 LOOKALIKES = {
     "helvetica": "Arimo", "helveticaneue": "Inter", "arial": "Arimo", "sfpro": "Inter", "sfprodisplay": "Inter",
@@ -144,8 +211,10 @@ class Choice:
     family: str | None
     licence: str
     category: str
-    reason: str          # free | lookalike | metrics | none
+    reason: str          # free | measured | lookalike | metrics | none
     captured: tuple[str, ...]
+    distance: float | None = None
+    note: str = ""
 
 
 def key(name: str) -> str:
@@ -161,10 +230,64 @@ def _category(stack: list[str]) -> str:
     return "sans-serif"
 
 
-def choose(stack: list[str], metrics: list[float] | None = None) -> Choice:
-    """A free family for a captured stack: the family itself if free, a known look-alike, or the nearest by metrics."""
+def _table_weight(weight: float) -> int:
+    return min(TABLE_WEIGHTS, key=lambda w: (abs(w - weight), -w))
+
+
+def distance(family: str, styles: list[tuple[float, float, float, float, float]]) -> float:
+    """Area-weighted mean of |relative error| in advance, ink and stem over the reference's styles
+    (weight, advance, ink, stem, area), using what the family renders at each weight."""
+    total = weight_sum = 0.0
+    for weight, adv, ink, stem, area in styles:
+        c_adv, c_ink, c_stem = MEASURED[family][_table_weight(weight)]
+        error = sum(abs(c / r - 1) for c, r in ((c_adv, adv), (c_ink, ink), (c_stem, stem)) if r > 0)
+        total += error * area
+        weight_sum += area
+    return round(total / weight_sum, 4) if weight_sum else 0.0
+
+
+def _heavier(family: str, styles: list) -> str:
+    ink = sum(MEASURED[family][_table_weight(w)][1] / i * a for w, _, i, _, a in styles if i > 0)
+    area = sum(a for *_, a in styles)
+    return "heavier" if area and ink / area > 1 else "lighter"
+
+
+def _measured(stack: list[str], styles: list, category: str, captured: tuple) -> Choice | None:
+    styles = [s for s in styles if s[4] > 0 and s[1] > 0]
+    if not styles:
+        return None
+    named = next((_BY_KEY.get(key(n)) for n in stack if n not in GENERIC and _BY_KEY.get(key(n))), None)
+    pool = sorted((distance(name, styles), name) for name, data in FREE_FONTS.items() if data[1] == category)
+    best_distance, best = pool[0]
+    if named:
+        named_distance = distance(named, styles)
+        if named_distance <= best_distance + NAME_PREFERENCE:
+            licence, cat, _ = FREE_FONTS[named]
+            return Choice(named, licence, cat, "free", captured, named_distance)
+        note = (f"{named} matches the name but measures {_heavier(named, styles)} "
+                f"(distance {named_distance:.3f} vs {best_distance:.3f})")
+    else:
+        note = f"nearest by measured advance, ink and stem (distance {best_distance:.3f})"
+    licence, cat, _ = FREE_FONTS[best]
+    return Choice(best, licence, cat, "measured", captured, best_distance, note)
+
+
+def licence_url(family: str) -> str:
+    folder = "apache" if FREE_FONTS[family][0].startswith("Apache") else "ofl"
+    name = "LICENSE.txt" if folder == "apache" else "OFL.txt"
+    return f"{LICENCE_BASE}{folder}/{re.sub(r'[^a-z0-9]', '', family.lower())}/{name}"
+
+
+def choose(stack: list[str], metrics: list[float] | None = None, styles: list | None = None) -> Choice:
+    """A free family for a captured stack. With the reference's measured styles (weight, advance, ink, stem, area),
+    the closest free family by measurement (keeping the named family when it is about as close). Without them: the
+    family itself if free, a known look-alike, or the nearest by canvas metrics."""
     captured = tuple(stack)
     category = _category(stack)
+    if styles and any(n not in GENERIC for n in stack):
+        picked = _measured(stack, styles, category, captured)
+        if picked:
+            return picked
     for name in stack:
         if name in GENERIC:
             continue
@@ -221,8 +344,31 @@ def slug(family: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", family.lower()).strip("-")
 
 
+def licence_path(family: str, dest: Path) -> Path:
+    return dest / f"{slug(family)}-LICENSE.txt"
+
+
+def _fetch_licence(family: str, dest: Path, opener: Opener) -> tuple[Path, bool]:
+    """The family's licence text from the Google Fonts repo; a generated notice (and False) if it cannot be had."""
+    path = licence_path(family, dest)
+    if path.is_file():
+        return path, True
+    url = licence_url(family)
+    try:
+        text = opener(url, FETCH_TIMEOUT, MAX_LICENCE_BYTES).decode("utf-8")
+        if "\x00" in text or len(text.strip()) < 100:
+            raise FontError("not a licence text")
+        path.write_text(text, encoding="utf-8")
+        return path, True
+    except (FontError, UnicodeDecodeError):
+        path.write_text(f"{family} is licensed under {FREE_FONTS[family][0]}.\nFull text: {url}\n"
+                        "Sekure could not download the licence text; fetch it before shipping the font.\n",
+                        encoding="utf-8")
+        return path, False
+
+
 def fetch(family: str, dest: Path, opener: Opener | None = None) -> list[tuple[int, Path, str]]:
-    """Download the Latin faces of a free family into dest (once; later calls reuse the files)."""
+    """Download the Latin faces of a free family, and its licence, into dest (once; later calls reuse the files)."""
     if family not in FREE_FONTS:
         raise FontError(f"{family} is not in the free font table")
     opener = opener or _open
@@ -230,14 +376,16 @@ def fetch(family: str, dest: Path, opener: Opener | None = None) -> list[tuple[i
     own = re.compile(rf"{re.escape(slug(family))}-(\d{{3}})\.(woff2|woff|ttf|otf)")
     cached = [(int(m.group(1)), p) for p in sorted(dest.iterdir()) if (m := own.fullmatch(p.name))]
     if cached:
+        _fetch_licence(family, dest, opener)
         return [(weight, p, FONT_MAGIC.get(p.read_bytes()[:4], "woff2")) for weight, p in cached]
     sheet = opener(CSS_API.format(family=family.replace(" ", "+")), FETCH_TIMEOUT, MAX_CSS_BYTES)
     faces = latin_faces(sheet.decode("utf-8", errors="replace"))
     if not faces:
         raise FontError(f"no Latin faces for {family}")
-    out = []
+    out, seen = [], {}
     for weight, url in faces:
-        data = opener(url, FETCH_TIMEOUT, MAX_FONT_BYTES)
+        data = seen.get(url) or opener(url, FETCH_TIMEOUT, MAX_FONT_BYTES)  # variable fonts share one file
+        seen[url] = data
         kind = FONT_MAGIC.get(data[:4])
         if kind is None:
             raise FontError(f"{family} {weight}: not a font file")
@@ -245,6 +393,7 @@ def fetch(family: str, dest: Path, opener: Opener | None = None) -> list[tuple[i
         path = dest / f"{slug(family)}-{weight}.{ext}"
         path.write_bytes(data)
         out.append((weight, path, kind))
+    _fetch_licence(family, dest, opener)
     return out
 
 
