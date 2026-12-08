@@ -118,7 +118,9 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
     const b = el.getBoundingClientRect();
     // rendered over laid-out width: a transform or CSS zoom draws text at a size its computed style doesn't show
     const lw = el.offsetWidth;
-    let sc = lw > 0 && b.width > 0 ? b.width / lw : (p >= 0 ? els[p].sc : 1);
+    // offsetWidth is whole pixels: within 1 px of the parent's scale the gap is rounding, so that scale stands
+    const inherited = p >= 0 ? els[p].sc : 1;
+    let sc = lw > 0 && Math.abs(b.width - inherited * lw) > 1 ? b.width / lw : inherited;
     sc = Math.abs(sc - 1) <= 0.02 ? 1 : Math.min(Math.max(r2(sc), 0.01), 20);
     const bg = rgba(cs.backgroundColor);
     under[i] = blend(bg, p >= 0 ? under[p] : rootUnder);
