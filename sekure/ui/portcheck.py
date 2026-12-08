@@ -355,8 +355,8 @@ def check(project: Path, run_id: str, master: Path, route: str, build: bool = Tr
         "passed": all(r["passed"] for r in results.values()) and all(g.passed for g in port_gates),
         "seconds": round(time.monotonic() - started, 1),
     }
-    cap.write_json(directory / "port-capture.json", {"version": cap.SCHEMA_VERSION, "widths": port_caps})
-    cap.write_json(directory / "master-capture.json", {"version": cap.SCHEMA_VERSION, "widths": master_caps})
+    cap.write_json(directory / "port-capture.json", {"version": cap.SCHEMA_VERSION, "code": cap.CAPTURE_CODE, "widths": port_caps})
+    cap.write_json(directory / "master-capture.json", {"version": cap.SCHEMA_VERSION, "code": cap.CAPTURE_CODE, "widths": master_caps})
     (directory / "report.json").write_text(json.dumps(report, indent=1, sort_keys=True), encoding="utf-8")
     return report
 

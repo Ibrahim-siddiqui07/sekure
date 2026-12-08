@@ -1,6 +1,7 @@
 """Detail inventory: the small things SSIM misses at 32 px, measured from capture numbers (no pixels).
 
-Inside each paired region, every visible thin rule, small icon, dot or badge, bordered box and control of the
+Inside each paired region, every visible thin rule, small icon, tile, dot or badge, bordered box (a border or a
+box-shadow ring up to 2 px) and control of the
 reference needs a master partner of the same kind at the same place (relative to the region) and of the same size.
 Each one left over on either side is a finding that names the region, the kind and where it is.
 """
@@ -22,26 +23,51 @@ def _painted(colour: list[float]) -> bool:
     return colour[3] > 0
 
 
-def _kind(el: dict) -> str | None:
+def _bordered(el: dict) -> bool:
+    """A border of at most 2 px, or a box-shadow ring drawn like one (zero offsets and blur, spread up to 2 px)."""
+    if 0 < el.get("bw", 0) <= RULE_THICK_PX and _painted(el.get("bc", [0, 0, 0, 0])):   # older captures: none
+        return True
+    x, y, blur, spread = el.get("bs", [0, 0, 0, 0])
+    return not (x or y or blur) and 0 < spread <= RULE_THICK_PX and _painted(el.get("bsc", [0, 0, 0, 0]))
+
+
+def _kind(el: dict, has_text: bool) -> str | None:
     w, h = el["w"], el["h"]
     if el["k"] == 1:
         return "control"
     if el["k"] in (3, 4):
         return "icon" if max(w, h) <= ICON_PX else None
-    bordered = 0 < el.get("bw", 0) <= RULE_THICK_PX and _painted(el.get("bc", [0, 0, 0, 0]))  # older captures: none
-    if min(w, h) <= RULE_THICK_PX and max(w, h) >= RULE_LONG_PX and (_painted(el["bg"]) or bordered):
+    bordered = _bordered(el)
+    painted = _painted(el["bg"]) or bordered
+    if min(w, h) <= RULE_THICK_PX and max(w, h) >= RULE_LONG_PX and painted:
         return "divider" if w >= h else "vertical rule"
-    if max(w, h) <= DOT_PX and (_painted(el["bg"]) or bordered):
+    if max(w, h) <= DOT_PX and painted:
         return "short rule" if min(w, h) <= RULE_THICK_PX and max(w, h) >= 4 * min(w, h) else "dot or badge"
+    if max(w, h) <= ICON_PX and painted and not has_text:
+        return "tile"
     if bordered:
         return "bordered box"
     return None
+
+
+def _text_below(els: list[dict]) -> list[bool]:
+    """Per element: it or anything inside it has text (one pass from the end; parents come before children)."""
+    flag = [bool(el["t"]) for el in els]
+    for el in reversed(els):
+        if flag[el["i"]] and 0 <= el["p"] < len(els):
+            flag[el["p"]] = True
+    return flag
+
+
+def _visible(el: dict) -> bool:
+    return bool(el["v"]) and el["op"] > 0 and not el.get("u") and el["w"] > 0 and el["h"] > 0
 
 
 def items(cap: dict, owner: dict[int, str], ident: str, index: int) -> list[dict]:
     """The details of region `ident` (root element `index`), positions relative to the region's box."""
     els = cap["els"]
     region = els[index]
+    text = _text_below(els)
     out: list[dict] = []
     skip_below = None   # depth of an svg or media whose insides are its own drawing, not details
     for el in els[index + 1:]:
@@ -53,11 +79,11 @@ def items(cap: dict, owner: dict[int, str], ident: str, index: int) -> list[dict
             skip_below = None
         if el["k"] in (3, 4):
             skip_below = el["d"]
-        if owner.get(el["i"]) != ident or not el["v"] or el["op"] <= 0 or el.get("u") or el["w"] <= 0 or el["h"] <= 0:
+        if owner.get(el["i"]) != ident or not _visible(el):
             continue
-        kind = _kind(el)
+        kind = _kind(el, text[el["i"]])
         item = {"kind": kind, "x": round(el["x"] - region["x"]), "y": round(el["y"] - region["y"]),
-                "w": round(el["w"]), "h": round(el["h"])}
+                "w": round(el["w"]), "h": round(el["h"]), "text": text[el["i"]]}
         if kind and item not in out:   # a wrapper and its content on the same box are one detail
             out.append(item)
             if len(out) >= MAX_ITEMS:
@@ -65,10 +91,24 @@ def items(cap: dict, owner: dict[int, str], ident: str, index: int) -> list[dict
     return out
 
 
+def boxes(cap: dict, owner: dict[int, str], ident: str, index: int) -> list[dict]:
+    """Every visible element box of the region, whatever its kind: a master control may pair with any of them."""
+    els = cap["els"]
+    region = els[index]
+    text = _text_below(els)
+    return [{"kind": "box", "x": round(el["x"] - region["x"]), "y": round(el["y"] - region["y"]),
+             "w": round(el["w"]), "h": round(el["h"]), "text": text[el["i"]]}
+            for el in els[index + 1:index + 1 + 2000] if owner.get(el["i"]) == ident and _visible(el)][:MAX_ITEMS * 4]
+
+
+TEXT_WIDTH_KINDS = ("control", "bordered box", "dot or badge")   # with text inside, their width follows the copy
+
+
 def _fits(a: dict, b: dict, tol: tuple[float, float]) -> tuple[bool, bool]:
-    size = ICON_SIZE_PX if a["kind"] == "icon" else SIZE_PX
+    size = ICON_SIZE_PX if a["kind"] in ("icon", "tile") else SIZE_PX
     near = abs(a["x"] - b["x"]) <= tol[0] and abs(a["y"] - b["y"]) <= tol[1]
-    return near, abs(a["w"] - b["w"]) <= size and abs(a["h"] - b["h"]) <= size
+    width_free = a.get("text") and b.get("text") and (a["kind"] in TEXT_WIDTH_KINDS or b["kind"] in TEXT_WIDTH_KINDS)
+    return near, (width_free or abs(a["w"] - b["w"]) <= size) and abs(a["h"] - b["h"]) <= size
 
 
 def _distance(a: dict, b: dict) -> float:
@@ -99,12 +139,19 @@ def _moved(dx: float, dy: float) -> str:
     return " and ".join(parts)
 
 
-def compare(name: str, ref: list[dict], master: list[dict], region: tuple[float, float]) -> list[str]:
+def compare(name: str, ref: list[dict], master: list[dict], region: tuple[float, float],
+            ref_boxes: list[dict] = ()) -> list[str]:
     """Findings for one region: details missing, moved, resized or extra in the master."""
     tol = (max(POS_PX, POS_PCT * region[0]), max(POS_PX, POS_PCT * region[1]))
     matched = _greedy(ref, master, lambda a, b: all(_fits(a, b, tol)))
     left_r = [i for i in range(len(ref)) if i not in {p[0] for p in matched}]
     left_m = [j for j in range(len(master)) if j not in {p[1] for p in matched}]
+    # a master control may pair with any reference element of the same box (the reference may draw it as a div)
+    for j in list(left_m):
+        b = master[j]
+        if b["kind"] == "control" and any(all(_fits(dict(box, kind="control"), b, tol)) for box in ref_boxes):
+            left_m.remove(j)
+            left_r = [i for i in left_r if not all(_fits(dict(ref[i], kind="control"), b, tol))]
     findings = []
     # what is left: same place but another size is "resized"; same size elsewhere is "moved"; the rest is
     # missing or extra (a far item of another size is a different detail, not this one moved)
@@ -137,5 +184,5 @@ def region(name: str, ident: str, ref: dict, r_index: int, r_owner: dict[int, st
     r_items = items(ref, r_owner, ident, r_index)
     m_items = items(master, m_owner, ident, m_index)
     r_el = ref["els"][r_index]
-    found = compare(name, r_items, m_items, (r_el["w"], r_el["h"]))
+    found = compare(name, r_items, m_items, (r_el["w"], r_el["h"]), boxes(ref, r_owner, ident, r_index))
     return found, {"reference": len(r_items), "master": len(m_items), "findings": len(found)}

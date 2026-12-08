@@ -304,3 +304,21 @@ def test_real_capture_sees_a_border_on_one_side_only(tmp_path, real_ab):
     els = json.loads((cap.run_dir(run) / "capture.json").read_text())["widths"]["800"]["els"]
     assert els[1]["bw"] == 1 and els[1]["bc"][3] == 1
     assert els[2]["bw"] == 2 and els[2]["bc"] == [0, 0, 0, 1]
+
+
+def test_real_capture_records_box_shadow_offsets_blur_spread_and_colour(tmp_path, real_ab):
+    """A zero-offset, zero-blur ring is how Tailwind draws outlines; the capture keeps its numbers."""
+    page = tmp_path / "ring.html"
+    page.write_text('<!doctype html><section id="s">'
+                    '<div style="height:20px;box-shadow:0 0 0 1px rgb(0,0,255)">a</div>'
+                    '<div style="height:20px;box-shadow:0 0 #0000,0 0 0 2px rgba(0,0,0,.5),0 1px 2px rgba(0,0,0,.1)">b</div>'
+                    '<div style="height:20px;box-shadow:0 4px 8px 0 rgba(0,0,0,.2)">c</div>'
+                    '<div style="height:20px">d</div></section>')
+    run = cap.capture(page.as_uri(), "#s", widths=(800,))
+    data = json.loads((cap.run_dir(run) / "capture.json").read_text())
+    assert data["code"] == cap.CAPTURE_CODE
+    els = data["widths"]["800"]["els"]
+    assert (els[1]["bs"], els[1]["bsc"]) == ([0, 0, 0, 1], [0, 0, 255, 1])
+    assert (els[2]["bs"], els[2]["bsc"]) == ([0, 0, 0, 2], [0, 0, 0, 0.502])
+    assert els[3]["bs"] == [0, 4, 8, 0] and els[3]["bsc"][3] > 0
+    assert (els[4]["bs"], els[4]["bsc"]) == ([0, 0, 0, 0], [0, 0, 0, 0])

@@ -162,3 +162,46 @@ def test_a_far_item_of_another_size_is_missing_plus_extra_not_moved():
     assert inventory.compare("p", a, b, (700, 300)) == [
         "p: dot or badge missing at x=10, y=150 (24x24 px in the reference)",
         "p: extra dot or badge at x=300, y=90 (not in the reference)"]
+
+
+RING = dict(bs=[0, 0, 0, 1], bsc=[0, 0, 0, 0.1])
+
+
+def test_a_box_shadow_ring_counts_as_a_border_of_its_width():
+    outline = dict(x=24, y=120, w=200, h=40, bw=1, bc=[0, 0, 0, 0.1])
+    ringed = dict(x=24, y=120, w=200, h=40, **RING)
+    assert findings(FULL + [outline], FULL + [ringed]) == []
+    assert findings(FULL + [ringed], FULL + [outline]) == []
+    rule = dict(x=24, y=170, w=300, h=1, bs=[0, 0, 0, 1], bsc=[0, 0, 0, 1])   # a ring around a 1 px line
+    cap_ = card([rule, dict(x=24, y=120, w=200, h=40, bs=[0, 4, 8, 0], bsc=[0, 0, 0, 0.2]),      # drop shadow
+                 dict(x=24, y=60, w=200, h=40, bs=[0, 0, 0, 4], bsc=[0, 0, 0, 1])])                # 4 px: too thick
+    owner = {i: "card" for i in range(1, len(cap_["els"]))}
+    assert [it["kind"] for it in inventory.items(cap_, owner, "card", 1)] == ["divider"]
+
+
+def test_master_control_pairs_with_any_reference_element_of_the_same_box():
+    plain = dict(x=24, y=196, w=120, h=32, t=1)             # the reference draws its button as a plain div
+    assert findings(FULL[:2] + [plain, DOT], FULL) == []
+    out = findings(FULL[:2] + [dict(plain, y=150), DOT], FULL)
+    assert out == ["card (e1): extra control at x=24, y=196 (not in the reference)"]
+
+
+def test_controls_and_pills_with_text_compare_height_and_position_not_width():
+    pill = dict(x=24, y=120, w=132, h=34, bw=1, bc=[0, 0, 0, 0.2], t=1)
+    assert findings(FULL + [pill], [ICON, DIVIDER, dict(BUTTON, w=150), DOT, dict(pill, w=160)]) == []
+    out = findings(FULL + [pill], [ICON, DIVIDER, dict(BUTTON, h=36), DOT, dict(pill, h=30)])
+    assert out == ["card (e1): control is 120x36 px, reference 120x32 px (at x=24, y=196)",
+                   "card (e1): bordered box is 132x30 px, reference 132x34 px (at x=24, y=120)"]
+    filled = dict(pill, bw=0, bc=[0, 0, 0, 0], bg=[240, 240, 240, 1], x=17, w=139, h=32)   # filled, not bordered
+    out = findings(FULL + [pill], FULL + [filled])
+    assert out == ["card (e1): bordered box missing at x=24, y=120 (132x34 px in the reference)"]
+
+
+def test_text_free_painted_tiles_of_25_to_48px_are_their_own_kind():
+    tile = dict(x=300, y=120, w=40, h=40, bg=[20, 40, 80, 1], r=10)
+    cap_ = card([tile, dict(tile, x=200, t=1), dict(tile, x=100, w=49)])
+    owner = {i: "card" for i in range(1, len(cap_["els"]))}
+    assert [it["kind"] for it in inventory.items(cap_, owner, "card", 1)] == ["tile"]
+    assert findings(FULL + [tile], FULL + [dict(tile, w=44, h=36)]) == []
+    assert findings(FULL + [tile], FULL + [dict(tile, w=45)]) == [
+        "card (e1): tile is 45x40 px, reference 40x40 px (at x=300, y=120)"]

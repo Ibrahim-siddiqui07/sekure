@@ -127,6 +127,7 @@ def check(master: Path, run_id: str, manifest: Path | None = None,
           session_factory: cap.SessionFactory = Session, accept_gap: bool = False) -> dict:
     started = time.monotonic()
     reference = cap.load_capture(run_id)
+    warnings = stale_capture(reference)
     manifest = manifest or master.parent / "manifest.json"
     regions = match.read_manifest(manifest) if manifest.is_file() else []
     static = gates.static_gates(master)
@@ -160,7 +161,7 @@ def check(master: Path, run_id: str, manifest: Path | None = None,
         accept_font_gap(matched, master_caps, unfit_families(run_id))
     result_gates = static + gates.capture_gates(master.name, master_caps)
     report = {
-        "round": number, "limit": ROUND_LIMIT, "run": run_id, "master": str(master.resolve()),
+        "round": number, "limit": ROUND_LIMIT, "run": run_id, "master": str(master.resolve()), "warnings": warnings,
         "manifest": str(manifest) if regions else None,
         "gates": [g.to_dict() for g in result_gates], "match": matched,
         "font": {"findings": font_gap, "accepted": bool(font_gap and accept_gap)},
@@ -170,9 +171,21 @@ def check(master: Path, run_id: str, manifest: Path | None = None,
         "master_shots": {w: v["shot"] for w, v in master_caps.items()},
         "seconds": round(time.monotonic() - started, 1),
     }
-    cap.write_json(directory / "master-capture.json", {"version": cap.SCHEMA_VERSION, "widths": master_caps})
+    cap.write_json(directory / "master-capture.json", {"version": cap.SCHEMA_VERSION, "code": cap.CAPTURE_CODE, "widths": master_caps})
     (directory / "report.json").write_text(json.dumps(report, indent=1, sort_keys=True), encoding="utf-8")
     return report
+
+
+def stale_capture(reference: dict) -> list[str]:
+    """A warning (never a failure) when the reference was captured before a fix that changes measurements."""
+    code = reference.get("code", 1)
+    code = code if isinstance(code, int) and not isinstance(code, bool) else 1
+    fixes = [cap.CAPTURE_FIXES[c] for c in range(code + 1, cap.CAPTURE_CODE + 1) if c in cap.CAPTURE_FIXES]
+    if not fixes:
+        return []
+    return [f"the reference was captured before these measurement fixes: {'; '.join(fixes)}. The master is captured "
+            "with the current code, so the two can differ for that reason alone; recapture recommended "
+            "(sekure ui capture, then rerun check)."]
 
 
 def render(report: dict) -> str:
@@ -181,6 +194,7 @@ def render(report: dict) -> str:
              f"({report['seconds']}s)"]
     if report["round"] >= report["limit"]:
         lines.append("round limit reached: stop refining and report what is left.")
+    lines.extend(f"warning: {w}" for w in report.get("warnings", []))
     summary = " | ".join(g["name"] + (" ok" if g["passed"] else f" FAIL ({len(g['findings'])})")
                          for g in report["gates"])
     lines.append(f"gates: {summary}")

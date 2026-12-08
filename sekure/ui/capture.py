@@ -35,7 +35,11 @@ LABEL_PX = 11
 ROOT_LABEL_PX = 22
 TILE_HEIGHT = 2000        # roots map tiles: 1440x2000, so labels survive downscaling to ~1000 px
 MAX_TILES = 12
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
+# Capture code: bumped when a fix changes what is measured, so `ui check` can warn about older references.
+CAPTURE_CODE = 3
+CAPTURE_FIXES = {2: "border width from any side (f73be5f)",
+                 3: "box-shadow rings captured with offsets, blur and spread (schema 5)"}
 MAX_STYLES = 48         # distinct (family, weight, style) text styles measured per capture
 LIMIT = 1e6
 RADIUS_CLAMP = 9999.0     # Chrome reports "infinite" pill radii as 33554400px
@@ -48,9 +52,9 @@ FONT_WORDS = 3
 INT_KEYS = ("i", "p", "d", "v", "bi", "sh", "ds", "po", "cl", "t", "rp", "ff", "k", "s")
 KIND_CONTROL, KIND_LIST, KIND_SVG, KIND_MEDIA = 1, 2, 3, 4   # element kind codes ("k"), from tag names and roles
 NUM_KEYS = ("x", "y", "w", "h", "fs", "fw", "lh", "ls", "op")
-LIST_KEYS = {"c": 4, "bg": 4, "eb": 3, "pd": 4, "mg": 4, "gp": 2, "bc": 4}
+LIST_KEYS = {"c": 4, "bg": 4, "eb": 3, "pd": 4, "mg": 4, "gp": 2, "bc": 4, "bs": 4, "bsc": 4}
 ELEMENT_KEYS = frozenset(INT_KEYS + NUM_KEYS + ("r", "bw") + tuple(LIST_KEYS))
-COLOR_KEYS = ("c", "bg", "eb", "bc")
+COLOR_KEYS = ("c", "bg", "eb", "bc", "bsc")
 STYLE_KEYS = ("ff", "fw", "it", "wf", "adv", "ink", "stem")
 
 CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
@@ -133,6 +137,23 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
       const wv = num(sw);
       if (wv > bw && st !== 'none' && st !== 'hidden') { bw = wv; bc = rgba(sc); }
     }
+    // box-shadow: x, y, blur, spread and colour of the first visible ring (zero offsets and blur), else of the
+    // first visible layer; Tailwind draws outlines this way
+    let bs = [0, 0, 0, 0], bsc = [0, 0, 0, 0];
+    if (cs.boxShadow && cs.boxShadow !== 'none') {
+      let first = null, ring = null;
+      for (const layer of cs.boxShadow.split(/,(?![^(]*\))/)) {
+        const cm = layer.match(/[a-z-]+\([^)]*\)|#[0-9a-f]+/i);
+        const col = cm ? rgba(cm[0]) : [0, 0, 0, 0];
+        const ns = (cm ? layer.replace(cm[0], ' ') : layer).match(/-?[\d.]+px|\b0\b/g) || [];
+        const v = [0, 1, 2, 3].map(k => k < ns.length ? num(ns[k]) : 0);
+        if (col[3] <= 0 || (!v[0] && !v[1] && !v[2] && !v[3])) continue;
+        if (!first) first = [v, col];
+        if (!ring && !v[0] && !v[1] && !v[2] && v[3] > 0) ring = [v, col];
+      }
+      const pick = ring || first;
+      if (pick) { bs = pick[0]; bsc = pick[1]; }
+    }
     const ds = Object.hasOwn(DISPLAY, cs.display) ? DISPLAY[cs.display] : 8;
     let cl = 0;
     if (v && ds >= 4 && ds <= 7) {
@@ -155,7 +176,7 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
       gp: [cs.rowGap === 'normal' ? 0 : num(cs.rowGap), cs.columnGap === 'normal' ? 0 : num(cs.columnGap)],
       r: num(cs.borderTopLeftRadius), sh: cs.boxShadow !== 'none' ? 1 : 0, ds,
       po: Object.hasOwn(POSITION, cs.position) ? POSITION[cs.position] : 0, cl, t,
-      rp: REPLACED.has(el.tagName) ? 1 : 0, op: num(cs.opacity), ff, k: kindOf(el), s, bw, bc});
+      rp: REPLACED.has(el.tagName) ? 1 : 0, op: num(cs.opacity), ff, k: kindOf(el), s, bw, bc, bs, bsc});
     if (args.withRefs && el.hasAttribute('data-ref')) refs[el.getAttribute('data-ref')] = i;
   }
   const SAMPLE = args.metricSample;
@@ -169,7 +190,7 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
   const ts = [];
   for (const [f, w, it, fam] of styles) ts.push([f, w, it, ...await sekureMeasure(fam, w, it, SAMPLE)]);
   const de = document.documentElement;
-  const out = {v: 4, fm, ts, vp: {w: innerWidth, h: innerHeight, sw: de.scrollWidth, cw: de.clientWidth},
+  const out = {v: 5, fm, ts, vp: {w: innerWidth, h: innerHeight, sw: de.scrollWidth, cw: de.clientWidth},
     root: {x: r2(rr.left + scrollX), y: r2(rr.top + scrollY), w: r2(rr.width), h: r2(rr.height)},
     total: all.length + 1, fonts, els};
   if (args.withRefs) out.refs = refs;
@@ -453,7 +474,7 @@ def capture(url: str, selector: str | None, widths: tuple[int, ...] = WIDTHS, ru
     directory = run_dir(run_id)
     ref_dir = directory / "ref"
     ref_dir.mkdir(parents=True, exist_ok=True)
-    result: dict = {"version": SCHEMA_VERSION, "url": url, "selector": selector, "widths": {}}
+    result: dict = {"version": SCHEMA_VERSION, "code": CAPTURE_CODE, "url": url, "selector": selector, "widths": {}}
     with session_factory() as session:
         session.open(url)
         session.reduced_motion()

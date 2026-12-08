@@ -236,3 +236,19 @@ def test_accepting_the_font_gap_only_covers_text_in_the_unfitting_font():
         "a (e1) 14px text: type heavier than the reference: stem +30% (limit 6%; ink +20%, diagnostic)"]
     assert len(result["notes"]) == 2 and all(n.startswith("accepted font gap: ") for n in result["notes"])
     assert not result["passed"] and not matched["passed"]
+
+
+def test_check_warns_when_the_reference_predates_a_measurement_fix(fake, tmp_path, capsys):
+    run = cap.capture("https://example.invalid/", "#pricing")
+    folder = make_master(tmp_path)
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 0
+    assert "recapture recommended" not in capsys.readouterr().out
+    path = cap.run_dir(run) / "capture.json"
+    data = json.loads(path.read_text())
+    del data["code"]                                    # captured before capture codes existed
+    path.write_text(json.dumps(data))
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 0   # a warning, not a failure
+    out = capsys.readouterr().out
+    assert "warning: the reference was captured before these measurement fixes" in out
+    assert "border width from any side (f73be5f)" in out and "box-shadow rings" in out
+    assert "recapture recommended" in out
