@@ -30,6 +30,10 @@ MAX_ROOTS = 80
 LABEL_MIN_AREA = 0.004
 LABEL_MAX_DEPTH = 8
 MAX_LABELS = 90
+LABEL_PX = 11
+ROOT_LABEL_PX = 22
+TILE_HEIGHT = 2000        # roots map tiles: 1440x2000, so labels survive downscaling to ~1000 px
+MAX_TILES = 12
 SCHEMA_VERSION = 1
 LIMIT = 1e6
 RADIUS_CLAMP = 9999.0     # Chrome reports "infinite" pill radii as 33554400px
@@ -147,19 +151,19 @@ ROOTS_JS = r"""/* __SEKURE_ROOTS__ */
     }
   };
   walk(document.body, [], null, 1);
-  return {v: 1, roots: out};
+  return {v: 1, roots: out, ph: Math.round(document.documentElement.scrollHeight)};
 })()"""
 
 MAP_ON_JS = r"""((boxes) => {
   const layer = document.createElement('div');
   layer.id = '__sekure_ui_map';
   layer.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none';
-  for (const [label, x, y, w, h, hue] of boxes) {
+  for (const [label, x, y, w, h, hue, size] of boxes) {
     const box = document.createElement('div');
     box.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;outline:2px solid hsl(${hue} 90% 45%);outline-offset:-2px`;
     const tag = document.createElement('span');
     tag.textContent = label;
-    tag.style.cssText = `position:absolute;left:0;top:0;font:700 11px/1.3 monospace;color:#fff;background:hsl(${hue} 90% 30%);padding:0 3px`;
+    tag.style.cssText = `position:absolute;left:0;top:0;font:700 ${size}px/1.3 monospace;color:#fff;background:hsl(${hue} 90% 30%);padding:0 3px`;
     box.appendChild(tag);
     layer.appendChild(box);
   }
@@ -339,7 +343,7 @@ def label_targets(cap: dict, prefix: str = "e") -> list[list]:
     picked = sorted(picked, key=lambda e: -e["w"] * e["h"])[:MAX_LABELS]
     picked.sort(key=lambda e: e["i"])
     return [[f"{prefix}{el['i']}", round(root["x"] + el["x"], 1), round(root["y"] + el["y"], 1), round(el["w"], 1),
-             round(el["h"], 1), (el["i"] * 47) % 360] for el in picked]
+             round(el["h"], 1), (el["i"] * 47) % 360, LABEL_PX] for el in picked]
 
 
 def draw_map(session: Session, boxes: list[list], shot: Path, selector: str | None, full: bool = False) -> Path:
@@ -396,21 +400,46 @@ def root_selector(path: list[int]) -> str:
     return " > ".join(["body", *(f":nth-child({int(k)})" for k in path)])
 
 
-def sanitize_roots(raw: object) -> list[dict]:
-    if not isinstance(raw, dict) or set(raw) != {"v", "roots"} or not isinstance(raw["roots"], list):
+def sanitize_roots(raw: object) -> tuple[list[dict], float]:
+    if not isinstance(raw, dict) or set(raw) != {"v", "roots", "ph"} or not isinstance(raw["roots"], list):
         raise CaptureError("roots reply has unexpected keys")
+    height = _number(raw["ph"], 0)
     out = []
     for item in raw["roots"][:MAX_ROOTS]:
         if not isinstance(item, dict) or set(item) != {"path", "x", "y", "w", "h"} or not isinstance(item["path"], list):
             raise CaptureError("roots entry has unexpected keys")
         path = [_integer(k, 1, 100000) for k in item["path"]][:12]
         out.append({"selector": root_selector(path), **{k: _number(item[k]) for k in ("x", "y", "w", "h")}})
-    return out
+    return out, height
+
+
+def tile_offsets(height: float) -> list[int]:
+    count = min(max(math.ceil(height / TILE_HEIGHT), 1), MAX_TILES)
+    return [k * TILE_HEIGHT for k in range(count)]
+
+
+def _tile_page(image: Path, offset: int, width: int) -> str:
+    return ("<!doctype html><html><head><style>html,body{margin:0;background:#fff}"
+            f"div{{width:{width}px;height:{TILE_HEIGHT}px;overflow:hidden}}img{{display:block;margin-top:-{offset}px}}"
+            f'</style></head><body><div><img src="{image.resolve().as_uri()}" alt=""></div></body></html>')
+
+
+def tile(session: Session, image: Path, height: float, width: int, prefix: str) -> list[Path]:
+    """Cut a tall labelled screenshot into readable tiles by rendering it in a local page (no image library)."""
+    tiles = []
+    session.viewport(width, TILE_HEIGHT)
+    for number, offset in enumerate(tile_offsets(height), 1):
+        page = image.parent / f"{prefix}-{number}.html"
+        page.write_text(_tile_page(image, offset, width), encoding="utf-8")
+        session.open(page.resolve().as_uri())
+        session.eval("Promise.all([...document.images].map(i => i.decode().catch(() => 0))).then(() => true)")
+        tiles.append(session.screenshot(image.parent / f"{prefix}-{number}.png"))
+    return tiles
 
 
 def roots(url: str, width: int = WIDTHS[0], run_id: str | None = None,
-          session_factory: SessionFactory = Session) -> tuple[str, list[dict], Path]:
-    """Candidate section roots as structural selectors (no page text), plus a labelled full-page map."""
+          session_factory: SessionFactory = Session) -> tuple[str, list[dict], list[Path]]:
+    """Candidate section roots as structural selectors (no page text), plus labelled map tiles of the page."""
     run_id = run_id or new_run_id()
     directory = run_dir(run_id)
     directory.mkdir(parents=True, exist_ok=True)
@@ -419,10 +448,13 @@ def roots(url: str, width: int = WIDTHS[0], run_id: str | None = None,
         session.reduced_motion()
         session.viewport(width, VIEWPORT_HEIGHTS.get(width, DEFAULT_HEIGHT))
         session.settle(None)
-        found = sanitize_roots(session.eval(ROOTS_JS.replace("__MAX__", str(MAX_ROOTS))))
+        found, height = sanitize_roots(session.eval(ROOTS_JS.replace("__MAX__", str(MAX_ROOTS))))
         for number, item in enumerate(found, 1):
             item["label"] = f"r{number}"
-        boxes = [[r["label"], r["x"], r["y"], r["w"], r["h"], (n * 67) % 360] for n, r in enumerate(found)]
+            item["tile"] = min(int(item["y"] // TILE_HEIGHT) + 1, MAX_TILES)
+        boxes = [[r["label"], r["x"], r["y"], r["w"], r["h"], (n * 67) % 360, ROOT_LABEL_PX] for n, r in enumerate(found)]
         shot = draw_map(session, boxes, directory / "roots.png", None, full=True)
-    write_json(directory / "roots.json", {"url": url, "width": width, "roots": found})
-    return run_id, found, shot
+        tiles = tile(session, shot, height, width, "roots")
+    write_json(directory / "roots.json", {"url": url, "width": width, "roots": found,
+                                          "tiles": [str(t) for t in tiles]})
+    return run_id, found, tiles

@@ -8,7 +8,7 @@ from pathlib import Path
 from .. import fsutil
 from .capture import load_capture, run_dir
 
-COLOR_MERGE = 20.0        # RGB distance under which two colours are the same token
+COLOR_MERGE_DELTA_E = 1.5  # CIE76 ΔE under which two colours are one token (#181818 vs #1c1c1c is 2.0)
 MIN_ALPHA = 0.5           # fainter backgrounds are overlays, not palette colours
 MAX_COLORS = 12
 TEXT_REL, TEXT_ABS = 0.04, 0.5
@@ -48,6 +48,28 @@ def _elements(data: dict, widths: list[str] | None = None):
                 yield cap, el
 
 
+def _lab(rgb: tuple[float, ...]) -> tuple[float, float, float]:
+    """sRGB (0-255) -> CIE Lab, D65."""
+    def linear(c: float) -> float:
+        c = c / 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (linear(c) for c in rgb[:3])
+    x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047
+    y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883
+
+    def f(v: float) -> float:
+        return v ** (1 / 3) if v > (6 / 29) ** 3 else v / (3 * (6 / 29) ** 2) + 4 / 29
+
+    fx, fy, fz = f(x), f(y), f(z)
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+
+
+def delta_e(a: tuple[float, ...], b: tuple[float, ...]) -> float:
+    return math.dist(_lab(a), _lab(b))
+
+
 def _hex(rgb: list[float]) -> str:
     return "#" + "".join(f"{int(round(c)):02x}" for c in rgb[:3])
 
@@ -64,7 +86,7 @@ def palette(data: dict) -> list[dict]:
     weighted.sort(key=lambda item: (-item[0], item[1], item[2]))
     clusters: list[dict] = []
     for area, rgb, role in weighted:
-        home = next((c for c in clusters if math.dist(c["rgb"], rgb) <= COLOR_MERGE), None)
+        home = next((c for c in clusters if delta_e(c["rgb"], rgb) <= COLOR_MERGE_DELTA_E), None)
         if home is None:
             home = {"rgb": rgb, "weight": 0.0, "roles": set()}
             clusters.append(home)

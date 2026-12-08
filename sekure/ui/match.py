@@ -7,12 +7,14 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 from .. import fsutil
 from .tokens import SPACE_ABS, SPACE_REL, TEXT_ABS, TEXT_REL, cluster
 
-POSITION_LIMIT = 2.0      # % of the section's width/height
-SIZE_LIMIT = 5.0          # % of the section's width/height; also the section height itself
+POSITION_LIMIT_PCT = 2.0  # % of the section's width/height...
+SIZE_LIMIT_PCT = 5.0      # % of the section's width/height; also the section height itself...
+ABS_LIMIT_PX = 16.0       # ...and never more than 16 px either way (a % of a tall section hides a whole line)
 TYPE_RATIO = 0.10         # each font size needs a partner within 10%
 SPACING_RATIO = 0.15      # each recurring spacing value needs a partner within 15%...
 SPACING_SLACK_PX = 2.0    # ...or 2 px
@@ -29,8 +31,15 @@ class ManifestError(ValueError):
     """manifest.json is missing or malformed."""
 
 
-def load_manifest(data: object) -> list[tuple[str, int, str]]:
-    """[(ref label, reference element index, data-ref id)] from {"regions": [{"ref": "e12", "id": "card-1"}]}."""
+class Region(NamedTuple):
+    label: str          # e<N> from the reference map
+    index: int
+    id: str             # data-ref in the master
+    decorative: bool    # illustration: boxes are checked, its insides are not
+
+
+def load_manifest(data: object) -> list[Region]:
+    """Regions from {"regions": [{"ref": "e12", "id": "card-1", "decorative": false}]}."""
     if not isinstance(data, dict) or not isinstance(data.get("regions"), list):
         raise ManifestError('manifest must be {"regions": [{"ref": "e<N>", "id": "<data-ref>"}]}')
     regions = data["regions"]
@@ -46,12 +55,15 @@ def load_manifest(data: object) -> list[tuple[str, int, str]]:
             raise ManifestError(f"bad region {region['ref']!r} -> {region['id']!r} (ref is e<N> from the map)")
         if region["id"] in seen:
             raise ManifestError(f"data-ref {region['id']!r} used twice")
+        decorative = region.get("decorative", False)
+        if not isinstance(decorative, bool):
+            raise ManifestError(f"decorative must be true or false for {region['id']!r}")
         seen.add(region["id"])
-        out.append((region["ref"], int(found.group(1)), region["id"]))
+        out.append(Region(region["ref"], int(found.group(1)), region["id"], decorative))
     return out
 
 
-def read_manifest(path: Path) -> list[tuple[str, int, str]]:
+def read_manifest(path: Path) -> list[Region]:
     try:
         raw = fsutil.read_capped(path, MAX_MANIFEST_BYTES)
     except (OSError, ValueError) as exc:
@@ -66,6 +78,11 @@ def read_manifest(path: Path) -> list[tuple[str, int, str]]:
 
 def _metric(delta: float, limit: float) -> float:
     return max(0.0, 1.0 - delta / (2 * limit))
+
+
+def _over(pct: float, px: float, limit_pct: float) -> float:
+    """How far past its limits a delta is: 1.0 at the stricter of the % and px limits."""
+    return max(pct / limit_pct, px / ABS_LIMIT_PX)
 
 
 def _box(el: dict, root: dict) -> tuple[float, float, float, float]:
@@ -121,7 +138,8 @@ def _spacing_findings(ref: dict, master: dict) -> tuple[list[str], list[float]]:
 
 def _pair(label: str, index: int, ident: str, ref: dict, master: dict) -> tuple[dict, list[str], list[str], list[float]]:
     name = f"{ident} ({label})"
-    pair = {"id": ident, "ref": label, "pos": None, "size": None, "cols": None, "passed": True}
+    pair = {"id": ident, "ref": label, "pos": None, "size": None, "pos_px": None, "size_px": None, "cols": None,
+            "passed": True}
     findings: list[str] = []
     notes: list[str] = []
     if index >= len(ref["els"]):
@@ -144,13 +162,15 @@ def _pair(label: str, index: int, ident: str, ref: dict, master: dict) -> tuple[
         rx, ry, rw, rh = _box(r_el, ref["root"])
         mx, my, mw, mh = _box(m_el, master["root"])
         pos, size = max(abs(mx - rx), abs(my - ry)), max(abs(mw - rw), abs(mh - rh))
-        pair["pos"], pair["size"] = round(pos, 2), round(size, 2)
-        scores += [_metric(pos, POSITION_LIMIT), _metric(size, SIZE_LIMIT)]
-        if pos > POSITION_LIMIT:
-            findings.append(f"{name}: position off by {pos:.1f}% of the section (limit {POSITION_LIMIT:g}%)")
-        if size > SIZE_LIMIT:
-            findings.append(f"{name}: size off by {size:.1f}% of the section (limit {SIZE_LIMIT:g}%)")
-    if r_el["cl"] or m_el["cl"]:
+        pos_px = max(abs(m_el["x"] - r_el["x"]), abs(m_el["y"] - r_el["y"]))
+        size_px = max(abs(m_el["w"] - r_el["w"]), abs(m_el["h"] - r_el["h"]))
+        pair.update(pos=round(pos, 2), size=round(size, 2), pos_px=round(pos_px, 1), size_px=round(size_px, 1))
+        for kind, pct, px, limit in (("position", pos, pos_px, POSITION_LIMIT_PCT), ("size", size, size_px, SIZE_LIMIT_PCT)):
+            over = _over(pct, px, limit)
+            scores.append(max(0.0, 1.0 - over / 2))
+            if over > 1:
+                findings.append(f"{name}: {kind} off by {pct:.1f}% / {px:.0f}px (limits {limit:g}%, {ABS_LIMIT_PX:g}px)")
+    if r_el["cl"] and m_el["cl"]:  # cl = 0 means "not a container", not "zero columns"
         pair["cols"] = [r_el["cl"], m_el["cl"]]
         scores.append(1.0 if r_el["cl"] == m_el["cl"] else 0.0)
         if r_el["cl"] != m_el["cl"]:
@@ -159,18 +179,21 @@ def _pair(label: str, index: int, ident: str, ref: dict, master: dict) -> tuple[
     return pair, findings, notes, scores
 
 
-def compare_width(ref: dict, master: dict, regions: list[tuple[str, int, str]]) -> dict:
+def compare_width(ref: dict, master: dict, regions: list[Region]) -> dict:
     findings: list[str] = []
     notes: list[str] = []
     scores: list[float] = []
     ref_h, master_h = max(ref["root"]["h"], 1.0), master["root"]["h"]
-    height = abs(master_h - ref_h) / ref_h * 100
-    scores.append(_metric(height, SIZE_LIMIT))
-    if height > SIZE_LIMIT:
-        findings.append(f"section height off by {height:.1f}% ({master_h:.0f} vs {ref_h:.0f}px, limit {SIZE_LIMIT:g}%)")
+    height_px = abs(master_h - ref_h)
+    height = height_px / ref_h * 100
+    over = _over(height, height_px, SIZE_LIMIT_PCT)
+    scores.append(max(0.0, 1.0 - over / 2))
+    if over > 1:
+        findings.append(f"section height off by {height:.1f}% / {height_px:.0f}px ({master_h:.0f} vs {ref_h:.0f}px, "
+                        f"limits {SIZE_LIMIT_PCT:g}%, {ABS_LIMIT_PX:g}px)")
     pairs = []
-    for label, index, ident in regions:
-        pair, pair_findings, pair_notes, pair_scores = _pair(label, index, ident, ref, master)
+    for region in regions:
+        pair, pair_findings, pair_notes, pair_scores = _pair(region.label, region.index, region.id, ref, master)
         pairs.append(pair)
         findings += pair_findings
         notes += pair_notes
@@ -179,21 +202,23 @@ def compare_width(ref: dict, master: dict, regions: list[tuple[str, int, str]]) 
         part_findings, part_scores = part(ref, master)
         findings += part_findings
         scores += part_scores
-    badness = sorted(((p["pos"] or 0) / POSITION_LIMIT + (p["size"] or 0) / SIZE_LIMIT, p["id"], p)
-                     for p in pairs if p["pos"] is not None)
-    worst = [f"{p['id']} ({p['ref']}): pos {p['pos']}%, size {p['size']}%" for _, _, p in reversed(badness[-WORST:])]
+    badness = sorted((_over(p["pos"], p["pos_px"], POSITION_LIMIT_PCT) + _over(p["size"], p["size_px"], SIZE_LIMIT_PCT),
+                      p["id"], p) for p in pairs if p["pos"] is not None)
+    worst = [f"{p['id']} ({p['ref']}): pos {p['pos']}% / {p['pos_px']}px, size {p['size']}% / {p['size_px']}px"
+             for _, _, p in reversed(badness[-WORST:])]
     return {"passed": not findings, "score": round(100 * sum(scores) / len(scores)) if scores else 100,
             "findings": findings, "notes": notes, "pairs": pairs, "worst": worst,
             "type": {"reference": _type_sizes(ref), "master": _type_sizes(master)},
             "spacing": {"reference": _rhythm(ref), "master": _rhythm(master)}}
 
 
-def compare(ref_caps: dict[str, dict], master_caps: dict[str, dict], regions: list[tuple[str, int, str]]) -> dict:
+def compare(ref_caps: dict[str, dict], master_caps: dict[str, dict], regions: list[Region]) -> dict:
     widths = sorted(set(ref_caps) & set(master_caps), key=int, reverse=True)
     missing = sorted(set(ref_caps) - set(master_caps), key=int, reverse=True)
     per = {w: compare_width(ref_caps[w], master_caps[w], regions) for w in widths}
     scores = [r["score"] for r in per.values()]
     return {"passed": bool(per) and not missing and all(r["passed"] for r in per.values()),
             "score": round(sum(scores) / len(scores)) if scores else 0, "widths": per, "missing_widths": missing,
-            "limits": {"position": POSITION_LIMIT, "size": SIZE_LIMIT, "type_ratio": TYPE_RATIO,
+            "limits": {"position_pct": POSITION_LIMIT_PCT, "size_pct": SIZE_LIMIT_PCT, "abs_px": ABS_LIMIT_PX,
+                       "type_ratio": TYPE_RATIO,
                        "spacing_ratio": SPACING_RATIO}}

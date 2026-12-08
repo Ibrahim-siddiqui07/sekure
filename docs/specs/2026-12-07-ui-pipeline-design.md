@@ -89,3 +89,10 @@ Deviations from the plan, recorded as they happened:
   - Section-wide type and spacing scales are dominated by illustration internals. Score them only inside the paired regions, or let the manifest exclude decorative regions.
   - `COLOR_MERGE = 20` merged the panel colour (#181818) into the card colour (#1c1c1c), which is wrong for dark UIs. Use a perceptual ΔE, or a smaller merge distance for dark colours.
   - Column counts need `cl = 0` on one side treated as "not a container", not as a mismatch.
+
+## UI-1.5 as built
+Fidelity work (plan: `docs/plans/2026-12-08-ui-1-5-fidelity.md`). Decisions and deviations:
+- **Absolute cap.** `POSITION_LIMIT_PCT = 2`, `SIZE_LIMIT_PCT = 5` and `ABS_LIMIT_PX = 16`. A position or size delta fails when it is over its % limit or over 16 px; the section height uses the same rule. Px deltas are measured relative to each side's own section box. The score uses the stricter of the two ratios. Regression: one extra heading line (36 px) in a 2600 px section fails, while 16 px passes.
+- **Colour merge** uses CIE76 ΔE (sRGB → Lab, D65) at `COLOR_MERGE_DELTA_E = 1.5`. #181818 and #1c1c1c are ΔE 2.0 apart, so they stay separate. Colours that differ only by antialiasing (ΔE < 1) still merge.
+- **Columns** are compared only when both sides are containers (`cl > 0`).
+- **Roots map** is cut into 1440×2000 tiles (`roots-<n>.png`, at most 12) by rendering the full labelled screenshot in a local page, with 22 px labels. The CLI prints the tile each candidate is on.

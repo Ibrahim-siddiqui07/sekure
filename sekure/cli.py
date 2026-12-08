@@ -231,10 +231,14 @@ def cmd_ui_roots(args: argparse.Namespace) -> int:
     from .ui import browser as uib, capture as uic
 
     uib.require_tool()
-    run_id, found, shot = uic.roots(args.url)
-    print(f"run {run_id}: {len(found)} candidate sections; labelled map: {shot}")
+    run_id, found, tiles = uic.roots(args.url)
+    print(f"run {run_id}: {len(found)} candidate sections")
+    print("labelled tiles (view the one each section is on):")
+    for number, path in enumerate(tiles, 1):
+        print(f"  tile {number}: {path}")
     for item in found:
-        print(f"  {item['label']}: y={item['y']:.0f} {item['w']:.0f}x{item['h']:.0f}  {item['selector']}")
+        print(f"  {item['label']} (tile {item['tile']}): y={item['y']:.0f} {item['w']:.0f}x{item['h']:.0f}  "
+              f"{item['selector']}")
     print(f"next: sekure ui capture {args.url} --selector '<selector>' --run {run_id}")
     return 0
 

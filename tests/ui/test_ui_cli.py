@@ -76,7 +76,7 @@ def test_check_fails_with_exit_1_and_lists_findings(fake, tmp_path, capsys):
     assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 1
     out = capsys.readouterr().out
     assert ": FAIL" in out and "tokens FAIL (1)" in out and "master.css:7: literal 7px in margin" in out
-    assert "card-1 (e3): position off by 5.6% of the section (limit 2%)" in out
+    assert "card-1 (e3): position off by 5.6% / 80px (limits 2%, 16px)" in out
 
 
 def test_check_without_manifest_says_so(fake, tmp_path, capsys):
@@ -127,10 +127,11 @@ def test_missing_agent_browser_exit_2(monkeypatch, capsys):
 
 
 def test_roots_command(fake, capsys):
-    fake.set_roots({"v": 1, "roots": [{"path": [1, 4], "x": 0, "y": 900, "w": 1440, "h": 700}]})
+    fake.set_roots({"v": 1, "ph": 3000, "roots": [{"path": [1, 4], "x": 0, "y": 2900, "w": 1440, "h": 700}]})
     assert cli.main(["ui", "roots", "https://example.invalid/"]) == 0
     out = capsys.readouterr().out
-    assert "r1: y=900 1440x700  body > :nth-child(1) > :nth-child(4)" in out
+    assert "r1 (tile 2): y=2900 1440x700  body > :nth-child(1) > :nth-child(4)" in out
+    assert "labelled tiles (view the one each section is on):" in out and "roots-2.png" in out
     assert "--run " + run_id_from(out) in out
 
 

@@ -105,3 +105,11 @@ def test_pill_radius_becomes_9999():
     data = captured(reply([element(0, -1, r=4000), element(1, 0, r=6)]))
     css = tokens.to_css(tokens.build(data))
     assert "--radius-1: 6px;" in css and "--radius-2: 9999px;" in css
+
+
+def test_delta_e_keeps_dark_greys_apart_and_merges_true_twins():
+    assert tokens.delta_e((24, 24, 24), (28, 28, 28)) > tokens.COLOR_MERGE_DELTA_E
+    assert tokens.delta_e((250, 250, 250), (250, 250, 251)) < tokens.COLOR_MERGE_DELTA_E
+    assert tokens.delta_e((0, 0, 0), (255, 255, 255)) == pytest.approx(100, abs=0.01)
+    els = [element(0, -1, w=1000, h=1000, bg=[28, 28, 28, 1]), element(1, 0, w=500, h=300, bg=[24, 24, 24, 1])]
+    assert [c["value"] for c in tokens.palette(captured(reply(els)))] == ["#1c1c1c", "#181818"]
