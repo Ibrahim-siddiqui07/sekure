@@ -1,0 +1,162 @@
+import json
+
+import pytest
+
+from sekure import cli
+from sekure.ui import capture as cap
+from sekure.ui import check as uck
+
+from .canned import section
+from .fakes import FakeAgentBrowser
+from .test_ui_gates import GOOD_CSS
+from .test_ui_match import MANIFEST
+
+MASTER_HTML = """<!doctype html>
+<html lang="en"><head><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="master.css"></head>
+<body><main data-ref="root"><h1 data-ref="title">Plans</h1></main></body></html>
+"""
+WIDTHS = (1440, 768, 390)
+
+
+@pytest.fixture
+def fake(tmp_path, monkeypatch):
+    fake = FakeAgentBrowser(tmp_path, monkeypatch)
+    fake.set_captures({str(w): section(width=w) for w in WIDTHS},
+                      {str(w): section(width=w, refs=True) for w in WIDTHS})
+    return fake
+
+
+def run_id_from(out):
+    return out.split()[1].rstrip(":")
+
+
+def make_master(tmp_path, manifest=MANIFEST):
+    folder = tmp_path / "master"
+    folder.mkdir(exist_ok=True)
+    (folder / "master.html").write_text(MASTER_HTML)
+    (folder / "master.css").write_text(GOOD_CSS)
+    (folder / "tokens.css").write_text(":root{}")
+    if manifest is not None:
+        (folder / "manifest.json").write_text(json.dumps(manifest))
+    return folder
+
+
+def test_capture_tokens_check_end_to_end(fake, tmp_path, capsys):
+    assert cli.main(["ui", "capture", "https://example.invalid/", "--selector", "#pricing"]) == 0
+    out = capsys.readouterr().out
+    run = run_id_from(out)
+    assert "1440px: section 1440x520, 6 elements, 0 unstable, flake [0.0, 0.0]%" in out
+    assert f"next: sekure ui tokens {run}" in out
+    folder = make_master(tmp_path)
+    assert cli.main(["ui", "tokens", run, "--out", str(folder)]) == 0
+    assert (folder / "tokens.css").read_text().startswith("/* Generated")
+    capsys.readouterr()
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 0
+    out = capsys.readouterr().out
+    assert f"round 1/5, run {run}: PASS" in out
+    assert "gates: parse ok | tokens ok | a11y ok | focus ok | motion ok | overflow ok | contrast ok" in out
+    assert "match: score 100/100" in out
+    report = json.loads((cap.run_dir(run) / "rounds" / "01" / "report.json").read_text())
+    assert report["passed"] and set(report["images"]) == {"1440", "768", "390"}
+    for path in report["images"].values():
+        assert path.startswith(str(cap.run_dir(run))) and path.endswith(".png")
+    compare = (cap.run_dir(run) / "rounds" / "01" / "compare-390.html").read_text()
+    assert "reference 390px" in compare and (cap.run_dir(run) / "ref" / "390.png").as_uri() in compare
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["round"] == 2
+
+
+def test_check_fails_with_exit_1_and_lists_findings(fake, tmp_path, capsys):
+    fake.set_captures({str(w): section(width=w) for w in WIDTHS},
+                      {str(w): section(width=w, refs=True, shift=80) for w in WIDTHS})
+    run = cap.capture("https://example.invalid/", "#s")
+    folder = make_master(tmp_path)
+    (folder / "master.css").write_text(GOOD_CSS + ".z{margin:7px}")
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 1
+    out = capsys.readouterr().out
+    assert ": FAIL" in out and "tokens FAIL (1)" in out and "master.css:7: literal 7px in margin" in out
+    assert "card-1 (e3): position off by 5.6% of the section (limit 2%)" in out
+
+
+def test_check_without_manifest_says_so(fake, tmp_path, capsys):
+    run = cap.capture("https://example.invalid/", "#s")
+    folder = make_master(tmp_path, manifest=None)
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 0
+    assert "no manifest.json, so no region pairs were compared" in capsys.readouterr().out
+
+
+def test_master_without_root_is_a_usage_error(fake, tmp_path, capsys):
+    fake.set_captures({str(w): section(width=w) for w in WIDTHS}, {"*": {"missing": 1}})
+    run = cap.capture("https://example.invalid/", "#s")
+    folder = make_master(tmp_path)
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 2
+    assert 'no element with data-ref="root"' in capsys.readouterr().err
+    assert fake.commands()[-1] == "close"
+
+
+@pytest.mark.parametrize("argv,needle", [
+    (["ui", "tokens", "../../etc"], "invalid run id"),
+    (["ui", "tokens", "20260101-000000-abcdef"], "has no capture"),
+    (["ui", "check", "nope.html", "--run", "bad"], "invalid run id"),
+])
+def test_usage_errors_exit_2(fake, capsys, argv, needle):
+    assert cli.main(argv) == 2
+    assert needle in capsys.readouterr().err
+
+
+def test_bad_manifest_exit_2(fake, tmp_path, capsys):
+    run = cap.capture("https://example.invalid/", "#s")
+    folder = make_master(tmp_path, manifest={"regions": [{"ref": "card", "id": "x"}]})
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 2
+    assert "ref is e<N>" in capsys.readouterr().err
+
+
+def test_tool_failures_exit_2(fake, capsys):
+    fake.env("FAKE_AB_FAIL_CMD", "open")
+    assert cli.main(["ui", "capture", "https://example.invalid/"]) == 2
+    assert "agent-browser open failed: boom open" in capsys.readouterr().err
+
+
+def test_missing_agent_browser_exit_2(monkeypatch, capsys):
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    for argv in (["ui", "capture", "https://x.invalid/"], ["ui", "roots", "https://x.invalid/"],
+                 ["ui", "check", "m.html", "--run", "20260101-000000-abcdef"]):
+        assert cli.main(argv) == 2
+        assert "sekure setup" in capsys.readouterr().err
+
+
+def test_roots_command(fake, capsys):
+    fake.set_roots({"v": 1, "roots": [{"path": [1, 4], "x": 0, "y": 900, "w": 1440, "h": 700}]})
+    assert cli.main(["ui", "roots", "https://example.invalid/"]) == 0
+    out = capsys.readouterr().out
+    assert "r1: y=900 1440x700  body > :nth-child(1) > :nth-child(4)" in out
+    assert "--run " + run_id_from(out) in out
+
+
+def test_render_flags_the_round_limit_and_truncates():
+    report = {"round": 5, "limit": 5, "run": "r", "passed": False, "seconds": 1.0, "manifest": None,
+              "gates": [{"name": "tokens", "passed": False, "notes": ["n1"],
+                         "findings": [{"file": "a.css", "line": k, "message": "m"} for k in range(1, 12)]}],
+              "match": {"score": 50, "missing_widths": ["390"], "widths": {"1440": {
+                  "passed": False, "score": 50, "type": {"reference": [16], "master": [16]},
+                  "findings": [f"f{k}" for k in range(10)], "notes": ["moved"]}}},
+              "images": {"1440": "/x/compare-1440.png"}}
+    text = uck.render(report)
+    assert "round limit reached" in text and "+3 more tokens findings" in text and "+2 more in report.json" in text
+    assert "390: not captured for the master" in text and "note: n1" in text and "note: moved" in text
+
+
+def test_ui_check_real_browser(tmp_path, real_ab, capsys):
+    """Reference and master are the same local page, so the master must match itself."""
+    folder = make_master(tmp_path, manifest={"regions": [{"ref": "e1", "id": "title"}]})
+    page = (folder / "master.html").as_uri()
+    run = cap.capture(page, '[data-ref="root"]', widths=(800,))
+    assert cli.main(["ui", "tokens", run, "--out", str(folder)]) == 0
+    capsys.readouterr()
+    code = cli.main(["ui", "check", str(folder / "master.html"), "--run", run])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    report = json.loads((cap.run_dir(run) / "rounds" / "01" / "report.json").read_text())
+    assert report["match"]["score"] == 100
+    png = report["images"]["800"]
+    assert open(png, "rb").read(8) == b"\x89PNG\r\n\x1a\n"

@@ -186,6 +186,93 @@ def cmd_skills_disable(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ui(run):
+    """UI commands import lazily (hooks never pay for them) and map tool failures to exit 2."""
+    def wrapped(args: argparse.Namespace) -> int:
+        from .ui.browser import UiError
+
+        try:
+            return run(args)
+        except UiError as exc:
+            print(f"sekure: {exc}", file=sys.stderr)
+            return 2
+    return wrapped
+
+
+@_ui
+def cmd_ui_roots(args: argparse.Namespace) -> int:
+    from .ui import browser as uib, capture as uic
+
+    uib.require_tool()
+    run_id, found, shot = uic.roots(args.url)
+    print(f"run {run_id}: {len(found)} candidate sections; labelled map: {shot}")
+    for item in found:
+        print(f"  {item['label']}: y={item['y']:.0f} {item['w']:.0f}x{item['h']:.0f}  {item['selector']}")
+    print(f"next: sekure ui capture {args.url} --selector '<selector>' --run {run_id}")
+    return 0
+
+
+@_ui
+def cmd_ui_capture(args: argparse.Namespace) -> int:
+    from .ui import browser as uib, capture as uic
+
+    uib.require_tool()
+    run_id = uic.capture(args.url, args.selector, run_id=args.run)
+    data = uic.load_capture(run_id)
+    print(f"run {run_id}: captured {args.selector or 'body'} at {', '.join(data['widths'])}px")
+    for width, cap in data["widths"].items():
+        unstable = sum(el["u"] for el in cap["els"])
+        cut = f" (cut at {len(cap['els'])} of {cap['total']})" if cap["total"] > len(cap["els"]) else ""
+        print(f"  {width}px: section {cap['root']['w']:.0f}x{cap['root']['h']:.0f}, {len(cap['els'])} elements{cut}, "
+              f"{unstable} unstable, flake {cap['flake']}%")
+        print(f"    screenshot {cap['shot']}\n    map        {cap['map']}")
+    print(f"next: sekure ui tokens {run_id} --out <master dir>")
+    return 0
+
+
+@_ui
+def cmd_ui_tokens(args: argparse.Namespace) -> int:
+    from .ui import tokens as uit
+
+    path = uit.write_tokens(args.run, Path(args.out) if args.out else None)
+    print(f"wrote {path}")
+    print(path.read_text(encoding="utf-8"), end="")
+    return 0
+
+
+@_ui
+def cmd_ui_check(args: argparse.Namespace) -> int:
+    from .ui import browser as uib, check as uck
+
+    uib.require_tool()
+    report = uck.check(Path(args.master), args.run, Path(args.manifest) if args.manifest else None)
+    print(json.dumps(report, indent=1, sort_keys=True) if args.json else uck.render(report))
+    return 0 if report["passed"] else 1
+
+
+def _add_ui(sub: argparse._SubParsersAction) -> None:
+    ui_p = sub.add_parser("ui", help="UI pipeline: match a reference section in plain HTML/CSS")
+    actions = ui_p.add_subparsers(dest="ui_cmd", required=True)
+    roots_p = actions.add_parser("roots", help="list candidate sections of a page (structural selectors + map)")
+    roots_p.add_argument("url")
+    roots_p.set_defaults(fn=cmd_ui_roots)
+    capture_p = actions.add_parser("capture", help="numbers-only capture of a section at 1440/768/390")
+    capture_p.add_argument("url")
+    capture_p.add_argument("--selector", help="CSS selector of the section root (default: body)")
+    capture_p.add_argument("--run", help="reuse a run id (e.g. from `sekure ui roots`)")
+    capture_p.set_defaults(fn=cmd_ui_capture)
+    tokens_p = actions.add_parser("tokens", help="derive tokens.css from a capture")
+    tokens_p.add_argument("run")
+    tokens_p.add_argument("--out", help="also write tokens.css into this folder")
+    tokens_p.set_defaults(fn=cmd_ui_tokens)
+    check_p = actions.add_parser("check", help="one round: capture the master, run gates and the structural match")
+    check_p.add_argument("master", help="the master's HTML file")
+    check_p.add_argument("--run", required=True)
+    check_p.add_argument("--manifest", help="default: manifest.json next to the master")
+    check_p.add_argument("--json", action="store_true")
+    check_p.set_defaults(fn=cmd_ui_check)
+
+
 def _add_migrate(sub: argparse._SubParsersAction) -> None:
     migrate_p = sub.add_parser("migrate", help="staged, reversible move off overlapping plugins")
     actions = migrate_p.add_subparsers(dest="migrate_cmd", required=True)
@@ -249,6 +336,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("statusline", cmd_statusline, "status line command (reads Claude Code JSON on stdin)")
     _add_migrate(sub)
     _add_skills(sub)
+    _add_ui(sub)
     return parser
 
 
