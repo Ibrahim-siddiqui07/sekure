@@ -1,8 +1,8 @@
 ---
 name: ui
-description: Use when asked to match a design or rebuild a section of a reference page in plain HTML/CSS. Captures the reference as numbers, writes a tokenised master, and loops a measured check plus a visual judge for at most 5 rounds. Not for testing a running app (use browser) or porting to a framework.
+description: Use when asked to match a design or rebuild a section of a reference page in plain HTML/CSS. Captures the reference as numbers, writes a tokenised master, and loops a measured check plus a visual judge for at most 5 rounds, then ports the master into a Next or Vite project. Not for testing a running app (use browser).
 metadata:
-  triggers: "match this design, rebuild this section, html master, design pipeline, match the reference, ui pipeline"
+  triggers: "match this design, rebuild this section, html master, design pipeline, match the reference, ui pipeline, port the master"
   requires: "agent-browser"
 ---
 
@@ -28,7 +28,14 @@ Full procedure, manifest format and judge checklist: [references/loop.md](refere
 6. Judge: view `compare-<width>.png` for each width. List the taste issues separately from the score; the judge never changes the score.
 7. Fix the worst findings first. Stop when check passes at every width, or after round 5.
 
-## Report
-For each round: the gate results, the score per width, and the judge notes. Then the final compare image paths and what is still open.
+## Port
+Full procedure: [references/port.md](references/port.md).
 
-Next: hand the master to the user. Porting to the stack is a separate step (UI-2). Then use the `verify` skill.
+1. `sekure ui port <project> --run <run>` writes the tokens, the local fonts and their licences into the project. Exit 2 means an unknown stack: stop and ask.
+2. Write the components (reuse the project's own) and a preview route. Keep every `data-ref`.
+3. `sekure ui port-check <project> --run <run> --master <master.html>`: at most 1% of pixels may differ from the master at each width, boxes must be within 1 px, and the precision checks must pass. View `port-diff-<width>.png`, fix, and stop at a pass or after round 5.
+
+## Report
+For each round: the gate results, the score per width, and the judge notes. Then the final compare image paths and what is still open. For the port, also give the diff % per round, the failing regions, and the final diff image paths.
+
+Next: hand the master (and the port) to the user. Then use the `verify` skill.

@@ -1,0 +1,51 @@
+# Port the master into the project's stack
+
+Do this only after `sekure ui check` passes, or after the user accepts what is still open. The master stays the source of truth: the port is measured against the master, not against the reference.
+
+## 1. Tokens and fonts
+`sekure ui port <project> --run <run>`
+- It reads `package.json`, the framework config and the CSS entry, then prints the stack. It understands Next.js or Vite, with Tailwind v4, Tailwind v3 or plain CSS.
+- Exit 2 means the stack is unknown. Stop and tell the user; do not guess.
+- It writes into `<app dir or src>/sekure/`:
+  - `theme.css`. This has the master's tokens as `:root` variables, so `var(--color-1)` works unchanged. On Tailwind v4 it also has an `@theme inline` block whose utility names cannot collide: `bg-c1`, `text-t2`, `p-s3`, `rounded-r1`, `leading-l1`, `font-f1`, `shadow-sh1`.
+  - `tailwind.theme.cjs` (Tailwind v3). Spread it into `theme.extend`.
+  - `fonts/`: the free font files fetched by `sekure ui tokens`, with their licence next to them.
+  - `fonts.ts` (Next). This is `next/font/local` with a CSS variable per font. Put `sekureFonts` in the preview route's `className`.
+- Without fetched fonts, `--font-N` falls back to the family name and generic family. Run `sekure ui tokens <run>` first if you want the files.
+
+## 2. Wire the theme
+- Import `sekure/theme.css` from the CSS entry, after `@import "tailwindcss"`.
+- The preview route must not inherit page styles the master does not have, such as a dark-mode body, another font on `body`, or a max-width wrapper. Give its background the master's page colour.
+
+## 3. Write the components
+- Reuse the project's components first: look in `components/` and `ui/`, and follow their props and naming. Write new ones where the project keeps them.
+- Every region keeps its `data-ref`. Components accept it as a prop and put it on their outer element. The section root is `data-ref="root"`.
+- Use tokens only: the utilities above, or `var(--…)` in a CSS module. Copy the master's structure and placeholder copy. Clean-room rules still apply: nothing from the reference.
+- Add a preview route (default `/sekure-preview`) that renders only the section. Tell the user to delete it, or keep it dev-only, before shipping.
+
+## 4. Check
+`sekure ui port-check <project> --run <run> --master <master dir>/master.html [--route /sekure-preview]`
+- It builds the project and serves it on 127.0.0.1 with the project's own CLI (`next build` + `next start`, or `vite build` + `vite preview`). The server is stopped when the check ends.
+- It renders the master and the port at each width, then checks:
+  - **pixels**: at most 1% of the root's pixels may differ from the master, at each width. A size mismatch is a finding.
+  - **regions**: the % of red diff pixels inside each `data-ref` box shows where the difference is.
+  - **boxes**: every `data-ref` within 1 px on x, y, width and height.
+  - **precision**: thickness and region style, with the master as the reference. A port font that did not load (`no web font matched in the port`) fails.
+  - **gates**: overflow and contrast. The static gates read HTML and CSS files, so they ran on the master, not on the components.
+- Exit 1 if any check fails, or exit 2 if the build or server fails (read `server.log` in the round folder).
+
+## 5. Fix
+- View `port-diff-<width>.png` for each failing width. Red means the pixel differs from the master. Start with the region with the most red.
+- Common causes:
+  - Tailwind preflight: margins on `h1`/`p`, `img` as block, button font inheritance, border-style;
+  - a different default `line-height`;
+  - the font not loading;
+  - a missing `letter-spacing`;
+  - a wrapper that adds padding.
+- Fix one cause per round. Stop when port-check passes at every width, or after round 5.
+
+## 6. Report
+- For each round: the diff % per width, the failing regions, and what you changed.
+- The final `port-diff-1440.png` and `port-diff-390.png` paths.
+- The files written into the project.
+- The preview route to remove.
