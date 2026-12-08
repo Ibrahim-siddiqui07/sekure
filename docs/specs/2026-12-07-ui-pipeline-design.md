@@ -134,3 +134,66 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
 - **Judge:** a close match. The plan names look slightly heavier in the master.
 - Roots to pass took 2.5 min.
 - **Images viewed:** 4 for cal.com (the reference 1440, compare r1 1440, compare r2 390, compare r3 1440) and 3 for pricing (the roots tile, compare r2 1440, compare r4 768).
+
+## UI-2 as built
+
+### Part A: precision
+- **Capture schema v4.**
+  - Each text element now points (`s`) at a measured text style `ts = [font, weight, italic, web font matched, advance, ink, stem]`.
+  - Each element carries its widest border (`bw`, `bc`).
+  - Styles are measured by `fonts.MEASURE_JS`, shared with the free-font table measurement, on Sekure's own string at 192 px:
+    - advance = `measureText` width per em;
+    - ink = pixels with alpha ≥ 128 / (advance × size);
+    - stem = the mean of the median inked run on five rows between 0.3 and 0.7 x-height.
+  - 96 px was too coarse: a 1 px stem step was 10%, above the 6% limit. The canvas waits for `document.fonts.load`, and `wf` records whether a web font matched.
+- **Thickness, per region and per text size.**
+  - The reference's three largest text sizes (by area) are each paired with a master size within 10%. The dominant style at each size is compared:
+    - weight and italic must be equal;
+    - letter-spacing within 0.01 em;
+    - advance within 2% (`ADVANCE_LIMIT`);
+    - ink and stem within 6% (`THICKNESS_LIMIT`).
+  - A finding reads, for example, `card-1 (e5) 14px text: type heavier than the reference: ink +29%, stem +57% (limit 6%)`.
+  - Per-size pairing replaced a region-wide dominant style, which compared a card's 700 title against the master's 400 body.
+- **Region style** (`precision.style`, each limit a named constant):
+  - composited background and area-dominant text colour, ΔE ≤ 3;
+  - border width (0.5 px) and composited border colour;
+  - radius within 1 px;
+  - shadow on both sides or neither;
+  - opacity within 0.05;
+  - the most common SVG icon size, within 1 px.
+- **Font cut by measurement.**
+  - `MEASURED` holds advance, ink and stem at 400–700 for 86 free families. The table grew by 31 sans families in this phase, including condensed cuts, because none of the original 55 came close to cal.com's text cut.
+  - `choose()` picks the family with the smallest area-weighted mean error across the reference's styles. It keeps the named family when that family is within 0.03 of the best.
+  - The licence text comes from `raw.githubusercontent.com/google/fonts` and is stored next to the font. If the download fails, a generated notice is written instead.
+  - Fixes found on the way:
+    - Roboto, Roboto Mono, Arimo and Cousine are now OFL in the Google Fonts repo, so their labels were corrected.
+    - Google sometimes serves dynamic `/l/font?kit=…` URLs. The fetcher accepts these (same host, no `..`), which fixed a fetch that silently fell back to the system font.
+    - Variable fonts that share one file are downloaded once.
+- **Region SSIM** (`similarity.py`):
+  - **Method.** Both screenshots go into a local page as data: URIs, because file:// images taint the canvas. Each region is copied 1:1, box-averaged to 32 px wide, given a Gaussian blur (σ 1.5) in plain JS, and compared with 7×7 grayscale SSIM.
+  - **Determinism.** Canvas scaling and `filter: blur` gave run-to-run differences of up to 0.02, so both steps are now done in plain arithmetic.
+  - **Not gated:** text-only regions, and regions more than 25% photo or video in the reference (clean-room shapes never match a photo). Both are still reported.
+  - **Calibration**, gated regions at three widths:
+
+    | Master | Range | Notes |
+    |---|---|---|
+    | cal.com UI-1.5 round 3 | 0.746–0.985 | lowest: panel-1 at 390 |
+    | pricing UI-1.5 round 4 | 0.826–0.979 | |
+    | UI-1 wireframe | 0.44–0.88 | 13 of 18 regions under 0.75 |
+
+    `SSIM_LIMIT = 0.75`. The margin is thin at 390, where crops are tall and narrow.
+- **Zoom crops.** Each round writes 2× side-by-sides of the failing regions and the three least similar (at most 8 per width), capped at 640 px per side. Wide cards are therefore shown smaller than 2×.
+- **cal.com before/after** (run `20261208-051652-b59750`):
+
+  | Round | Change | Thickness at 14 px body | Title (700) |
+  |---|---|---|---|
+  | 1 | UI-1.5 master, Cal Sans display cut | ink +29%, stem +57%, advance +4.3% | ink +13%, stem +19% |
+  | 2 | font only → Roboto (55-family table) | ink −13%, stem 0%, advance +7.4% | |
+  | 3 | Inter Tight chosen, but fell back to the system font (kit-URL bug) | | |
+  | 4 | Inter Tight loaded | ink −9%, stem −4%, advance +3.8% | ink −2%, stem +9%, advance +4.6% |
+  | 5 | the master's own weights and box style fixed | | |
+
+  - In round 1, 27 thickness findings appeared at each width.
+  - In round 5, style findings fell from 21 to 5 and weight findings from 8 to 5. Removing card borders moved one row by 21 px, which the 16 px cap caught.
+  - **Result:** the display cut fails as required. The measured pick cuts the error by about two thirds and brings stem within the limit, but ink and advance still fail. No free family in the table renders cal.com's text cut within 6% ink and 2% advance. The thickness check therefore does not pass after the fix; the limits were not loosened to make it pass.
+  - `tests/ui/fixtures/calcom_type.json` holds these numbers.

@@ -147,3 +147,26 @@ def test_thickness_is_compared_per_text_size():
     assert result["findings"] == [
         "card-1 (e3) 24px text: type heavier than the reference: ink +15%, stem +17% (limit 6%)"]
     assert set(result["pairs"][0]["type"]) == {"24", "16"}
+
+
+def test_calcom_display_cut_fails_thickness_and_measured_pick_halves_the_error():
+    """Regression (real numbers): UI-1.5 matched calSans by name to Cal Sans, the display cut, and the body copy came
+    out far too heavy. Picking by measurement (Inter Tight) brings stem within the limit and cuts the ink error by more
+    than two thirds, but no free face in the table matches the reference's text cut within 6% ink / 2% advance."""
+    import json
+    from pathlib import Path
+
+    fixture = json.loads((Path(__file__).parent / "fixtures" / "calcom_type.json").read_text())
+    manifest = match.load_manifest(fixture["manifest"])
+
+    def type_of(name):
+        result = match.compare({"1440": fixture["reference"]}, {"1440": fixture[name]}, manifest)["widths"]["1440"]
+        return result["pairs"][0]["type"]["14"], [f for f in result["findings"] if "type" in f]
+
+    before, before_findings = type_of("display_cut")
+    after, after_findings = type_of("measured")
+    assert before["ink"] > 0.25 and before["stem"] > 0.5
+    assert any("type heavier than the reference: ink +29%, stem +57%" in f for f in before_findings)
+    assert abs(after["stem"]) <= precision.THICKNESS_LIMIT
+    assert abs(after["ink"]) < abs(before["ink"]) / 3
+    assert any("lighter than the reference: ink -9%, stem -4%" in f for f in after_findings)
