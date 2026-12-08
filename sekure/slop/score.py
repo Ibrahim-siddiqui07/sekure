@@ -55,6 +55,7 @@ class Score:
     not_measured: dict[str, str] = field(default_factory=dict)
     languages: dict[str, LangScore] = field(default_factory=dict)
     graded_lines: int = 0  # lines of the graded languages: the overall denominator
+    tier_a: int = 0  # tier-A findings in graded languages: shown beside the density, which a large change dilutes
     elapsed_s: float | None = None
 
     @property
@@ -110,6 +111,7 @@ def score(runs: list[ToolRun], logical_lines: int, files: int, languages: dict[s
     )
     if files and graded:
         result.weighted_density = round(sum(weight.get(name, 0.0) for name in graded) / result.kloc, 4)
+        result.tier_a = sum(1 for f in findings if f.tier == "A" and lang_of(f.path) in graded)
         result.grade = grade(result.weighted_density)
     return result
 

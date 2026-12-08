@@ -17,7 +17,7 @@ def test_repo_scan_combines_ruff_and_comments(tmp_path, monkeypatch):
     assert result.logical_lines == 4  # import, def, return, const
     assert [(f.path, f.line, f.signal) for f in result.findings] == [
         ("pkg/a.py", 1, "unused-code"), ("pkg/a.py", 6, "chat-residue")]
-    assert result.measured == ["biome", "comments", "duplication", "ruff"]
+    assert result.measured == ["biome", "comments", "duplication", "handlers", "ruff"]
 
 
 def test_ruff_findings_are_filtered_by_context(tmp_path, monkeypatch):
@@ -155,3 +155,32 @@ def test_a_large_unlinted_ts_file_does_not_dilute_python_findings(tmp_path, monk
     assert (mixed.grade, mixed.weighted_density) == (alone.grade, alone.weighted_density) == ("C", 10.0)
     assert mixed.languages["js"].grade is None and mixed.languages["python"].grade == "C"
     assert mixed.elapsed_s is not None and mixed.elapsed_s >= 0
+
+
+SWALLOW = (
+    "def f():\n"
+    "    try:\n        g()\n    except Exception:\n        return None\n"          # 4: swallowed, BLE001 dropped
+    "    try:\n        g()\n    except Exception:\n        cleanup()\n"            # 8: broad-catch
+    "    try:\n        g()\n    except Exception:  # noqa: BLE001 - CLI boundary\n        pass\n"  # 12: suppressed
+    "    try:\n        g()\n    except KeyError:\n        pass\n"                   # 16: narrow: nothing
+)
+
+
+def test_python_handlers_split_swallowed_from_broad(tmp_path, monkeypatch):
+    root = init_repo(tmp_path / "repo")
+    src = write(root, "a.py", SWALLOW)
+    commit_all(root)
+    install_fake_ruff(tmp_path / "bin", monkeypatch, [ruff_item(src.resolve(), 4, "BLE001"),
+                                                      ruff_item(src.resolve(), 8, "BLE001")])
+    result = scan.scan(root, [])
+    assert [(f.line, f.signal, f.tier) for f in result.findings] == [
+        (4, "swallowed-error", "A"), (8, "broad-catch", "B")]
+
+
+def test_js_catch_that_only_logs_is_swallowed(tmp_path, monkeypatch):
+    root = init_repo(tmp_path / "repo")
+    write(root, "a.ts", "try { f(); } catch (e) { console.error(e); }\ntry { f(); } catch (e) { report(e); }\n")
+    commit_all(root)
+    install_fake_tool(tmp_path / "bin", monkeypatch, "biome", {"diagnostics": []}, exit_code=0)
+    result = scan.scan(root, [])
+    assert [(f.line, f.signal, f.tier) for f in result.findings] == [(1, "swallowed-error", "A")]

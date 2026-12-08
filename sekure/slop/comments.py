@@ -11,6 +11,7 @@ from .files import Comment, Lexed, Source, lex
 from .model import Finding
 
 MAX_COMMENT_CHARS = 300
+MIN_NARRATING_PER_FILE = 3  # research: the MDPI pattern rule is precise only with >= 3 per file
 MIN_NARRATING_WORDS = 2
 MAX_NARRATING_WORDS = 6
 
@@ -44,6 +45,18 @@ _JS_SUPPRESSIONS = (  # (pattern, separator before the reason or "")
 )
 _REASON = re.compile(r"[A-Za-z]{3,}")
 _MARKER = re.compile(r"\b(?:TODO|FIXME|HACK|XXX)\b")
+
+# Step narration (MDPI Narrative Comment pattern): "Step 1:", "First, we", "Now we", "This function returns",
+# or an imperative verb from a closed list followed by an article ("Initialize the", "Create a new").
+_STEP = re.compile(
+    r"^(?:step\s*\d+\b"
+    r"|(?:first|then|next|now|finally|here),?\s+(?:we|let's|let\s+us|i)\b"
+    r"|this\s+(?:function|method|class|helper|block|loop|code)\s+[a-z]+"
+    r"|(?:initiali[sz]e|init|calculate|compute|create|return|set|get|check|loop|iterate|define|call|import"
+    r"|increment|update|add|append|print|convert|store|assign|declare|instantiate|validate|parse|build|fetch|load"
+    r"|save|handle|process)\s+(?:the|a|an|new|our|all|each|over|through)\b)",
+    re.IGNORECASE,
+)
 
 _PRAGMA = re.compile(r"^(?:!|noqa\b|type:|pylint:|pyright:|mypy:|fmt:|isort:|ruff:|pragma\b|coding[:=]|-\*-|"
                      r"eslint|@ts-|istanbul\b|prettier-ignore|biome-ignore|c8\b|jshint|global\b|#region|#endregion)",
@@ -128,6 +141,14 @@ def _content_words(text: str) -> list[str] | None:
     return content if MIN_NARRATING_WORDS <= len(content) <= MAX_NARRATING_WORDS else None
 
 
+def _step_narration(text: str) -> bool:
+    if "\n" in text or _PRAGMA.match(text) or _CODE_CHARS.search(text) or text.rstrip().endswith("?"):
+        return False
+    if any(word.lower() in EXPLAINS for word in _WORD.findall(text)):
+        return False
+    return bool(_STEP.match(text.strip()))
+
+
 def _narrates(comment: Comment, lexed: Lexed, comment_lines: set[int]) -> bool:
     if comment.trailing:
         code = lexed.code.get(comment.line, "")
@@ -154,9 +175,24 @@ def unexplained(text: str, lang: str) -> bool:
     return False
 
 
-def scan(source: Source, lexed: Lexed) -> list[Finding]:
+def narrating_lines(lexed: Lexed) -> list[int]:
+    """Lines of narrating comments (restating the code, or step narration), before the per-file threshold."""
     standalone = {c.line for c in lexed.comments if not c.trailing}
+    lines: list[int] = []
+    for comment in lexed.comments:
+        head = comment.text[:MAX_COMMENT_CHARS]
+        if not _RESIDUE.search(head) and (_step_narration(head) or _narrates(comment, lexed, standalone)):
+            lines.append(comment.line)
+    return lines
+
+
+def scan(source: Source, lexed: Lexed) -> list[Finding]:
     found: list[Finding] = []
+    narrating = narrating_lines(lexed)
+    if len(narrating) >= MIN_NARRATING_PER_FILE:
+        found.extend(Finding(source.path, line, "narrating-comment", "B", "sekure.narrating-comment",
+                             "comment narrates the code it labels; delete it or say why")
+                     for line in narrating)
     for comment in lexed.comments:
         head = comment.text[:MAX_COMMENT_CHARS]
         if unexplained(head, source.lang):
@@ -169,10 +205,7 @@ def scan(source: Source, lexed: Lexed) -> list[Finding]:
         if residue:
             found.append(Finding(source.path, comment.line, "chat-residue", "A", "sekure.chat-residue",
                                  f"elision or chat residue: {residue.group(0)!r}"))
-        elif _narrates(comment, lexed, standalone):
-            found.append(Finding(source.path, comment.line, "narrating-comment", "B", "sekure.narrating-comment",
-                                 "comment restates the code it labels; delete it or say why"))
-    return found
+    return sorted(found, key=lambda f: (f.line, f.rule))
 
 
 def scan_text(text: str, lang: str, path: str = "<text>") -> list[Finding]:

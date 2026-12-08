@@ -20,7 +20,8 @@ def render_text(result: Score, scope: str = "repo", base: str | None = None) -> 
     where = f"diff against {base}" if base else scope
     if not result.files:
         return f"slop: nothing to scan ({where}: no supported files or changed lines)\n"
-    headline = (f"slop grade: {result.grade} (uncalibrated)  weighted density {result.weighted_density:.2f} per KLOC"
+    headline = (f"slop grade: {result.grade} (uncalibrated)  weighted density {result.weighted_density:.2f} per KLOC; "
+                f"{result.tier_a} tier-A findings"
                 if result.grade else "slop grade: not measured (no language's linter ran; see below)")
     lines = [headline, f"scope: {where}; {result.files} files, {result.logical_lines} logical lines"]
     for name, lang in _languages(result).items():
@@ -36,6 +37,10 @@ def render_text(result: Score, scope: str = "repo", base: str | None = None) -> 
         value = f"{stat.count:4d}  tier {stat.tier}" if stat.measured else "   not measured"
         lines.append(f"  {name:<{width}} {value}")
     lines.extend(f"not measured: {tool} ({reason})" for tool, reason in result.not_measured.items())
+    tier_a = [f for f in result.findings if f.tier == "A"]
+    if scope == "diff" and tier_a:  # never hidden by the grade: one swallowed error in a big diff still shows
+        lines.append(f"tier A findings ({len(tier_a)}):")
+        lines.extend(f"  {f.path}:{f.line} {f.signal} {f.rule} {f.message}" for f in tier_a)
     top = hotspots(result, TOP_HOTSPOTS)
     if top:
         lines.append(f"top {len(top)} hotspots:")
@@ -52,6 +57,7 @@ def to_json(result: Score, scope: str = "repo", base: str | None = None) -> str:
         "grade": result.grade,
         "uncalibrated": True,
         "weighted_density": result.weighted_density,
+        "tier_a_count": result.tier_a,
         "scope": scope,
         "base": base,
         "files": result.files,

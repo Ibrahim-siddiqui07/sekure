@@ -15,7 +15,7 @@ def f(path="a.py", line=1, signal="unused-code", tier="A", rule="F401"):
 
 
 def ruff(*findings, error=None):
-    return ToolRun("ruff", ("unused-code", "error-handling"), tuple(findings), error)
+    return ToolRun("ruff", ("unused-code", "swallowed-error"), tuple(findings), error)
 
 
 def comment_run(*findings):
@@ -29,11 +29,11 @@ def test_bands(density, grade):
 
 
 def test_weighted_density_per_kloc():
-    result = score.score([ruff(f(line=1), f(line=2), f(line=3, signal="error-handling", tier="B", rule="X"))],
+    result = score.score([ruff(f(line=1), f(line=2), f(line=3, signal="swallowed-error", tier="B", rule="X"))],
                          logical_lines=1000, files=1)
     assert result.weighted_density == pytest.approx(2.5)
     assert result.grade == "B"
-    assert result.signals["unused-code"].count == 2 and result.signals["error-handling"].weighted == 0.5
+    assert result.signals["unused-code"].count == 2 and result.signals["swallowed-error"].weighted == 0.5
 
 
 def test_floor_keeps_tiny_inputs_from_jumping_to_e():
@@ -43,16 +43,16 @@ def test_floor_keeps_tiny_inputs_from_jumping_to_e():
 
 
 def test_duplicate_rules_on_one_line_count_once():
-    a = f(line=7, signal="error-handling", rule="BLE001")
-    b = f(line=7, signal="error-handling", rule="S110")
-    c = f(line=7, signal="error-handling", tier="B", rule="Z")
+    a = f(line=7, signal="swallowed-error", rule="BLE001")
+    b = f(line=7, signal="swallowed-error", rule="S110")
+    c = f(line=7, signal="swallowed-error", tier="B", rule="Z")
     result = score.score([ruff(c, b, a)], logical_lines=1000, files=1)
-    assert result.signals["error-handling"].count == 1 and result.weighted_density == pytest.approx(1.0)
+    assert result.signals["swallowed-error"].count == 1 and result.weighted_density == pytest.approx(1.0)
 
 
 def test_determinism_regardless_of_input_order():
     findings = [f(path=p, line=n, signal=s, rule=s) for p in ("b.py", "a.py") for n in (3, 1)
-                for s in ("unused-code", "error-handling")]
+                for s in ("unused-code", "swallowed-error")]
     one = score.score([ruff(*findings)], logical_lines=400, files=2)
     shuffled = findings[:]
     random.Random(7).shuffle(shuffled)
@@ -115,7 +115,7 @@ def test_nothing_to_scan_has_no_grade():
 
 def test_report_text_lists_grade_signals_and_top_hotspots():
     findings = [f(path="hot.py", line=n) for n in range(1, 13)] + [f(path="cold.py", line=5, tier="B",
-                                                                       signal="error-handling", rule="X")]
+                                                                       signal="swallowed-error", rule="X")]
     result = score.score([ruff(*findings)], logical_lines=2000, files=2)
     text = report.render_text(result, scope="repo")
     assert "slop grade: C (uncalibrated)" in text
@@ -187,3 +187,33 @@ def test_report_shows_languages_and_timing():
     assert data["languages"]["js"] == {"grade": None, "weighted_density": None, "files": 2, "logical_lines": 500,
                                        "measured": False, "reason": "biome not installed"}
     assert data["graded_lines"] == 1000
+
+
+# --- absolute tier-A count: one swallowed error in a large diff must not hide behind the denominator ---
+
+def test_tier_a_count_sits_next_to_the_density():
+    findings = [f(path="a.py", line=n) for n in range(1, 4)] + [f(path="a.py", line=9, tier="B", rule="X",
+                                                                   signal="broad-catch")]
+    result = score.score([ruff(*findings)], logical_lines=5000, files=1)
+    assert result.tier_a == 3
+    assert "weighted density 0.70 per KLOC; 3 tier-A findings" in report.render_text(result)
+    assert json.loads(report.to_json(result))["tier_a_count"] == 3
+
+
+def test_diff_mode_lists_every_tier_a_finding_even_at_grade_a():
+    findings = [f(path=f"m{i}.py", line=1, tier="B", rule="X", signal="broad-catch") for i in range(12)]
+    findings.append(f(path="z.py", line=40, signal="swallowed-error", rule="sekure.swallowed-error"))
+    result = score.score([ruff(*findings)], logical_lines=20_000, files=13)
+    assert result.grade == "A"
+    text = report.render_text(result, scope="diff", base="HEAD")
+    assert "tier A findings (1):" in text and "  z.py:40 swallowed-error" in text
+    assert "tier A findings" not in report.render_text(result, scope="repo")
+
+
+def test_tier_a_count_covers_only_graded_languages():
+    from sekure.slop.score import Lang
+    langs = {"python": Lang(1000, 1, True), "js": Lang(1000, 1, False, "biome not installed")}
+    found = [f(path="a.py", line=1), f(path="b.ts", line=1), f(path="b.ts", line=2)]
+    result = score.score([ruff(*found)], 2000, 2, langs, lambda p: "python" if p.endswith(".py") else "js")
+    assert result.tier_a == 1
+    assert "1 tier-A findings" in report.render_text(result)

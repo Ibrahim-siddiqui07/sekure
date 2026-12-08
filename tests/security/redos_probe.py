@@ -14,7 +14,8 @@ if __name__ == "__main__":
     sys.path.insert(0, sys.argv[1])
 
 from sekure.slop import comments as slop_comments, dupes as slop_dupes  # noqa: E402 - imported after the sys.path insert above
-from sekure.slop.files import Source  # noqa: E402 - imported after the sys.path insert above
+from sekure.slop import handlers as slop_handlers  # noqa: E402 - imported after the sys.path insert above
+from sekure.slop.files import Source, lex as slop_lex  # noqa: E402 - imported after the sys.path insert above
 from sekure.security import ask_rules, bash_rules, engine, pkg_parse, pkg_registry, secret_rules, shellparse, warn_rules  # noqa: E402,E501 - imported after the sys.path insert above
 
 
@@ -47,9 +48,11 @@ def _created(body: bytes) -> None:
 
 
 # The slop comment scanner is a CLI, not a hook: it gets its own limit and a scaling check (test_redos.py).
-SLOP_DETECTORS = ("slop.comments.python", "slop.comments.js", "slop.dupes")
+SLOP_DETECTORS = ("slop.comments.python", "slop.comments.js", "slop.dupes", "slop.handlers.python",
+                  "slop.handlers.js")
 SLOP_UNITS = ["a ", "`", "/*", "(", "'", "${", "a/**/", "x // y\n", "# x\n", "i += 1  # increment i\n",
-              "# ... rest of the code ", "\n", "a\n", "x = 1\n", ";"]
+              "# ... rest of the code ", "\n", "a\n", "x = 1\n", ";", "catch ", "catch(", "catch{", "} catch (e) { ",
+              "try:\n    x\nexcept Exception:\n    pass\n", "catch (e) { console.log(", "console.log(x);"]
 
 
 def adversarial(unit: str, size: int = SIZE) -> str:
@@ -82,6 +85,8 @@ DETECTORS = {
     "engine.write": lambda s: engine.evaluate_pre("Write", {"file_path": "a.py", "content": s}, Path("/nonexistent")),
     "slop.comments.python": lambda s: slop_comments.scan_text(s, "python"),
     "slop.comments.js": lambda s: slop_comments.scan_text(s, "js"),
+    "slop.handlers.python": slop_handlers.python_handlers,
+    "slop.handlers.js": lambda s: slop_handlers.js_swallowing(slop_lex(s, "js")),
     "slop.dupes": lambda s: slop_dupes.find([Source("a.py", "python", s), Source("b.ts", "js", s.replace(";", "\n"))]),
     "engine.bash": lambda s: engine.evaluate_pre("Bash", {"command": s}, Path("/nonexistent"), deadline_s=10),
 }

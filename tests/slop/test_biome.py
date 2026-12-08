@@ -14,7 +14,7 @@ def fake_biome(tmp_path, monkeypatch, output=None, exit_code=1):
 
 
 def test_rule_table():
-    assert runners.biome_signal("lint/complexity/noUselessCatch") == ("error-handling", "A")
+    assert runners.biome_signal("lint/complexity/noUselessCatch") == ("useless-catch", "B")
     assert runners.biome_signal("lint/suspicious/noConsole") == ("debug-output", "A")
     assert runners.biome_signal("lint/suspicious/noShadow") == ("shadowing", "B")
     assert runners.biome_signal("lint/complexity/noExcessiveCognitiveComplexity") == ("complexity", "B")
@@ -99,8 +99,8 @@ def test_scan_runs_biome_for_js_and_ts(tmp_path, monkeypatch):
     fake_biome(tmp_path, monkeypatch, rdjson((src.resolve(), 1, "noEmptyBlockStatements"),
                                              (src.resolve(), 2, "noEmptyBlockStatements")))
     result = scan.scan(root, [])
-    assert [(f.path, f.line, f.signal) for f in result.findings] == [("web/a.ts", 1, "error-handling")]
-    assert result.measured == ["biome", "comments", "duplication"]
+    assert [(f.path, f.line, f.signal) for f in result.findings] == [("web/a.ts", 1, "swallowed-error")]
+    assert result.measured == ["biome", "comments", "duplication", "handlers"]
 
 
 SAMPLE_TS = """import { readFile } from "node:fs";

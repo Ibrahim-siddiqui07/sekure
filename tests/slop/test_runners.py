@@ -12,6 +12,9 @@ def test_rule_table_maps_every_selected_rule():
     assert runners.ruff_signal("F401") == ("unused-code", "A")
     assert runners.ruff_signal("ARG002") == ("unused-argument", "B")
     assert runners.ruff_signal("C901") == ("complexity", "B")
+    assert runners.ruff_signal("S112") == ("swallowed-error", "A")
+    assert runners.ruff_signal("BLE001") == ("broad-catch", "B")
+    assert runners.ruff_signal("TRY203") == ("useless-catch", "B")
     assert runners.ruff_signal("SIM105") is None  # dropped: style rewrite, double-counts S110
     assert runners.ruff_signal("E501") is None
     for rule in runners.RUFF_SELECT:
@@ -121,6 +124,18 @@ def g(items=[]):
         return 1
     except:
         return 2
+
+
+def h(items):
+    for i in items:
+        try:
+            g(i)
+        except Exception:
+            continue
+    try:
+        g(1)
+    except ValueError:
+        raise
 '''
 
 
@@ -133,7 +148,7 @@ def test_real_ruff_integration(tmp_path):
     assert run.measured, run.error
     got = sorted((f.line, f.rule) for f in run.findings)
     assert got == [(1, "F401"), (4, "ARG001"), (6, "F841"), (7, "BLE001"), (7, "S110"), (9, "T201"),
-                   (12, "ARG001"), (12, "B006"), (15, "E722")]
+                   (12, "ARG001"), (12, "B006"), (15, "E722"), (23, "BLE001"), (23, "S112"), (27, "TRY203")]
     assert not (root / ".ruff_cache").exists()
 
 

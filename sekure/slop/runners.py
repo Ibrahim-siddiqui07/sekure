@@ -19,11 +19,14 @@ MAX_CHUNK_BYTES = 100_000  # far under ARG_MAX on macOS (1 MiB) and Linux
 MAX_COMPLEXITY = 15  # cyclomatic (C901); ruff has no cognitive-complexity rule
 
 # rule (or rule prefix) -> (signal, tier). SIM105 is left out: it suggests a rewrite, fires on narrow intentional
-# `except KeyError: pass`, and double-counts S110 on broad handlers.
+# `except KeyError: pass`, and double-counts S110 on broad handlers. BLE001/E722 are dropped where the handler
+# swallows (sekure.slop.handlers reports that as swallowed-error), so one handler is never counted twice.
 RUFF_RULES: dict[str, tuple[str, str]] = {
-    "BLE001": ("error-handling", "A"),
-    "S110": ("error-handling", "A"),
-    "E722": ("error-handling", "A"),
+    "S110": ("swallowed-error", "A"),
+    "S112": ("swallowed-error", "A"),
+    "BLE001": ("broad-catch", "B"),
+    "E722": ("broad-catch", "B"),
+    "TRY203": ("useless-catch", "B"),
     "F401": ("unused-code", "A"),
     "F841": ("unused-code", "A"),
     "ARG": ("unused-argument", "B"),
@@ -41,8 +44,8 @@ RUFF_SIGNALS = tuple(sorted({signal for signal, _ in RUFF_RULES.values()}))
 
 # Biome rule name -> (signal, tier). Enabled by Sekure's own config (biome.json next to this file).
 BIOME_RULES: dict[str, tuple[str, str]] = {
-    "noUselessCatch": ("error-handling", "A"),
-    "noEmptyBlockStatements": ("error-handling", "A"),  # kept only for an empty catch (see keep)
+    "noUselessCatch": ("useless-catch", "B"),
+    "noEmptyBlockStatements": ("swallowed-error", "A"),  # kept only for an empty catch (see keep)
     "noUnusedVariables": ("unused-code", "A"),
     "noUnusedImports": ("unused-code", "A"),
     "noUnusedFunctionParameters": ("unused-argument", "B"),

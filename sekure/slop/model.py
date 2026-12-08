@@ -6,11 +6,12 @@ from dataclasses import dataclass
 TIER_WEIGHTS = {"A": 1.0, "B": 0.5}
 # Every signal and its tier. A: high precision. B: judgment, or an unvalidated heuristic.
 SIGNAL_TIERS = {
-    "error-handling": "A", "unused-code": "A", "undefined-name": "A", "stub": "A", "debug-output": "A",
+    "swallowed-error": "A", "unused-code": "A", "undefined-name": "A", "stub": "A", "debug-output": "A",
     "chat-residue": "A",
     "unused-argument": "B", "commented-out-code": "B", "footgun": "B", "too-many-params": "B", "complexity": "B",
     "narrating-comment": "B", "type-escape": "B", "shadowing": "B",
     "unexplained-suppression": "A", "duplicated-block": "B", "todo-marker": "B",
+    "broad-catch": "B", "useless-catch": "B",
 }
 # Signals that weigh less than their tier: a marker is a note, not a defect.
 SIGNAL_WEIGHTS = {"todo-marker": 0.25}

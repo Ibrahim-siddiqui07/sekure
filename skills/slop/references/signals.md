@@ -4,7 +4,9 @@
 
 | Signal | Tier | Python (ruff `--isolated`) | TS/JS (Biome, Sekure's config) | Notes |
 |---|---|---|---|---|
-| error-handling | A | `BLE001`, `S110`, `E722` | `noUselessCatch`, empty `catch` | Broad or swallowed exceptions. Several rules on one line count once. |
+| swallowed-error | A | broad handler whose body only passes, continues, or returns nothing/a constant (`ast`, `S110`, `S112`) | empty `catch`, or one that only calls `console.*`, with no comment saying why | A narrow `except KeyError: pass` is not reported. |
+| broad-catch | B | `BLE001`, `E722` on a handler that does real work (logging counts) | | Dropped where the handler swallows (counted once, as swallowed-error). |
+| useless-catch | B | `TRY203` | `noUselessCatch` | Catch that only re-raises. |
 | unused-code | A | `F401`, `F841` | `noUnusedVariables`, `noUnusedImports` | |
 | undefined-name | A | `F821` | | Often a hallucinated name. |
 | stub | A | `PIE790` | | Placeholder `pass` or `...`. |
@@ -17,10 +19,10 @@
 | type-escape | B | | `noExplicitAny` | |
 | shadowing | B | | `noShadow`, `noShadowRestrictedNames` | |
 | too-many-params | B | `PLR0913` | | More than 5 parameters. |
-| complexity | B | `C901` above 15 (cyclomatic) | `noExcessiveCognitiveComplexity` above 15 | ruff has no cognitive rule. |
+| complexity | B | `C901` above 15 (cyclomatic) | `noExcessiveCognitiveComplexity` above 15 | Different metrics: Python and TS/JS grades are not directly comparable. |
 | duplicated-block | B | 8-line windows (stdlib) | same | One finding per duplicated block. Test files left out. Not measured past 300,000 lines. |
 | todo-marker | B (weight 0.25) | `TODO`, `FIXME`, `HACK`, `XXX` in a comment | same | |
-| narrating-comment | B | comment scanner | comment scanner | A one-line comment whose words all restate the code it labels. Unvalidated heuristic. |
+| narrating-comment | B | comment scanner | comment scanner | Restates the code it labels, or step narration ("Step 1:", "Now we…", "Initialize the…"). Counted only in files with at least 3. |
 
 ## Scope
 

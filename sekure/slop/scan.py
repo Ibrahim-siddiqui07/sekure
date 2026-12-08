@@ -2,13 +2,14 @@
 findings, then score them (`scan`) or compare each changed file with its base version (`ratchet`)."""
 from __future__ import annotations
 
+import re
 import tempfile
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
-from . import diff, dupes, files, runners
+from . import diff, dupes, files, handlers, runners
 from .comments import scan as scan_comments
 from .files import Lexed, Source
 from .model import Finding, ToolRun
@@ -16,6 +17,10 @@ from .score import Lang, Score, dedupe, score
 
 COMMENT_SIGNALS = ("chat-residue", "narrating-comment", "unexplained-suppression", "todo-marker")
 DUPLICATION_SIGNALS = ("duplicated-block",)
+HANDLER_SIGNALS = ("swallowed-error",)
+BROAD_RULES = frozenset({"BLE001", "E722"})  # dropped on a handler that swallows: reported once, as swallowed-error
+HANDLER_NOQA = frozenset({"BLE001", "E722", "S110", "S112"})
+_NOQA = re.compile(r"(?:^|#)\s*noqa\b(?::\s*(?P<codes>[A-Z]+[0-9]+(?:\s*,\s*[A-Z]+[0-9]+)*))?", re.IGNORECASE)
 Scope = Callable[[str, int], bool]
 STRUCTURAL = {"python": "ruff", "js": "biome"}  # the linter that must run for a language to be graded
 
@@ -44,6 +49,36 @@ def _duplication(corpus: dict[str, Source], lexed: dict[str, Lexed], sources: di
     return ToolRun("duplication", DUPLICATION_SIGNALS, tuple(found))
 
 
+def _noqa(lexed: Lexed, line: int) -> bool:
+    """The line's comment silences one of the exception rules (or everything, with a bare `noqa`)."""
+    for comment in lexed.comments:
+        found = _NOQA.search(comment.text[:300]) if comment.line == line else None
+        if found and (found.group("codes") is None
+                      or HANDLER_NOQA & {c.strip().upper() for c in found.group("codes").split(",")}):
+            return True
+    return False
+
+
+def _handlers(sources: dict[str, Source], lexed: dict[str, Lexed]) -> tuple[ToolRun, dict[str, set[int]]]:
+    """Swallowed errors (tier A), and the Python handler lines where a broad-catch finding would double-count."""
+    found: list[Finding] = []
+    swallowing: dict[str, set[int]] = {}
+    for path, src in sources.items():
+        if src.lang == "python":
+            for handler in handlers.python_handlers(src.text):
+                if handler.broad and handler.swallows:
+                    swallowing.setdefault(path, set()).add(handler.line)
+                    if not _noqa(lexed[path], handler.line):
+                        found.append(Finding(path, handler.line, "swallowed-error", "A", "sekure.swallowed-error",
+                                             "broad handler swallows the error: it only passes, continues or "
+                                             "returns nothing"))
+        else:
+            found.extend(Finding(path, line, "swallowed-error", "A", "sekure.swallowed-error",
+                                 "catch swallows the error: empty, or it only calls console.*")
+                         for line in handlers.js_swallowing(lexed[path]))
+    return ToolRun("handlers", HANDLER_SIGNALS, tuple(found)), swallowing
+
+
 def _runs(root: Path, sources: dict[str, Source], corpus: dict[str, Source],
           in_scope: Scope = _everywhere) -> tuple[list[ToolRun], dict[str, Lexed]]:
     """Every tool's findings on `sources` that are in scope and not a known false positive. `corpus` (a superset of
@@ -56,10 +91,13 @@ def _runs(root: Path, sources: dict[str, Source], corpus: dict[str, Source],
             if f.path in sources and in_scope(f.path, f.line) and runners.keep(f, sources[f.path].text)))
 
     comment_findings = [f for path, src in sources.items() for f in scan_comments(src, lexed[path])]
-    runs = [kept(ToolRun("comments", COMMENT_SIGNALS, tuple(comment_findings)))]
+    handler_run, swallowing = _handlers(sources, lexed)
+    runs = [kept(ToolRun("comments", COMMENT_SIGNALS, tuple(comment_findings))), kept(handler_run)]
     python = [path for path, src in sources.items() if src.lang == "python"]
     if python:
-        runs.append(kept(runners.run_ruff(root, python)))
+        ruff = kept(runners.run_ruff(root, python))
+        runs.append(replace(ruff, findings=tuple(
+            f for f in ruff.findings if not (f.rule in BROAD_RULES and f.line in swallowing.get(f.path, ())))))
     scripts = [path for path, src in sources.items() if src.lang == "js"]
     if scripts:
         runs.append(kept(runners.run_biome(root, scripts)))

@@ -4,6 +4,11 @@ import pytest
 from sekure.slop import comments
 
 
+def candidates(text, lang):
+    from sekure.slop.files import lex
+    return comments.narrating_lines(lex(text, lang))
+
+
 def signals(text, lang):
     return [(f.line, f.signal, f.tier) for f in comments.scan_text(text, lang)]
 
@@ -59,8 +64,8 @@ NARRATING = [
 
 
 @pytest.mark.parametrize("lang,text,line", NARRATING)
-def test_narrating_comment_is_tier_b(lang, text, line):
-    assert signals(text, lang) == [(line, "narrating-comment", "B")]
+def test_narrating_comment_is_a_candidate(lang, text, line):
+    assert candidates(text, lang) == [line]
 
 
 NOT_NARRATING = [
@@ -83,15 +88,54 @@ NOT_NARRATING = [
 
 @pytest.mark.parametrize("lang,text", NOT_NARRATING)
 def test_not_narrating(lang, text):
-    assert "narrating-comment" not in {signal for _, signal, _ in signals(text, lang)}
+    assert candidates(text, lang) == []
 
 
 def test_findings_carry_path_and_message():
     from sekure.slop.files import Source, lex
-    src = Source("a.py", "python", "i = 0\n# increment i\ni += 1\n# ... rest of the code unchanged\n")
+    src = Source("a.py", "python", THREE + "# ... rest of the code unchanged\n")
     found = comments.scan(src, lex(src.text, src.lang))
-    assert [(f.path, f.rule) for f in found] == [("a.py", "sekure.narrating-comment"), ("a.py", "sekure.chat-residue")]
-    assert all(f.message for f in found)
+    assert [(f.line, f.rule) for f in found] == [(2, "sekure.narrating-comment"), (4, "sekure.narrating-comment"),
+                                                 (6, "sekure.narrating-comment"), (8, "sekure.chat-residue")]
+    assert all(f.path == "a.py" and f.message for f in found)
+
+
+# --- the per-file threshold and step narration (research: MDPI Narrative Comment rule, >= 3 per file) ---
+
+THREE = "i = 0\n# increment i\ni += 1\n# Step 2: return the total\ntotal = i\n# Initialize the cache\ncache = {}\n"
+
+
+def test_fewer_than_three_narrating_comments_in_a_file_are_not_counted():
+    two = "i = 0\n# increment i\ni += 1\n# Initialize the cache\ncache = {}\n"
+    assert candidates(two, "python") == [2, 4]
+    assert signals(two, "python") == []
+    assert signals(THREE, "python") == [(2, "narrating-comment", "B"), (4, "narrating-comment", "B"),
+                                        (6, "narrating-comment", "B")]
+
+
+@pytest.mark.parametrize("lang,text", [
+    ("python", "x = 1\n# Step 1: load the config\nload()\n"),
+    ("python", "x = 1\n# First, we open the file\nopen_it()\n"),
+    ("python", "x = 1\n# Now we loop over the rows\nrun()\n"),
+    ("python", "x = 1\n# Here we build the index\nrun()\n"),
+    ("js", "x();\n// This function returns the user\nfunction getUser() {}\n"),
+    ("python", "x = 1\n# Calculate the result\nrun()\n"),
+    ("js", "x();\n// Create a new session\nrun();\n"),
+    ("python", "x = 1\n# Return the result\nreturn_it()\n"),
+])
+def test_step_narration_patterns(lang, text):
+    assert candidates(text, lang) == [2]
+
+
+@pytest.mark.parametrize("lang,text", [
+    ("python", "x = 1\n# Step 1 must run before the lock is taken\nload()\n"),
+    ("python", "x = 1\n# Now we can drop the lock because nobody else reads it\nrun()\n"),
+    ("python", "x = 1\n# Return early: the cache is cold\nrun()\n"),
+    ("python", "x = 1\n# Create a new session only on retry\nrun()\n"),
+    ("python", 's = "# Step 1: load the config"\n'),
+])
+def test_not_step_narration(lang, text):
+    assert candidates(text, lang) == []
 
 
 def test_very_long_comment_is_bounded():
