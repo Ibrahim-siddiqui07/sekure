@@ -15,6 +15,7 @@ from pathlib import Path
 from .. import fsutil
 from . import capture as cap
 from . import fonts as fontlib
+from .browser import UiError
 
 MAX_CONFIG_BYTES = 1024 * 1024
 CSS_CANDIDATES = ("app/globals.css", "src/app/globals.css", "src/index.css", "src/styles/globals.css",
@@ -28,7 +29,7 @@ TOKEN_ALIASES = (("colors", "--color-", "--color-c"), ("text", "--text-", "--tex
 _VERSION = re.compile(r"\d+")
 
 
-class PortError(RuntimeError):
+class PortError(UiError):
     """The project is not a stack the port understands, or its files cannot be used."""
 
 

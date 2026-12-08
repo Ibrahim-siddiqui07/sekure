@@ -1,0 +1,228 @@
+"""One round of the port gate: render the master and the served port at each width, then compare them.
+
+- Pixels: `agent-browser diff screenshot` of the port's root against the master's, at most PIXEL_LIMIT_PCT differing.
+- Where: the diff image's red pixels counted inside each data-ref box (in a local canvas page, no Pillow).
+- Boxes: every data-ref of the master must exist in the port within BOX_PX on x, y, width and height.
+- Precision: the Part A thickness and style checks with the master as the reference.
+- Gates: overflow and contrast from the port's capture. The static gates read HTML and CSS files and do not apply to
+  components (TSX), so they are listed under "not_run".
+"""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+from . import capture as cap
+from . import check as master_check
+from . import gates, precision, similarity
+from .browser import Session
+from .port import ROUTE, PortError, Server, detect
+
+PIXEL_LIMIT_PCT = 1.0
+BOX_PX = 1.0
+ROUND_LIMIT = 5
+MAX_FINDINGS_SHOWN = 10
+HOT_REGIONS = 5
+NOT_RUN = ["static gates (landmarks, alt text, labels, token discipline, :focus-visible, reduced motion, parse) "
+           "read the master's HTML and CSS files; they were run on the master, not on the port's components"]
+
+REDPX_JS = r"""/* __SEKURE_REDPX__ __COUNT__ */ (async () => {
+  const a = __ARGS__;
+  const img = document.getElementById('diff');
+  await img.decode();
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(img, 0, 0);
+  const s = img.naturalWidth / a.rootW;
+  return a.boxes.map(([x, y, w, h]) => {
+    const x0 = Math.max(0, Math.round(x * s)), y0 = Math.max(0, Math.round(y * s));
+    const x1 = Math.min(c.width, Math.round((x + w) * s)), y1 = Math.min(c.height, Math.round((y + h) * s));
+    if (x1 <= x0 || y1 <= y0) return 0;
+    const d = g.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+    let red = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i] >= 200 && d[i + 1] <= 80 && d[i + 2] <= 80) red++;
+    return Math.round(red / ((x1 - x0) * (y1 - y0)) * 10000) / 100;
+  });
+})()"""
+
+
+def _round_dir(run_id: str) -> tuple[int, Path]:
+    rounds = cap.run_dir(run_id) / "port-rounds"
+    rounds.mkdir(parents=True, exist_ok=True)
+    number = max((int(p.name) for p in rounds.iterdir() if p.name.isdigit()), default=0) + 1
+    directory = rounds / f"{number:02d}"
+    directory.mkdir()
+    return number, directory
+
+
+def _reword(name: str, text: str) -> str:
+    """Precision messages say master vs reference; here the master is the reference and the port is compared."""
+    if not text.startswith(name):
+        return text
+    rest = text[len(name):].replace("master", "\0").replace("reference", "master").replace("\0", "port")
+    return name + rest
+
+
+def _pairs(master: dict, port: dict) -> tuple[list[tuple[str, int, int]], list[str]]:
+    m_refs, p_refs = master.get("refs", {}), port.get("refs", {})
+    found, missing = [], []
+    for ident, m_index in sorted(m_refs.items(), key=lambda item: item[1]):
+        if ident in p_refs:
+            found.append((ident, m_index, p_refs[ident]))
+        else:
+            missing.append(ident)
+    return found, missing
+
+
+def _boxes(ident: str, m: dict, p: dict) -> list[str]:
+    out = []
+    for key, label in (("x", "x"), ("y", "y"), ("w", "width"), ("h", "height")):
+        delta = p[key] - m[key]
+        if abs(delta) > BOX_PX:
+            out.append(f"{ident}: {label} off by {abs(delta):g}px (limit {BOX_PX:g}px)")
+    return out
+
+
+def compare_width(master: dict, port: dict) -> dict:
+    """Boxes, precision and missing refs for one width (pixels are added by the caller)."""
+    findings: list[str] = []
+    notes: list[str] = []
+    found, missing = _pairs(master, port)
+    findings += [f"{ident}: data-ref missing in the port" for ident in missing]
+    for ident, mi, pi in found:
+        m, p = master["els"][mi], port["els"][pi]
+        if m["v"] and not p["v"]:
+            findings.append(f"{ident}: hidden in the port")
+            continue
+        findings += _boxes(ident, m, p)
+        _, type_findings, type_notes, _ = precision.thickness(ident, master, mi, port, pi)
+        _, style_findings, _ = precision.style(ident, master, mi, port, pi)
+        findings += [_reword(ident, f) for f in type_findings + style_findings]
+        for note in type_notes:
+            note = _reword(ident.split(" ")[0], note)
+            # in the port a missing web font means the repo-local font did not load: that is a failure
+            (findings if "no web font matched in the port" in note else notes).append(note)
+    return {"findings": findings, "notes": notes, "pairs": [ident for ident, _, _ in found]}
+
+
+def region_diff(session: Session, out_dir: Path, width: str, diff_image: Path, master: dict,
+                idents: list[str]) -> dict[str, float]:
+    refs = master.get("refs", {})
+    boxes = [[master["els"][refs[i]][k] for k in ("x", "y", "w", "h")] for i in idents]
+    if not boxes:
+        return {}
+    page = out_dir / f"port-redpx-{width}.html"
+    page.write_text(f'<!doctype html><html><body><img id="diff" alt="" src="{similarity._data_uri(diff_image)}">'
+                    "</body></html>", encoding="utf-8")
+    session.open(page.resolve().as_uri())
+    script = REDPX_JS.replace("__COUNT__", str(len(boxes))).replace(
+        "__ARGS__", json.dumps({"boxes": boxes, "rootW": master["root"]["w"]}))
+    raw = session.eval(script, timeout=120)
+    values = raw if isinstance(raw, list) and len(raw) == len(boxes) else [None] * len(boxes)
+    return {ident: (float(v) if isinstance(v, (int, float)) and 0 <= v <= 100 else 0.0)
+            for ident, v in zip(idents, values)}
+
+
+def _dims(mismatch: dict) -> str:
+    try:
+        a, e = mismatch["actual"], mismatch["expected"]
+        return f"port is {a['width']:g}x{a['height']:g}px, master {e['width']:g}x{e['height']:g}px; no pixel diff"
+    except (KeyError, TypeError):
+        return "port and master screenshots differ in size; no pixel diff"
+
+
+def check(project: Path, run_id: str, master: Path, route: str, build: bool = True,
+          session_factory=Session, server_factory=None) -> dict:
+    if not ROUTE.fullmatch(route or ""):
+        raise PortError(f"route must be a plain path like /sekure-preview, not {route!r}")
+    started = time.monotonic()
+    stack = detect(project)
+    reference = cap.load_capture(run_id)
+    widths = sorted((int(w) for w in reference["widths"]), reverse=True)
+    number, directory = _round_dir(run_id)
+    serve = server_factory or Server
+    results: dict[str, dict] = {}
+    with session_factory() as session:
+        master_caps = master_check.capture_master(session, master, widths, directory)
+        with serve(stack, project, directory / "server.log", build=build) as url:
+            session.open(url + route)
+            session.reduced_motion()
+            port_caps, diffs = {}, {}
+            for width in widths:
+                key = str(width)
+                port_caps[key] = cap.capture_width(session, width, master_check.MASTER_ROOT, directory,
+                                                   with_refs=True, samples=1, prefix="port-")
+                diffs[key] = session.diff(Path(master_caps[key]["shot"]), directory / f"port-diff-{key}.png",
+                                          selector=master_check.MASTER_ROOT)
+        for width in widths:
+            key = str(width)
+            result = compare_width(master_caps[key], port_caps[key])
+            diff = diffs[key]
+            pct = float(diff.get("mismatchPercentage") or 0.0)
+            image = directory / f"port-diff-{key}.png"
+            regions: dict[str, float] = {}
+            if diff.get("dimensionMismatch"):
+                pct = 100.0
+                result["findings"].insert(0, _dims(diff["dimensionMismatch"]))
+                image = None
+            else:
+                if pct > PIXEL_LIMIT_PCT:
+                    result["findings"].insert(0, f"pixels differ from the master: {pct:.2f}% (limit "
+                                                 f"{PIXEL_LIMIT_PCT:g}%)")
+                if image.is_file():
+                    regions = region_diff(session, directory, key, image, master_caps[key], result["pairs"])
+            hot = sorted(((v, i) for i, v in regions.items() if i != "root" and v > 0), key=lambda x: (-x[0], x[1]))
+            if hot:
+                result["notes"].insert(0, "most different regions: "
+                                       + ", ".join(f"{i} {v:.1f}%" for v, i in hot[:HOT_REGIONS]))
+            result.update(diff_pct=round(pct, 2), diff_image=str(image) if image else None, regions=regions,
+                          passed=not result["findings"])
+            results[key] = result
+    port_gates = gates.capture_gates("port", port_caps)
+    failing = {}
+    for key, result in results.items():
+        named = {f.split(":", 1)[0].split(" ", 1)[0] for f in result["findings"]}
+        named |= {i for i, v in result["regions"].items() if v > PIXEL_LIMIT_PCT}
+        order = list(master_caps[key].get("refs", {}))
+        failing[key] = [i for i in sorted(order, key=lambda i: master_caps[key]["refs"][i])
+                        if i in named and i != "root"]
+    report = {
+        "round": number, "limit": ROUND_LIMIT, "run": run_id, "project": str(project.resolve()),
+        "stack": stack.describe(), "route": route, "master": str(master.resolve()),
+        "limits": {"pixel_pct": PIXEL_LIMIT_PCT, "box_px": BOX_PX, "thickness": precision.THICKNESS_LIMIT,
+                   "advance": precision.ADVANCE_LIMIT, "delta_e": precision.COLOR_DELTA_E},
+        "widths": results, "failing_regions": failing, "gates": [g.to_dict() for g in port_gates],
+        "not_run": NOT_RUN,
+        "passed": all(r["passed"] for r in results.values()) and all(g.passed for g in port_gates),
+        "seconds": round(time.monotonic() - started, 1),
+    }
+    cap.write_json(directory / "port-capture.json", {"version": cap.SCHEMA_VERSION, "widths": port_caps})
+    cap.write_json(directory / "master-capture.json", {"version": cap.SCHEMA_VERSION, "widths": master_caps})
+    (directory / "report.json").write_text(json.dumps(report, indent=1, sort_keys=True), encoding="utf-8")
+    return report
+
+
+def render(report: dict) -> str:
+    verdict = "PASS" if report["passed"] else "FAIL"
+    lines = [f"sekure ui port-check: round {report['round']}/{report['limit']}, run {report['run']}: {verdict} "
+             f"({report['seconds']}s)", f"stack: {report['stack']}; route {report['route']}"]
+    if report["round"] >= report["limit"]:
+        lines.append("round limit reached: stop refining and report what is left.")
+    lines.append("gates: " + " | ".join(g["name"] + (" ok" if g["passed"] else f" FAIL ({len(g['findings'])})")
+                                        for g in report["gates"]))
+    lines.extend(f"  not run: {n}" for n in report["not_run"])
+    for width, result in report["widths"].items():
+        lines.append(f"  {width}px: diff {result['diff_pct']:.2f}% (limit {report['limits']['pixel_pct']:g}%) "
+                     f"{'ok' if result['passed'] else 'FAIL'}; failing regions: "
+                     f"{', '.join(report['failing_regions'].get(width, [])) or 'none'}")
+        for finding in result["findings"][:MAX_FINDINGS_SHOWN]:
+            lines.append(f"    {finding}")
+        if len(result["findings"]) > MAX_FINDINGS_SHOWN:
+            lines.append(f"    +{len(result['findings']) - MAX_FINDINGS_SHOWN} more in report.json")
+        lines.extend(f"    note: {n}" for n in result["notes"][:3])
+    lines.append("diff images (red = differs from the master):")
+    for width, result in report["widths"].items():
+        lines.append(f"  {width}px: {result['diff_image'] or 'none (sizes differ)'}")
+    return "\n".join(lines)

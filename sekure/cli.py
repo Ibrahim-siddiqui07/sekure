@@ -284,6 +284,30 @@ def cmd_ui_check(args: argparse.Namespace) -> int:
     return 0 if report["passed"] else 1
 
 
+@_ui
+def cmd_ui_port(args: argparse.Namespace) -> int:
+    from .ui import port as uip
+
+    project = Path(args.project)
+    stack = uip.detect(project)
+    print(f"stack: {stack.describe()}")
+    for path in uip.emit(stack, args.run, project):
+        print(f"wrote {path.relative_to(project.resolve()) if path.is_absolute() else path}")
+    print(f"next: write the components, a preview route that renders the master's section, then "
+          f"sekure ui port-check {args.project} --run {args.run} --master <master.html> --route <route>")
+    return 0
+
+
+@_ui
+def cmd_ui_port_check(args: argparse.Namespace) -> int:
+    from .ui import browser as uib, portcheck as upc
+
+    uib.require_tool()
+    report = upc.check(Path(args.project), args.run, Path(args.master), args.route, build=not args.no_build)
+    print(json.dumps(report, indent=1, sort_keys=True) if args.json else upc.render(report))
+    return 0 if report["passed"] else 1
+
+
 def _add_ui(sub: argparse._SubParsersAction) -> None:
     ui_p = sub.add_parser("ui", help="UI pipeline: match a reference section in plain HTML/CSS")
     actions = ui_p.add_subparsers(dest="ui_cmd", required=True)
@@ -307,6 +331,18 @@ def _add_ui(sub: argparse._SubParsersAction) -> None:
     check_p.add_argument("--manifest", help="default: manifest.json next to the master")
     check_p.add_argument("--json", action="store_true")
     check_p.set_defaults(fn=cmd_ui_check)
+    port_p = actions.add_parser("port", help="detect the project's stack and write the run's tokens and fonts into it")
+    port_p.add_argument("project")
+    port_p.add_argument("--run", required=True)
+    port_p.set_defaults(fn=cmd_ui_port)
+    pc_p = actions.add_parser("port-check", help="one port round: build, serve, and diff the port against the master")
+    pc_p.add_argument("project")
+    pc_p.add_argument("--run", required=True)
+    pc_p.add_argument("--master", required=True, help="the master's HTML file")
+    pc_p.add_argument("--route", default="/sekure-preview", help="path of the preview route (default /sekure-preview)")
+    pc_p.add_argument("--no-build", action="store_true", help="serve the existing build")
+    pc_p.add_argument("--json", action="store_true")
+    pc_p.set_defaults(fn=cmd_ui_port_check)
 
 
 def _add_migrate(sub: argparse._SubParsersAction) -> None:

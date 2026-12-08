@@ -48,6 +48,8 @@ if env.get("FAKE_AB_GARBAGE_CMD") == cmd:
     sys.exit(0)
 data = {"lifecycle": {}}
 positional = [a for a in rest if a != "--" and not a.startswith("--")]
+if cmd == "open":
+    state["url"] = positional[1] if len(positional) > 1 else ""
 if cmd == "set" and rest[1] == "viewport":
     state["width"] = int(rest[2])
 elif cmd == "eval":
@@ -55,9 +57,14 @@ elif cmd == "eval":
     if "__SEKURE_CAPTURE__" in script:
         table = json.load(open(env["FAKE_AB_CAPTURES"]))
         key = "master" if '"withRefs": true' in script else "ref"
+        if key == "master" and "port" in table and state.get("url", "").startswith("http"):
+            key = "port"
         result = table[key].get(str(state["width"]), table[key].get("*"))
     elif "__SEKURE_ROOTS__" in script:
         result = json.load(open(env["FAKE_AB_ROOTS"]))
+    elif "__SEKURE_REDPX__" in script:
+        count = int(script.split("__SEKURE_REDPX__ ", 1)[1].split(" ", 1)[0])
+        result = [float(env.get("FAKE_AB_REDPX", "0"))] * count
     elif "__SEKURE_SSIM__" in script:
         count = int(script.split("__SEKURE_SSIM__ ", 1)[1].split(" ", 1)[0])
         result = [float(env.get("FAKE_AB_SSIM", "0.97"))] * count
@@ -71,9 +78,14 @@ elif cmd == "screenshot":
     data["path"] = positional[-1]
 elif cmd == "diff":
     out = rest[rest.index("--output") + 1]
-    png(out)
-    data.update({"diffPath": out, "mismatchPercentage": float(env.get("FAKE_AB_MISMATCH", "0")),
-                 "differentPixels": 0, "totalPixels": 100, "match": True})
+    if env.get("FAKE_AB_DIM"):
+        data.update({"dimensionMismatch": {"actual": {"width": 1440, "height": 700},
+                                           "expected": {"width": 1440, "height": 520}},
+                     "mismatchPercentage": 100.0, "differentPixels": 100, "totalPixels": 100, "match": False})
+    else:
+        png(out)
+        data.update({"diffPath": out, "mismatchPercentage": float(env.get("FAKE_AB_MISMATCH", "0")),
+                     "differentPixels": 0, "totalPixels": 100, "match": True})
 with open(state_path, "w") as fh:
     json.dump(state, fh)
 sys.stderr.write("warning: chrome is one patch behind\n")
@@ -100,8 +112,11 @@ class FakeAgentBrowser:
         monkeypatch.setattr("sekure.browser.chrome_path", lambda *a, **k: None)
         self.set_captures({"*": None}, {"*": None})
 
-    def set_captures(self, ref: dict, master: dict) -> None:
-        self.captures.write_text(json.dumps({"ref": ref, "master": master}))
+    def set_captures(self, ref: dict, master: dict, port: dict | None = None) -> None:
+        table = {"ref": ref, "master": master}
+        if port is not None:
+            table["port"] = port    # captures of pages opened over http (the served port)
+        self.captures.write_text(json.dumps(table))
 
     def set_roots(self, roots: object) -> None:
         self.roots.write_text(json.dumps(roots))

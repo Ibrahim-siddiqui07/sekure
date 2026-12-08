@@ -1,0 +1,223 @@
+import contextlib
+import json
+import os
+import sys
+import time
+
+import pytest
+
+from sekure import cli
+from sekure.ui import capture as cap
+from sekure.ui import port, portcheck
+
+from .canned import section
+from .fakes import FakeAgentBrowser
+from .test_ui_cli import MASTER_HTML
+from .test_ui_port import NEXT_V4, project
+
+WIDTHS = (1440, 768, 390)
+
+
+@pytest.fixture
+def fake(tmp_path, monkeypatch):
+    fake = FakeAgentBrowser(tmp_path, monkeypatch)
+    master = {str(w): section(width=w, refs=True) for w in WIDTHS}
+    fake.set_captures({str(w): section(width=w) for w in WIDTHS}, master, master)
+    return fake
+
+
+@contextlib.contextmanager
+def fake_server(*_args, **_kwargs):
+    yield "http://127.0.0.1:9"
+
+
+def setup(tmp_path):
+    root = project(tmp_path, **NEXT_V4)
+    run = cap.new_run_id()
+    cap.write_json(cap.run_dir(run) / "capture.json",
+                   {"version": cap.SCHEMA_VERSION, "widths": {str(w): cap.sanitize(section(width=w)) for w in WIDTHS}})
+    master = tmp_path / "master" / "master.html"
+    master.parent.mkdir()
+    master.write_text(MASTER_HTML)
+    return root, run, master
+
+
+def check(tmp_path, **kw):
+    root, run, master = setup(tmp_path)
+    return portcheck.check(root, run, master, "/sekure-preview", server_factory=fake_server, **kw)
+
+
+def test_identical_port_passes_with_diff_and_region_numbers(fake, tmp_path):
+    report = check(tmp_path)
+    assert report["passed"], report
+    for width in ("1440", "768", "390"):
+        result = report["widths"][width]
+        assert result["diff_pct"] == 0.0 and result["passed"]
+        assert set(result["regions"]) == {"root", "title", "grid", "card-1", "card-2", "card-3"}
+        assert result["diff_image"].endswith(f"port-diff-{width}.png")
+    assert "static gates" in report["not_run"][0]
+    calls = fake.calls()
+    opened = [c[-1] for c in calls if c[0] == "open"]
+    assert "http://127.0.0.1:9/sekure-preview" in opened
+    diffs = [c for c in calls if c[0] == "diff"]
+    assert all(c[c.index("--selector") + 1] == '[data-ref="root"]' for c in diffs)
+
+
+def test_pixel_diff_over_one_percent_fails_and_names_hot_regions(fake, tmp_path):
+    fake.env("FAKE_AB_MISMATCH", "2.5")
+    fake.env("FAKE_AB_REDPX", "4.0")
+    report = check(tmp_path)
+    result = report["widths"]["1440"]
+    assert not report["passed"] and not result["passed"]
+    assert "pixels differ from the master: 2.50% (limit 1%)" in result["findings"]
+    assert result["regions"]["card-1"] == 4.0
+    assert any(n.startswith("most different regions: ") and "card-1 4.0%" in n for n in result["notes"])
+
+
+def test_size_mismatch_is_a_finding_not_a_crash(fake, tmp_path):
+    fake.env("FAKE_AB_DIM", "1")
+    report = check(tmp_path)
+    result = report["widths"]["1440"]
+    assert not report["passed"] and result["diff_pct"] == 100.0 and result["diff_image"] is None
+    assert "port is 1440x700px, master 1440x520px; no pixel diff" in result["findings"]
+    assert result["regions"] == {}
+
+
+def test_boxes_within_1px_and_precision_against_the_master(fake, tmp_path):
+    master = {str(w): section(width=w, refs=True) for w in WIDTHS}
+    shifted = {str(w): section(width=w, refs=True, shift=1.5) for w in WIDTHS}
+    for cap_ in shifted.values():
+        cap_["els"][4]["fw"] = 700
+        cap_["ts"].append([0, 700, 0, 1, 18.5, 0.30, 0.13])
+        cap_["els"][4]["s"] = 1
+        cap_["els"][5].update(r=4)
+    fake.set_captures({str(w): section(width=w) for w in WIDTHS}, master, shifted)
+    report = check(tmp_path)
+    found = report["widths"]["1440"]["findings"]
+    assert "card-1: x off by 1.5px (limit 1px)" in found
+    assert any(f.startswith("card-2: font-weight 700 vs master 400") for f in found)
+    assert any(f.startswith("card-2: type heavier than the master") for f in found)
+    assert "card-3: radius 4px vs master 12px (limit 1px)" in found
+    assert report["failing_regions"]["1440"] == ["card-1", "card-2", "card-3"]
+
+
+def test_missing_ref_in_the_port_and_missing_local_font(fake, tmp_path):
+    master = {str(w): section(width=w, refs=True) for w in WIDTHS}
+    port_caps = {str(w): section(width=w, refs=True) for w in WIDTHS}
+    for cap_ in port_caps.values():
+        del cap_["refs"]["card-3"]
+        cap_["ts"][0][3] = 0
+    fake.set_captures({str(w): section(width=w) for w in WIDTHS}, master, port_caps)
+    report = check(tmp_path)
+    result = report["widths"]["1440"]
+    assert "card-3: data-ref missing in the port" in result["findings"]
+    assert any("no web font matched in the port (master uses one)" in f for f in result["findings"])
+
+
+def test_round_limit_and_rendering(fake, tmp_path):
+    root, run, master = setup(tmp_path)
+    for _ in range(portcheck.ROUND_LIMIT):
+        report = portcheck.check(root, run, master, "/p", server_factory=fake_server)
+    assert report["round"] == portcheck.ROUND_LIMIT
+    text = portcheck.render(report)
+    assert text.startswith(f"sekure ui port-check: round 5/5, run {run}: PASS")
+    assert "round limit reached" in text and "1440px: diff 0.00% (limit 1%) ok" in text
+    assert "diff images (red = differs from the master):" in text
+
+
+def test_route_must_be_a_plain_path(fake, tmp_path):
+    root, run, master = setup(tmp_path)
+    with pytest.raises(port.PortError, match="route"):
+        portcheck.check(root, run, master, "http://evil.example/", server_factory=fake_server)
+
+
+def test_cli_port_and_port_check(fake, tmp_path, capsys, monkeypatch):
+    root, run, master = setup(tmp_path)
+    from sekure.ui import tokens
+    tokens.write_tokens(run, None)
+    assert cli.main(["ui", "port", str(root), "--run", run]) == 0
+    out = capsys.readouterr().out
+    assert "stack: Next.js 16.0.7, Tailwind CSS v4" in out and "app/sekure/theme.css" in out
+    monkeypatch.setattr(portcheck, "Server", fake_server)
+    fake.env("FAKE_AB_MISMATCH", "3")
+    assert cli.main(["ui", "port-check", str(root), "--run", run, "--master", str(master),
+                     "--route", "/sekure-preview"]) == 1
+    assert "pixels differ from the master: 3.00%" in capsys.readouterr().out
+    assert cli.main(["ui", "port", str(tmp_path / "nowhere"), "--run", run]) == 2
+    assert "no package.json" in capsys.readouterr().err
+
+
+# ---------- the build-and-serve lifecycle, with a stand-in for the project's CLI ----------
+
+FAKE_NEXT = r'''#!{python}
+import http.server, os, sys
+if sys.argv[1] == "build":
+    sys.exit(int(os.environ.get("FAKE_NEXT_BUILD_EXIT", "0")))
+if os.environ.get("FAKE_NEXT_DIE"):
+    sys.exit(3)
+port = int(sys.argv[sys.argv.index("-p") + 1])
+assert sys.argv[sys.argv.index("-H") + 1] == "127.0.0.1"
+open(os.environ["FAKE_NEXT_PID"], "w").write(str(os.getpid()))
+http.server.HTTPServer(("127.0.0.1", port), http.server.SimpleHTTPRequestHandler).serve_forever()
+'''
+
+
+def with_fake_next(tmp_path, monkeypatch):
+    root = project(tmp_path, **NEXT_V4)
+    tool = root / "node_modules" / ".bin" / "next"
+    tool.parent.mkdir(parents=True)
+    tool.write_text(FAKE_NEXT.replace("{python}", sys.executable))
+    tool.chmod(0o755)
+    monkeypatch.setenv("FAKE_NEXT_PID", str(tmp_path / "pid"))
+    return root
+
+
+def test_server_builds_serves_locally_and_stops_the_process_group(tmp_path, monkeypatch):
+    root = with_fake_next(tmp_path, monkeypatch)
+    with port.Server(port.detect(root), root, tmp_path / "log.txt") as url:
+        assert url.startswith("http://127.0.0.1:")
+        pid = int((tmp_path / "pid").read_text())
+        os.kill(pid, 0)
+    time.sleep(0.2)
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
+def test_server_reports_build_failures_and_early_exits(tmp_path, monkeypatch):
+    root = with_fake_next(tmp_path, monkeypatch)
+    monkeypatch.setenv("FAKE_NEXT_BUILD_EXIT", "1")
+    with pytest.raises(port.PortError, match="build failed"):
+        with port.Server(port.detect(root), root, tmp_path / "log.txt"):
+            pass
+    monkeypatch.delenv("FAKE_NEXT_BUILD_EXIT")
+    monkeypatch.setenv("FAKE_NEXT_DIE", "1")
+    with pytest.raises(port.PortError, match="exited early"):
+        with port.Server(port.detect(root), root, tmp_path / "log.txt"):
+            pass
+
+
+def test_server_needs_installed_dependencies(tmp_path):
+    root = project(tmp_path, **NEXT_V4)
+    with pytest.raises(port.PortError, match="install the project's dependencies"):
+        port.commands(port.detect(root), root, 4000)
+
+
+def test_real_diff_and_red_pixel_count_per_region(tmp_path, real_ab):
+    from sekure.ui import browser as uib
+    from .canned import element
+
+    page = '<!doctype html><body style="margin:0"><div id="s" style="width:400px;height:200px;background:#fff">' \
+           '<div style="margin-left:{x}px;width:100px;height:100px;background:#123"></div></div>'
+    (tmp_path / "a.html").write_text(page.format(x=0))
+    (tmp_path / "b.html").write_text(page.format(x=50))
+    with uib.Session() as session:
+        session.open((tmp_path / "a.html").as_uri())
+        session.viewport(600, 400)
+        base = session.screenshot(tmp_path / "a.png", selector="#s")
+        session.open((tmp_path / "b.html").as_uri())
+        diff = session.diff(base, tmp_path / "d.png", selector="#s")
+        master = {"els": [element(0, -1, w=400, h=200), element(1, 0, w=200, h=100), element(2, 0, x=200, w=200, h=200)],
+                  "root": {"x": 0, "y": 0, "w": 400, "h": 200}, "refs": {"left": 1, "right": 2}}
+        regions = portcheck.region_diff(session, tmp_path, "t", tmp_path / "d.png", master, ["left", "right"])
+    assert diff["mismatchPercentage"] == pytest.approx(12.5, abs=0.5)
+    assert regions["left"] == pytest.approx(50.0, abs=2) and regions["right"] == 0.0
