@@ -266,8 +266,10 @@ def cmd_ui_capture(args: argparse.Namespace) -> int:
 def cmd_ui_tokens(args: argparse.Namespace) -> int:
     from .ui import tokens as uit
 
-    path = uit.write_tokens(args.run, Path(args.out) if args.out else None)
+    path, notes = uit.write_tokens(args.run, Path(args.out) if args.out else None, fetch=not args.no_font)
     print(f"wrote {path}")
+    for note in notes:
+        print(f"font: {note}")
     print(path.read_text(encoding="utf-8"), end="")
     return 0
 
@@ -296,6 +298,8 @@ def _add_ui(sub: argparse._SubParsersAction) -> None:
     tokens_p = actions.add_parser("tokens", help="derive tokens.css from a capture")
     tokens_p.add_argument("run")
     tokens_p.add_argument("--out", help="also write tokens.css into this folder")
+    tokens_p.add_argument("--no-font", action="store_true",
+                          help="do not fetch the chosen free font (from Google Fonts) into the run")
     tokens_p.set_defaults(fn=cmd_ui_tokens)
     check_p = actions.add_parser("check", help="one round: capture the master, run gates and the structural match")
     check_p.add_argument("master", help="the master's HTML file")

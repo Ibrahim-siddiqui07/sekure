@@ -60,7 +60,8 @@ def test_unstable_and_hidden_elements_are_ignored():
 
 def test_font_fallback_added_when_missing():
     data = captured(reply([element(0, -1, t=1)], fonts=["Söhne, Arial"]))
-    assert tokens.build(data)["font"][0]["value"] == '"Arial", sans-serif'
+    font = tokens.build(data)["font"][0]
+    assert font["value"] == '"Arimo", sans-serif' and font["reason"] == "lookalike" and font["captured"] == ["Arial"]
     data = captured(reply([element(0, -1, t=1)], fonts=["'bad;name'"]))
     assert tokens.build(data)["font"] == []
 
@@ -83,7 +84,8 @@ def test_write_tokens_into_run_and_out_dir(tmp_path):
     run = cap.new_run_id()
     cap.write_json(cap.run_dir(run) / "capture.json", captured(section()))
     out = tmp_path / "master"
-    css_path = tokens.write_tokens(run, out)
+    css_path, notes = tokens.write_tokens(run, out)
+    assert notes == []
     assert (cap.run_dir(run) / "tokens.css").is_file() and (cap.run_dir(run) / "tokens.json").is_file()
     assert css_path == out / "tokens.css" and css_path.read_text().startswith("/* Generated")
 
@@ -113,3 +115,47 @@ def test_delta_e_keeps_dark_greys_apart_and_merges_true_twins():
     assert tokens.delta_e((0, 0, 0), (255, 255, 255)) == pytest.approx(100, abs=0.01)
     els = [element(0, -1, w=1000, h=1000, bg=[28, 28, 28, 1]), element(1, 0, w=500, h=300, bg=[24, 24, 24, 1])]
     assert [c["value"] for c in tokens.palette(captured(reply(els)))] == ["#1c1c1c", "#181818"]
+
+
+def test_tokens_name_the_font_and_its_licence():
+    css = tokens.to_css(tokens.build(captured(section())))
+    assert "--font-1: Inter (OFL-1.1, free; captured Inter, system-ui, sans-serif)." in css
+    assert "--font-1: \"Inter\", system-ui, sans-serif;" in css
+
+
+def test_unmatched_font_uses_metrics_then_generic():
+    data = captured(reply([element(0, -1, t=1)], fonts=["Mystery Serif, serif"]))
+    data["widths"]["1440"]["fm"] = [[16.77, 0.485, 0.69]]
+    font = tokens.build(data)["font"][0]
+    assert (font["family"], font["reason"], font["value"]) == ("Gelasio", "metrics", '"Gelasio", serif')
+    data["widths"]["1440"]["fm"] = [[0, 0, 0]]
+    font = tokens.build(data)["font"][0]
+    assert font["family"] is None and font["value"] == "serif"
+    assert "no free match for Mystery Serif, serif" in tokens.to_css(tokens.build(data))
+
+
+def test_fetch_writes_local_font_faces_into_the_run(tmp_path):
+    from .conftest import FakeFontServer
+
+    run = cap.new_run_id()
+    cap.write_json(cap.run_dir(run) / "capture.json", captured(section()))
+    out = tmp_path / "master"
+    server = FakeFontServer()
+    path, notes = tokens.write_tokens(run, out, fetch=True, opener=server)
+    text = path.read_text()
+    font_file = cap.run_dir(run) / "fonts" / "inter-400.woff2"
+    assert font_file.is_file() and not list(out.glob("*.woff2")), "font binaries stay in the run, not the master dir"
+    assert f'src: url("{font_file.as_uri()}") format("woff2")' in text
+    assert notes == ["Inter (OFL-1.1): weights 400, 700"]
+    assert json.loads((cap.run_dir(run) / "tokens.json").read_text())["font"][0]["files"][0] == str(font_file)
+
+
+def test_fetch_failure_is_a_note_not_an_error(tmp_path):
+    def offline(url, timeout, limit):
+        raise tokens.fontlib.FontError("offline")
+
+    run = cap.new_run_id()
+    cap.write_json(cap.run_dir(run) / "capture.json", captured(section()))
+    path, notes = tokens.write_tokens(run, None, fetch=True, opener=offline)
+    assert notes == ["Inter: offline; the generic fallback will be used"]
+    assert "@font-face" not in path.read_text()

@@ -25,6 +25,7 @@ def reply(els: list[dict], width: float = 1440, height: float = 600, refs: dict 
         "root": {"x": 0, "y": 100, "w": width, "h": height},
         "total": len(els),
         "fonts": ["Inter, system-ui, sans-serif"] if fonts is None else fonts,
+        "fm": [[17.916, 0.546, 0.728]] * (1 if fonts is None else len(fonts)),
         "els": copy.deepcopy(els),
     }
     if refs is not None:

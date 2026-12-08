@@ -15,6 +15,7 @@ from typing import Callable
 
 from .. import paths
 from .browser import Session
+from .fonts import METRIC_SAMPLE
 
 WIDTHS = (1440, 768, 390)
 VIEWPORT_HEIGHTS = {1440: 900, 768: 1024, 390: 844}
@@ -34,7 +35,7 @@ LABEL_PX = 11
 ROOT_LABEL_PX = 22
 TILE_HEIGHT = 2000        # roots map tiles: 1440x2000, so labels survive downscaling to ~1000 px
 MAX_TILES = 12
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 LIMIT = 1e6
 RADIUS_CLAMP = 9999.0     # Chrome reports "infinite" pill radii as 33554400px
 
@@ -138,8 +139,16 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
       rp: REPLACED.has(el.tagName) ? 1 : 0, op: num(cs.opacity), ff, k: kindOf(el)});
     if (args.withRefs && el.hasAttribute('data-ref')) refs[el.getAttribute('data-ref')] = i;
   }
+  const SAMPLE = args.metricSample;
+  const r3 = (v) => Number.isFinite(v) ? Math.round(v * 1000) / 1000 : 0;
+  const fm = fonts.map(f => {
+    cx.font = '10px sans-serif';
+    cx.font = `400 100px ${f}`;
+    return [r3(cx.measureText(SAMPLE).width / 100), r3(cx.measureText('x').actualBoundingBoxAscent / 100),
+            r3(cx.measureText('H').actualBoundingBoxAscent / 100)];
+  });
   const de = document.documentElement;
-  const out = {v: 2, vp: {w: innerWidth, h: innerHeight, sw: de.scrollWidth, cw: de.clientWidth},
+  const out = {v: 3, fm, vp: {w: innerWidth, h: innerHeight, sw: de.scrollWidth, cw: de.clientWidth},
     root: {x: r2(rr.left + scrollX), y: r2(rr.top + scrollY), w: r2(rr.width), h: r2(rr.height)},
     total: all.length + 1, fonts, els};
   if (args.withRefs) out.refs = refs;
@@ -285,7 +294,7 @@ def sanitize(raw: object, with_refs: bool = False) -> dict:
     master only) data-ref names. Raises CaptureError on anything else."""
     if isinstance(raw, dict) and raw.get("missing") == 1 and len(raw) == 1:
         raise CaptureError("the selector matched nothing on the page")
-    expected = {"v", "vp", "root", "total", "fonts", "els"} | ({"refs"} if with_refs else set())
+    expected = {"v", "vp", "root", "total", "fonts", "fm", "els"} | ({"refs"} if with_refs else set())
     if not isinstance(raw, dict) or set(raw) != expected or raw["v"] != SCHEMA_VERSION:
         raise CaptureError("capture reply has unexpected keys")
     vp, root, els, fonts = raw["vp"], raw["root"], raw["els"], raw["fonts"]
@@ -297,11 +306,14 @@ def sanitize(raw: object, with_refs: bool = False) -> dict:
         raise CaptureError("capture element list has the wrong size")
     if not isinstance(fonts, list) or len(fonts) > MAX_FONTS:
         raise CaptureError("capture font list has the wrong size")
+    if not isinstance(raw["fm"], list) or len(raw["fm"]) != len(fonts):
+        raise CaptureError("capture font metrics have the wrong size")
     out = {
         "vp": {key: _number(vp[key]) for key in ("w", "h", "sw", "cw")},
         "root": {key: _number(root[key]) for key in ("x", "y", "w", "h")},
         "total": _integer(raw["total"], 0),
         "fonts": [font_stack(item) for item in fonts],
+        "fm": [_numbers(item, 3, 0, 100) for item in raw["fm"]],
         "els": [_element(item, len(els)) for item in els],
     }
     for index, element in enumerate(out["els"]):
@@ -335,7 +347,8 @@ def _js(template: str, marker: str, value: object) -> str:
 
 
 def capture_args(selector: str | None, with_refs: bool, delay: int = 0) -> dict:
-    return {"selector": selector, "withRefs": with_refs, "cap": MAX_ELEMENTS, "maxFonts": MAX_FONTS, "delay": delay}
+    return {"selector": selector, "withRefs": with_refs, "cap": MAX_ELEMENTS, "maxFonts": MAX_FONTS, "delay": delay,
+            "metricSample": METRIC_SAMPLE}
 
 
 def sample(session: Session, selector: str | None, with_refs: bool = False, delay: int = 0) -> dict:

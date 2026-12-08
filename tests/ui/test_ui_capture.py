@@ -53,6 +53,9 @@ def test_sanitize_rejects_extra_keys_anywhere():
         lambda r: r["vp"].update(title="x"),
         lambda r: r["root"].update(html="<b>"),
         lambda r: r.update(refs={"a": 1}),
+        lambda r: r.update(fm=[]),
+        lambda r: r.update(fm=[[1, 2]]),
+        lambda r: r.update(fm=[[1, 2, "x"]]),
     ):
         raw = section()
         mutate(raw)
@@ -249,6 +252,8 @@ def test_real_capture_returns_numbers_only(tmp_path, real_ab):
     assert els[1]["bg"][3] == 1 and els[1]["bg"][2] > els[1]["bg"][0], "oklch is resolved to sRGB numbers"
     assert els[4]["rp"] == 1 and els[4]["k"] == 4
     assert data["fonts"][0] == ["Georgia", "serif"]
+    width, x_height, cap_height = data["fm"][0]
+    assert 10 < width < 25 and 0.3 < x_height < cap_height < 1, data["fm"]
     assert data["flake"] == [0.0, 0.0] and all(el["u"] == 0 for el in els)
     assert "refs" not in data
 

@@ -7,6 +7,7 @@ from sekure.ui import capture as cap
 from sekure.ui import check as uck
 
 from .canned import section
+from .conftest import FakeFontServer
 from .fakes import FakeAgentBrowser
 from .test_ui_gates import GOOD_CSS
 from .test_ui_match import MANIFEST
@@ -41,7 +42,7 @@ def make_master(tmp_path, manifest=MANIFEST):
     return folder
 
 
-def test_capture_tokens_check_end_to_end(fake, tmp_path, capsys):
+def test_capture_tokens_check_end_to_end(fake, tmp_path, capsys, monkeypatch):
     assert cli.main(["ui", "capture", "https://example.invalid/", "--selector", "#pricing"]) == 0
     out = capsys.readouterr().out
     run = run_id_from(out)
@@ -49,8 +50,12 @@ def test_capture_tokens_check_end_to_end(fake, tmp_path, capsys):
     assert "at 1440, 768, 390px" in out and out.index("  768px:") < out.index("  390px:")
     assert f"next: sekure ui tokens {run}" in out
     folder = make_master(tmp_path)
+    server = FakeFontServer()
+    monkeypatch.setattr("sekure.ui.fonts._open", server)
     assert cli.main(["ui", "tokens", run, "--out", str(folder)]) == 0
     assert (folder / "tokens.css").read_text().startswith("/* Generated")
+    assert "@font-face" in (folder / "tokens.css").read_text()
+    assert "font: Inter (OFL-1.1): weights 400, 700" in capsys.readouterr().out
     capsys.readouterr()
     assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 0
     out = capsys.readouterr().out
@@ -155,7 +160,7 @@ def test_ui_check_real_browser(tmp_path, real_ab, capsys):
     folder = make_master(tmp_path, manifest={"regions": [{"ref": "e1", "id": "title"}]})
     page = (folder / "master.html").as_uri()
     run = cap.capture(page, '[data-ref="root"]', widths=(800,))
-    assert cli.main(["ui", "tokens", run, "--out", str(folder)]) == 0
+    assert cli.main(["ui", "tokens", run, "--out", str(folder), "--no-font"]) == 0
     capsys.readouterr()
     code = cli.main(["ui", "check", str(folder / "master.html"), "--run", run])
     out = capsys.readouterr().out
