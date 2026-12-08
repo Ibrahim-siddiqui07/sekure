@@ -216,3 +216,27 @@ def test_real_ssim_catches_a_wrong_shape_under_the_limit(tmp_path, real_ab):
         other = similarity.measure(session, tmp_path, "b", good, wrong, box, master, regions)["card"]["ssim"]
     print(f"copy change {same:.3f}, wrong shape {other:.3f}")
     assert same > similarity.SSIM_LIMIT > other, (same, other)
+
+
+@pytest.mark.xfail(strict=True, reason="known blind spot, measured 0.868: at 32 px a missing 2 px divider plus one "
+                                       "moved icon stays above 0.70; reported to the lead for a decision")
+def test_real_ssim_divider_missing_and_icon_moved_scores_under_the_limit(tmp_path, real_ab):
+    def shoot(name, **kw):
+        page = tmp_path / f"{name}.html"
+        page.write_text(CARD.format(**kw))
+        with uib.Session() as session:
+            session.open(page.as_uri())
+            session.viewport(600, 400)
+            return session.screenshot(tmp_path / f"{name}.png", selector="#s")
+
+    base = dict(icon=24, title=72, heading="Feature title", divider=DIVIDER, body=104,
+                text="A short line that explains this feature in neutral words for the card.")
+    good = shoot("good", **base)
+    wrong = shoot("wrong", **{**base, "icon": 344, "title": 24, "divider": ""})
+    box = {"els": [element(0, -1, w=400, h=240), element(1, 0, w=400, h=240, bg=[255, 255, 255, 1])],
+           "root": {"x": 0, "y": 0, "w": 400, "h": 240}}
+    regions = match.load_manifest({"regions": [{"ref": "e1", "id": "card"}]})
+    with uib.Session() as session:
+        value = similarity.measure(session, tmp_path, "c", good, wrong, box, dict(box, refs={"card": 1}),
+                                   regions)["card"]["ssim"]
+    assert value < similarity.SSIM_LIMIT, value

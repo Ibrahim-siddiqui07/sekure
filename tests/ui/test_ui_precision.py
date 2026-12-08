@@ -62,6 +62,7 @@ def test_weight_style_spacing_and_advance():
         "card-1 (e3): italic in the master only",
         "card-1 (e3): letter-spacing +0.050em vs reference +0.000em (limit 0.01em)",
         "card-1 (e3): type wider than the reference by 3.3% (limit 2%)",
+        "card-1 (e3): 16px text 1 of 1: letter-spacing +0.050em vs reference +0.000em",
     ]
 
 
@@ -188,3 +189,55 @@ def test_calcom_official_text_cut_passes_thickness_and_width():
     info = result["pairs"][0]["type"]["14"]
     assert abs(info["stem"]) <= precision.THICKNESS_LIMIT and abs(info["advance"]) <= precision.ADVANCE_LIMIT
     assert not [f for f in result["findings"] if "type" in f]
+
+
+def _with_label(raw, label_fw, extra_style=None):
+    """card-1 gets a small label (weight label_fw) and a large 400 body, so its dominant 16px style stays 400."""
+    from .canned import element
+
+    els = raw["els"]
+    card = els[3]
+    label = element(4, 3, d=3, x=card["x"] + 24, y=card["y"] + 24, w=60, h=20, t=1, fs=16, fw=label_fw,
+                    s=len(raw["ts"]), eb=[255, 255, 255])
+    body = element(5, 3, d=3, x=card["x"] + 24, y=card["y"] + 60, w=300, h=200, t=1, fs=16, eb=[255, 255, 255])
+    els[4:4] = [label, body]
+    for k, el in enumerate(els):
+        el["i"] = k
+        if k > 5 and el["p"] >= 4:
+            el["p"] += 2
+    if raw.get("refs"):
+        raw["refs"] = {**raw["refs"], "card-2": 6, "card-3": 7}
+    raw["total"] = len(els)
+    raw["ts"].append(extra_style or [0, label_fw, 0, 1, 18.1488, 0.2613, 0.1146])
+    return raw
+
+
+def test_one_label_one_weight_too_heavy_fails_by_role():
+    ref = cap.sanitize(_with_label(section(), 500))
+    master = cap.sanitize(_with_label(section(refs=True), 600, [0, 600, 0, 1, 18.1488, 0.2613, 0.1146]),
+                          with_refs=True)
+    result = match.compare({"1440": ref}, {"1440": master}, match.load_manifest(CARD))["widths"]["1440"]
+    assert not any("type heavier" in f for f in result["findings"]), "the dominant 16px style is still 400"
+    assert "card-1 (e3): 16px text 2 of 3: font-weight 600 vs reference 500" in result["findings"]
+    assert not result["passed"]
+
+
+def test_text_roles_with_different_counts_compare_the_weights_and_spacing_used_at_each_size():
+    ref = cap.sanitize(_with_label(section(), 500))
+    raw = _with_label(section(refs=True), 500)
+    raw["els"][5].update(fw=600, ls=0.5)
+    del raw["els"][4]
+    for k, el in enumerate(raw["els"]):
+        el["i"] = k
+        if k > 4 and el["p"] >= 4:
+            el["p"] -= 1
+    raw["refs"] = {**raw["refs"], "card-2": 5, "card-3": 6}
+    raw["total"] = len(raw["els"])
+    master = cap.sanitize(raw, with_refs=True)
+    result = match.compare({"1440": ref}, {"1440": master}, match.load_manifest(CARD))["widths"]["1440"]
+    assert "card-1 (e3): 16px text: font-weight 600 in the master; the reference uses 400, 500 at this size" \
+        in result["findings"]
+    assert "card-1 (e3): 16px text: letter-spacing +0.031em in the master; the reference uses +0.000em at this size" \
+        in result["findings"]
+    assert "card-1 (e3): 16px text: 2 elements vs 3 in the reference, so weights and spacing are compared as sets" \
+        in result["notes"]

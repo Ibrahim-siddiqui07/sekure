@@ -218,7 +218,8 @@ def _spacing_findings(ref: dict, master: dict, skip: tuple[frozenset, frozenset]
     return findings, scores
 
 
-def _pair(region: Region, ref: dict, master: dict) -> tuple[dict, list[str], list[str], list[float]]:
+def _pair(region: Region, ref: dict, master: dict,
+          owned: tuple[dict, dict] = ({}, {})) -> tuple[dict, list[str], list[str], list[float]]:
     label, index, ident = region.label, region.index, region.id
     name = f"{ident} ({label})"
     pair = {"id": ident, "ref": label, "pos": None, "size": None, "pos_px": None, "size_px": None, "cols": None,
@@ -266,6 +267,11 @@ def _pair(region: Region, ref: dict, master: dict) -> tuple[dict, list[str], lis
         findings += type_findings
         notes += type_notes
         scores += type_scores
+        role_findings, role_notes = precision.text_roles(name, precision.region_texts(ref, owned[0], ident),
+                                                         precision.region_texts(master, owned[1], ident))
+        findings += role_findings
+        notes += role_notes
+        scores.append(1.0 if not role_findings else 0.0)
     pair["style"], style_findings, style_scores = precision.style(name, ref, index, master, m_index,
                                                                   region.decorative)
     findings += style_findings
@@ -289,8 +295,11 @@ def compare_width(ref: dict, master: dict, regions: list[Region]) -> dict:
     pairs = []
     skip = (_decorative_insides(ref, [r.index for r in regions if r.decorative]),
             _decorative_insides(master, [master.get("refs", {}).get(r.id, -1) for r in regions if r.decorative]))
+    in_ref = {r.id: r.index for r in regions if not r.decorative and r.index < len(ref["els"])}
+    in_master = {r.id: master["refs"][r.id] for r in regions if not r.decorative and r.id in master.get("refs", {})}
+    owned = (precision.owners(ref, in_ref), precision.owners(master, in_master))
     for region in regions:
-        pair, pair_findings, pair_notes, pair_scores = _pair(region, ref, master)
+        pair, pair_findings, pair_notes, pair_scores = _pair(region, ref, master, owned)
         pairs.append(pair)
         findings += pair_findings
         notes += pair_notes
