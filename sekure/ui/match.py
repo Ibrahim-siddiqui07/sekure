@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import fsutil
-from . import precision
+from . import inventory, precision
 from .tokens import SPACE_ABS, SPACE_REL, TEXT_ABS, TEXT_REL, cluster
 
 POSITION_LIMIT_PCT = 2.0  # % of the section's width/height...
@@ -223,7 +223,7 @@ def _pair(region: Region, ref: dict, master: dict,
     label, index, ident = region.label, region.index, region.id
     name = f"{ident} ({label})"
     pair = {"id": ident, "ref": label, "pos": None, "size": None, "pos_px": None, "size_px": None, "cols": None,
-            "density": None, "type": None, "style": None, "decorative": region.decorative, "passed": True}
+            "density": None, "type": None, "style": None, "details": None, "decorative": region.decorative, "passed": True}
     findings: list[str] = []
     notes: list[str] = []
     if index >= len(ref["els"]):
@@ -272,6 +272,9 @@ def _pair(region: Region, ref: dict, master: dict,
         findings += role_findings
         notes += role_notes
         scores.append(1.0 if not role_findings else 0.0)
+        detail_findings, pair["details"] = inventory.region(name, ident, ref, index, owned[0], master, m_index, owned[1])
+        findings += detail_findings
+        scores.append(1.0 if not detail_findings else 0.0)
     pair["style"], style_findings, style_scores = precision.style(name, ref, index, master, m_index,
                                                                   region.decorative)
     findings += style_findings
