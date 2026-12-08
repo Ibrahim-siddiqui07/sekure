@@ -118,9 +118,11 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
 - **After** (new run `20261208-032129-9f335f`):
   - Round 1 scored 95 and failed. card-2 was missing rows, card-3 and card-5 were missing graphics, and two cards were 19 px short at 1440 because the description wrapped differently in Cal Sans.
   - Round 2 scored 97 and passed. The avatars became generated SVG silhouettes, the calendar nav became SVG chevrons, the routing flow became an ordered list, and the copy was lengthened.
+  - Round 3 scored 97 and passed. A review found that the round-2 calendar copied the reference's date layout (month offset, open days and selected day), and that the status pill sat where the reference shows its label, so both were replaced with an invented pattern and a neutral label.
+  - Card-2's missing rows kind was met by turning the flow into an `<ol>`. The rows check is easy to satisfy with a list tag; the judge's widget-kind question is the backstop.
   - The widgets were rebuilt by kind with neutral copy: an event row with a toggle and slot buttons, a question with a select and a person row, an avatar list, step cards with a status pill, a code block with a calendar, and a gradient video tile with SVG controls.
   - **Judge:** the master reads as a designed section now. The remaining gap is the type: the captured `calSans` maps by name to Cal Sans, the display cut, whose canvas width is 16.39 em against the reference's 15.71 em, so body copy looks heavier and wider. A name match should also be checked against the captured metrics (follow-up).
-  - Capture to pass took 2.5 min.
+  - Capture to the round-2 pass took 2.5 min.
 
 **Mintlify pricing cards** (found through Saaspo's pricing gallery; `sekure ui roots` r2, 1086×633 at 1440, 215 elements):
 - **Rounds:**
@@ -131,4 +133,4 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
 - Density passed from round 1, because the cards were built as real pricing cards: a plan icon, a billing toggle, a price, a feature list with check icons, and a CTA.
 - **Judge:** a close match. The plan names look slightly heavier in the master.
 - Roots to pass took 2.5 min.
-- **Images viewed:** 3 for cal.com (the reference 1440, compare r1 1440, compare r2 390) and 3 for pricing (the roots tile, compare r2 1440, compare r4 768).
+- **Images viewed:** 4 for cal.com (the reference 1440, compare r1 1440, compare r2 390, compare r3 1440) and 3 for pricing (the roots tile, compare r2 1440, compare r4 768).
