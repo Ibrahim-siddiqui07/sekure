@@ -163,6 +163,8 @@ SWALLOW = (
     "    try:\n        g()\n    except Exception:\n        cleanup()\n"            # 8: broad-catch
     "    try:\n        g()\n    except Exception:  # noqa: BLE001 - CLI boundary\n        pass\n"  # 12: suppressed
     "    try:\n        g()\n    except KeyError:\n        pass\n"                   # 16: narrow: nothing
+    "    try:\n        g()\n    except:\n        cleanup()\n"                      # 20: bare-except, A
+    "    try:\n        g()\n    except:\n        pass\n"                           # 24: swallowed, E722 dropped
 )
 
 
@@ -171,10 +173,12 @@ def test_python_handlers_split_swallowed_from_broad(tmp_path, monkeypatch):
     src = write(root, "a.py", SWALLOW)
     commit_all(root)
     install_fake_ruff(tmp_path / "bin", monkeypatch, [ruff_item(src.resolve(), 4, "BLE001"),
-                                                      ruff_item(src.resolve(), 8, "BLE001")])
+                                                      ruff_item(src.resolve(), 8, "BLE001"),
+                                                      ruff_item(src.resolve(), 20, "E722"),
+                                                      ruff_item(src.resolve(), 24, "E722")])
     result = scan.scan(root, [])
     assert [(f.line, f.signal, f.tier) for f in result.findings] == [
-        (4, "swallowed-error", "A"), (8, "broad-catch", "B")]
+        (4, "swallowed-error", "A"), (8, "broad-catch", "B"), (20, "bare-except", "A"), (24, "swallowed-error", "A")]
 
 
 def test_js_catch_that_only_logs_is_swallowed(tmp_path, monkeypatch):

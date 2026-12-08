@@ -14,6 +14,7 @@ def test_rule_table_maps_every_selected_rule():
     assert runners.ruff_signal("C901") == ("complexity", "B")
     assert runners.ruff_signal("S112") == ("swallowed-error", "A")
     assert runners.ruff_signal("BLE001") == ("broad-catch", "B")
+    assert runners.ruff_signal("E722") == ("bare-except", "A")  # catches KeyboardInterrupt/SystemExit too
     assert runners.ruff_signal("TRY203") == ("useless-catch", "B")
     assert runners.ruff_signal("SIM105") is None  # dropped: style rewrite, double-counts S110
     assert runners.ruff_signal("E501") is None

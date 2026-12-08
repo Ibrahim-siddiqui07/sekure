@@ -11,7 +11,7 @@ SIGNAL_TIERS = {
     "unused-argument": "B", "commented-out-code": "B", "footgun": "B", "too-many-params": "B", "complexity": "B",
     "narrating-comment": "B", "type-escape": "B", "shadowing": "B",
     "unexplained-suppression": "A", "duplicated-block": "B", "todo-marker": "B",
-    "broad-catch": "B", "useless-catch": "B",
+    "broad-catch": "B", "useless-catch": "B", "bare-except": "A",
 }
 # Signals that weigh less than their tier: a marker is a note, not a defect.
 SIGNAL_WEIGHTS = {"todo-marker": 0.25}

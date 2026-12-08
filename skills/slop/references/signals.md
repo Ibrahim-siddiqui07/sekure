@@ -5,7 +5,8 @@
 | Signal | Tier | Python (ruff `--isolated`) | TS/JS (Biome, Sekure's config) | Notes |
 |---|---|---|---|---|
 | swallowed-error | A | broad handler whose body only passes, continues, or returns nothing/a constant (`ast`, `S110`, `S112`) | empty `catch`, or one that only calls `console.*`, with no comment saying why | A narrow `except KeyError: pass` is not reported. |
-| broad-catch | B | `BLE001`, `E722` on a handler that does real work (logging counts) | | Dropped where the handler swallows (counted once, as swallowed-error). |
+| bare-except | A | `E722` | | Tier A on semantics (also catches `KeyboardInterrupt`/`SystemExit`), unmeasured. |
+| broad-catch | B | `BLE001` on a handler that does real work (logging counts) | | Dropped where the handler swallows (counted once, as swallowed-error). |
 | useless-catch | B | `TRY203` | `noUselessCatch` | Catch that only re-raises. |
 | unused-code | A | `F401`, `F841` | `noUnusedVariables`, `noUnusedImports` | |
 | undefined-name | A | `F821` | | Often a hallucinated name. |

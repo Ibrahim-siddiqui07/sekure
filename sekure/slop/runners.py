@@ -20,12 +20,13 @@ MAX_COMPLEXITY = 15  # cyclomatic (C901); ruff has no cognitive-complexity rule
 
 # rule (or rule prefix) -> (signal, tier). SIM105 is left out: it suggests a rewrite, fires on narrow intentional
 # `except KeyError: pass`, and double-counts S110 on broad handlers. BLE001/E722 are dropped where the handler
-# swallows (sekure.slop.handlers reports that as swallowed-error), so one handler is never counted twice.
+# swallows (sekure.slop.handlers reports that as swallowed-error), so one handler is never counted twice. E722 is
+# tier A on semantics (a bare except also catches KeyboardInterrupt and SystemExit), not on measured precision.
 RUFF_RULES: dict[str, tuple[str, str]] = {
     "S110": ("swallowed-error", "A"),
     "S112": ("swallowed-error", "A"),
     "BLE001": ("broad-catch", "B"),
-    "E722": ("broad-catch", "B"),
+    "E722": ("bare-except", "A"),
     "TRY203": ("useless-catch", "B"),
     "F401": ("unused-code", "A"),
     "F841": ("unused-code", "A"),
