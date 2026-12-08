@@ -532,6 +532,22 @@ def sample(session: Session, selector: str | None, with_refs: bool = False, dela
     return sanitize(raw, with_refs)
 
 
+def position(cap_: dict, n: int) -> int:
+    """List position of DOM node n (e<n> on the map and in manifests): painted pseudo-elements take list slots of
+    their own (schema 8), node numbers don't count them. len(els) when there is no such node."""
+    els = cap_["els"]
+    if not any(e.get("ps") for e in els):
+        return n if 0 <= n < len(els) else len(els)
+    nodes = [e["i"] for e in els if not e.get("ps")]
+    return nodes[n] if 0 <= n < len(nodes) else len(els)
+
+
+def node_number(cap_: dict, index: int) -> int:
+    """The e<N> number of the element at list position `index` (its pseudo-elements share it)."""
+    els = cap_["els"]
+    return sum(1 for e in els[:index + 1] if not e.get("ps")) - 1
+
+
 def label_targets(cap: dict, prefix: str = "e") -> list[list]:
     """Boxes worth labelling on the map: visible, not tiny, not a wrapper with its parent's exact box."""
     root = cap["root"]
@@ -539,7 +555,7 @@ def label_targets(cap: dict, prefix: str = "e") -> list[list]:
     els = cap["els"]
     picked = []
     for el in els[1:]:
-        if not el["v"] or el["d"] > LABEL_MAX_DEPTH or el["w"] * el["h"] < area * LABEL_MIN_AREA:
+        if el.get("ps") or not el["v"] or el["d"] > LABEL_MAX_DEPTH or el["w"] * el["h"] < area * LABEL_MIN_AREA:
             continue
         parent = els[el["p"]] if el["p"] >= 0 else None
         if parent and all(abs(el[k] - parent[k]) <= 1 for k in ("x", "y", "w", "h")):
@@ -547,7 +563,7 @@ def label_targets(cap: dict, prefix: str = "e") -> list[list]:
         picked.append(el)
     picked = sorted(picked, key=lambda e: -e["w"] * e["h"])[:MAX_LABELS]
     picked.sort(key=lambda e: e["i"])
-    return [[f"{prefix}{el['i']}", round(root["x"] + el["x"], 1), round(root["y"] + el["y"], 1), round(el["w"], 1),
+    return [[f"{prefix}{node_number(cap, el['i'])}", round(root["x"] + el["x"], 1), round(root["y"] + el["y"], 1), round(el["w"], 1),
              round(el["h"], 1), (el["i"] * 47) % 360, LABEL_PX] for el in picked]
 
 

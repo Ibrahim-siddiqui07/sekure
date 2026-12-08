@@ -397,3 +397,16 @@ def test_sanitize_checks_the_schema_8_keys():
                  {"sl": [[0, 1, 0, 0, 0, 0, 0, 0, 2]]}, {"tb": [0, 0, 1]}, {"sd": [[1, 0, 0, 0, 2]] * 4}):
         with pytest.raises(cap.CaptureError):
             cap.sanitize(reply([element(0, -1, **over)]))
+
+
+def test_map_labels_and_manifest_refs_count_nodes_not_pseudo_elements():
+    """A painted ::before takes a slot in the element list, but e<N> on the map and in manifests stays the DOM
+    node number, so manifests written against older captures still point at the same elements."""
+    els = [element(0, -1, w=800, h=400), element(1, 0, w=400, h=300), element(2, 1, ps=1, d=2, w=400, h=300),
+           element(3, 0, x=400, w=400, h=300)]
+    data = cap.sanitize(reply(els, width=800, height=400))
+    assert [cap.position(data, n) for n in (0, 1, 2, 3)] == [0, 1, 3, 4]
+    assert [cap.node_number(data, i) for i in (0, 1, 3)] == [0, 1, 2]
+    assert [box[0] for box in cap.label_targets(data)] == ["e1", "e2"]
+    old = {"els": [{"i": k, "p": k - 1} for k in range(3)]}   # schema 7: no pseudo flags
+    assert cap.position(old, 2) == 2

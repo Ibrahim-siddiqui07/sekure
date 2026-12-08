@@ -12,6 +12,7 @@ import json
 import math
 from pathlib import Path
 
+from . import capture as cap
 from .browser import Session
 
 # Calibrated on the UI-1.5 proofs (spec, "UI-2 as built"), gated regions at three widths: cal.com round 3 min 0.746,
@@ -160,9 +161,10 @@ def pairs(ref: dict, master: dict, regions: list) -> list[tuple]:
     out = []
     for region in regions:
         m_index = master.get("refs", {}).get(region.id)
-        if region.decorative or m_index is None or region.index >= len(ref["els"]):
+        r_index = cap.position(ref, region.index)
+        if region.decorative or m_index is None or r_index >= len(ref["els"]):
             continue
-        r, m = ref["els"][region.index], master["els"][m_index]
+        r, m = ref["els"][r_index], master["els"][m_index]
         if not (r["v"] and m["v"]) or min(r["w"], r["h"], m["w"], m["h"]) < SSIM_MIN_PX:
             continue
         out.append((region, (r["x"], r["y"], r["w"], r["h"]), (m["x"], m["y"], m["w"], m["h"]), m_index))
@@ -199,7 +201,7 @@ def measure(session: Session, out_dir: Path, width: str, ref_shot: Path, master_
     values = _sanitize(session.eval(script, timeout=120), len(found))
     out = {}
     for (region, _, _, _), value in zip(found, values):
-        why = ungated_reason(ref, region.index)
+        why = ungated_reason(ref, cap.position(ref, region.index))
         out[region.id] = {"ssim": value, "gated": not why, **({"why": why} if why else {})}
     return out
 
@@ -253,8 +255,9 @@ def zoom(session: Session, out_dir: Path, width: str, ref_shot: Path, master_sho
     for region in regions:  # failing regions that are too small or hidden for SSIM still get a crop if visible
         if region.id in ids and region.id not in {r.id for r, _, _ in wanted} and not region.decorative:
             m_index = master.get("refs", {}).get(region.id)
-            if m_index is not None and region.index < len(ref["els"]):
-                r, m = ref["els"][region.index], master["els"][m_index]
+            r_index = cap.position(ref, region.index)
+            if m_index is not None and r_index < len(ref["els"]):
+                r, m = ref["els"][r_index], master["els"][m_index]
                 if r["v"] and m["v"] and min(r["w"], r["h"], m["w"], m["h"]) > 0:
                     wanted.append((region, (r["x"], r["y"], r["w"], r["h"]), (m["x"], m["y"], m["w"], m["h"])))
     if not wanted:

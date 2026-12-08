@@ -374,7 +374,7 @@ def owners_for(ref: dict, master: dict, regions: list) -> tuple[dict, dict]:
     """Element -> innermost manifest region, on each side."""
     from .precision import owners
 
-    in_ref = {r.id: r.index for r in regions if r.index < len(ref["els"])}
+    in_ref = {r.id: cap.position(ref, r.index) for r in regions if cap.position(ref, r.index) < len(ref["els"])}
     in_master = {r.id: master["refs"][r.id] for r in regions if r.id in (master.get("refs") or {})}
     return owners(ref, in_ref), owners(master, in_master)
 
@@ -396,7 +396,7 @@ def inspect(run_id: str, region: str, width: str | None = None, at: tuple[float,
     m_index = master[width].get("refs", {}).get(region)
     if m_index is None:
         raise cap.CaptureError(f'the master has no data-ref="{region}"')
-    out = region_diffs(region, reference[width], found.index, master[width], m_index, _tokens(run_id),
+    out = region_diffs(region, reference[width], cap.position(reference[width], found.index), master[width], m_index, _tokens(run_id),
                        owners_for(reference[width], master[width], regions))
     if at:
         def contains(side):
@@ -446,9 +446,10 @@ def fixlist(run_id: str) -> list[dict]:
         owned = owners_for(reference[width], master[width], regions)
         for region in regions:
             m_index = master[width].get("refs", {}).get(region.id)
-            if region.decorative or m_index is None or region.index >= len(reference[width]["els"]):
+            r_index = cap.position(reference[width], region.index)
+            if region.decorative or m_index is None or r_index >= len(reference[width]["els"]):
                 continue
-            for d in region_diffs(region.id, reference[width], region.index, master[width], m_index, tokens,
+            for d in region_diffs(region.id, reference[width], r_index, master[width], m_index, tokens,
                                   owned)["diffs"]:
                 texts.add(finding(d))
                 key = (d["region"], d["selector"] or d["el"], d["prop"])

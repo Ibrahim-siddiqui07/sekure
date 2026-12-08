@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import fsutil
+from . import capture as cap
 from . import inventory, inspector, precision
 from .tokens import SPACE_ABS, SPACE_REL, TEXT_ABS, TEXT_REL, cluster
 
@@ -127,7 +128,7 @@ def content_kinds(cap: dict, index: int) -> dict:
     count = depth = 0
     for i in (index, *subtree(cap, index)):
         el = els[i]
-        if not el["v"]:
+        if not el["v"] or el.get("ps"):   # pseudo-element paint is checked as boxes, not counted as content
             continue
         if i != index:
             count += 1
@@ -225,7 +226,7 @@ def _count(kinds: dict[str, int], kind: str, found: list[str]) -> None:
 
 def _pair(region: Region, ref: dict, master: dict,
           owned: tuple[dict, dict] = ({}, {})) -> tuple[dict, list[str], list[str], list[float]]:
-    label, index, ident = region.label, region.index, region.id
+    label, index, ident = region.label, cap.position(ref, region.index), region.id
     name = f"{ident} ({label})"
     pair = {"id": ident, "ref": label, "pos": None, "size": None, "pos_px": None, "size_px": None, "cols": None,
             "density": None, "type": None, "style": None, "details": None, "elements": None, "decorative": region.decorative, "passed": True}
@@ -311,9 +312,10 @@ def compare_width(ref: dict, master: dict, regions: list[Region]) -> dict:
         findings.append(f"section height off by {height:.1f}% / {height_px:.0f}px ({master_h:.0f} vs {ref_h:.0f}px, "
                         f"limits {SIZE_LIMIT_PCT:g}%, {ABS_LIMIT_PX:g}px)")
     pairs = []
-    skip = (_decorative_insides(ref, [r.index for r in regions if r.decorative]),
+    skip = (_decorative_insides(ref, [cap.position(ref, r.index) for r in regions if r.decorative]),
             _decorative_insides(master, [master.get("refs", {}).get(r.id, -1) for r in regions if r.decorative]))
-    in_ref = {r.id: r.index for r in regions if not r.decorative and r.index < len(ref["els"])}
+    in_ref = {r.id: cap.position(ref, r.index) for r in regions
+              if not r.decorative and cap.position(ref, r.index) < len(ref["els"])}
     in_master = {r.id: master["refs"][r.id] for r in regions if not r.decorative and r.id in master.get("refs", {})}
     owned = (precision.owners(ref, in_ref), precision.owners(master, in_master))
     for region in regions:
