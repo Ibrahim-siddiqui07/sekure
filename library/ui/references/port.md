@@ -32,7 +32,7 @@ Do this only after `sekure ui check` passes, or after the user accepts what is s
   - **boxes**: every `data-ref` within 1 px on x, y, width and height.
   - **precision**: thickness and region style, with the master as the reference. A port font that did not load (`no web font matched in the port`) fails.
   - **text elements**: each text element pairs one to one with the master's, in reading order within its region. Each must match on size, weight, italic, measured thickness, letter-spacing and colour, within 1 px of position. A single label one weight too heavy fails here, even when its pixels are under 1%.
-  - **gates**: checked on the rendered port, so it cannot drop accessibility the master had: a `<main>` landmark, alt text, form labels, a `:focus-visible` style when anything is focusable, `prefers-reduced-motion` when a rule used on the page animates, overflow and contrast. Token discipline and HTML parse read files, so they ran on the master.
+  - **gates**: checked on the rendered port, so it cannot drop accessibility the master had: a `<main>` landmark, alt text, form labels, a `:focus-visible` style when anything is focusable, a visible change in computed style when each element is focused, `prefers-reduced-motion` when a rule used on the page animates, overflow and contrast. Token discipline and HTML parse read files, so they ran on the master.
 - Exit 1 if any check fails, or exit 2 if the build or server fails (read `server.log` in the round folder).
 
 ## 5. Fix

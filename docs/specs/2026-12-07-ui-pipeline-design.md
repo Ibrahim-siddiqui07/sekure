@@ -266,7 +266,39 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
   - Why not plain rank pairing: pairing across sizes by rank shifted every pair after one missing line. It produced 8 false findings per width on the good pricing master (e.g. 36 px against 18 px).
   - With size groups, the good pricing master shows 2 findings per width: its 12 px toggle text lacks the reference's +0.02em letter-spacing, which is real. The cal.com round 3 master shows 6–8 findings, all real weight mismatches in its CSS.
   - Font size is not compared per element; the type scale gates it.
-- **SSIM blind spot as a strict xfail.** `test_real_ssim_divider_missing_and_icon_moved_scores_under_the_limit` scores 0.868. It stays an expected failure until the lead decides, and fails loudly if that ever changes.
+- **Detail inventory** (`inventory.py`; the lead chose this over a finer SSIM). SSIM stays at 0.70 for layout-level mismatch.
+  - Per paired region and width, from capture numbers only, it lists the region's visible details:
+    - dividers and vertical rules: at most 2 px thick and at least 24 px long, painted or bordered;
+    - short rules: thin painted marks under 24 px;
+    - icons: svg and media up to 48 px (their insides are skipped);
+    - dots and badges: painted boxes up to 24 px;
+    - bordered boxes: borders up to 2 px;
+    - controls: inputs, buttons and control roles.
+  - Same-box duplicates (a wrapper and its content) count once. At most 150 items per side are kept.
+  - Each reference item needs a master partner of the same kind within max(8 px, 3% of the region) on each axis and within 2 px in size (icons 4 px). Positions are relative to the region's box.
+  - Leftovers are findings, at most 6 per region and width plus a count:
+    - `divider missing at x=24, y=84 (352x2 px in the reference)`;
+    - `icon moved 14 px right (reference x=24, y=24; master x=38, y=24)`;
+    - `divider is 357x2 px, reference 352x2 px`;
+    - `extra dot or badge at x=…`.
+    A far item of another size is reported as missing plus extra, not as moved.
+  - **Capture fix.** The border width used to be read only when the top border had a style, so a `border-bottom` divider was captured as no border. Each side now uses its own style. References captured before this fix should be captured again.
+  - **Limit.** `bw` is the widest side, so a 1 px outline and a bottom-ruled row are both "bordered box".
+  - **Tests.** The synthetic card, with its icon now an inline svg:
+    - divider missing fails;
+    - icon moved 320 px fails;
+    - copy only passes.
+
+    These are the cases SSIM scored 0.994 and 0.868. The fragile 0.693 test and the strict xfail are gone. `test_real_ssim_catches_a_gross_layout_change_without_any_text` (panel and block swap sides; 0.201, and 1.000 for the same page) keeps the limit tested without depending on the system font.
+  - **Good proofs**, after both references were captured again with the fix:
+    - **Pricing:** 2 findings per width.
+      - Real: plan-2's reference pill has a 1 px border; the master fills it instead.
+      - Copy width: plan-2's control is 65 px against 57 px, because its width follows its copy.
+    - **cal.com round 3:** 37/40/36 findings at 1440/768/390.
+      - 9 per width are technique: the reference outlines boxes with a box-shadow ring (`sh`, `bw=0`); the master uses a 1 px border.
+      - 4 at 1440 are semantics: the master uses `<button>` where the reference draws a plain `div`.
+      - The rest are real detail differences in the master's own calendar and avatars: available-day dots in other cells, two icons 69 and 139 px off, 14 px icons where the reference has 8×6 and 3×4, and extra tab controls.
+    - Nothing was loosened. The lead decides whether rings count as borders and whether controls match by box.
 - **Port DOM gates** (item 6; `portcheck.port_dom`).
   - On the rendered port, one `eval` returns counts and `data-ref` ids or tag names only:
     - `<main>` landmarks;
@@ -274,9 +306,11 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
     - unlabelled form controls;
     - focusable elements;
     - whether a `:focus-visible` rule exists;
+    - which elements show no visible change in computed style (outline, box-shadow, border colour, background, colour, underline) after being focused as a keyboard would focus them (`focus({focusVisible: true})`, up to 40 elements). The browser's default ring counts; `outline: none` with nothing in its place does not;
     - whether a rule that styles an element on this page animates or transitions;
     - whether a `prefers-reduced-motion` rule exists.
   - These become the a11y, focus and motion gates, next to overflow and contrast.
+  - Reduced motion is read from the loaded stylesheet rules, not computed style: the anti-flake CSS sets animation and transition values to zero before anything is read. Token discipline and HTML parse read the master's files and run on the master only.
   - Motion counts only rules that match an element on the page. The first real run flagged create-next-app's home page `transition-colors`, which sits in the shared stylesheet but is not used by the preview route.
   - The pricing port passes all five gates (round 7, 0.00% diff).
 
