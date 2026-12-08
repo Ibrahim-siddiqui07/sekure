@@ -37,6 +37,19 @@ Scope: quality, not authorship. Where a paper only shows that agent code *differ
    - Survival verdicts flip with measurement choices [V, 2611.21784].
    - Calibration therefore needs hand labels per rule. Merge, revert or survival alone is not enough.
 
+## Decisions asked for by the lead
+
+1. **BLE001, E722 and S110 as tier A.**
+   - The "P 0.50 / 0.655" figures relayed for 2612.02421 do **not** appear in that paper's main text. I extracted the PDF and read §4.3.3. It reports recall 0.444 at false-alarm rates 0.099–0.199 on synthetic traps, and false-alarm rates of 0.69 (ruff) and 0.49 (pylint) on real correct controls. The authors call the real-code comparison non-informative. Its positive class is "the swallowed exception breaks a documented contract", not "slop". So it is weak evidence either way.
+   - Verdict: **S110 (handler body is only `pass`) stays A.** The closest measured detector, MDPI's Over-Protective Handler, has P 0.88. **E722 (bare `except:`) stays A** on semantics alone: it also catches `KeyboardInterrupt`/`SystemExit`. That is unmeasured, so say so.
+   - **BLE001 alone moves to B.** Developers suppress it on purpose (18.4% of Python suppressions [V]), and it has the worst false-alarm rate on real code [V]. A broad catch that also swallows still scores A through S110 or the handler-body check, because dedupe keeps the highest tier.
+2. **Per-KLOC normalization: defensible.** Agent differences vanish after churn normalization (2601.20109 [V]), and the main studies normalize per KLOC or per 100 added lines (2603.27130, 2609.17598). Two additions are needed:
+   - show the absolute count of new tier A findings in `--diff`;
+   - keep test-integrity findings unnormalized.
+3. **A–E bands: not defensible as calibrated.** They are acceptable only while labelled "uncalibrated".
+   - No published source supports 2/5/10/20, and the spec contradicts itself (lines 317 vs 327).
+   - Replace them with benchmark-percentile bands after the per-rule audit in (d).
+
 ## (a) Top 10 signals or techniques to add or strengthen
 
 Ranked by evidence × feasibility. "Now" means what `sekure slop` v1 does today.
