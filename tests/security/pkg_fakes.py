@@ -27,7 +27,7 @@ class FakeRegistry:
             raise AssertionError(f"no fake route for {url}")
         if isinstance(route, BaseException):
             raise route
-        status, reply_headers, chunks = route  # type: ignore[misc]
+        status, reply_headers, chunks = route  # type: ignore[misc] - a 3-tuple once the exception case is out
         pending = list(chunks)
 
         def read(_n: int) -> bytes:

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import paths
-from .fsutil import UnsafePathError, safe_write
+from .fsutil import UnsafePathError as UnsafePathError, safe_write  # re-exported for callers
 from .profile import PRIORITIES, build_profile
 from .tomlw import dumps
 

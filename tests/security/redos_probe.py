@@ -15,7 +15,7 @@ if __name__ == "__main__":
 
 from sekure.slop import comments as slop_comments, dupes as slop_dupes  # noqa: E402 - imported after the sys.path insert above
 from sekure.slop.files import Source  # noqa: E402 - imported after the sys.path insert above
-from sekure.security import ask_rules, bash_rules, engine, pkg_parse, pkg_registry, secret_rules, shellparse, warn_rules  # noqa: E402,E501
+from sekure.security import ask_rules, bash_rules, engine, pkg_parse, pkg_registry, secret_rules, shellparse, warn_rules  # noqa: E402,E501 - imported after the sys.path insert above
 
 
 SIZE = 64 * 1024

@@ -1,8 +1,6 @@
-import json
-
 import pytest
 
-from sekure import cli, library, migrate, paths
+from sekure import cli, library, migrate
 from tests.migrate_fixtures import CFG, make_home, snapshot
 
 

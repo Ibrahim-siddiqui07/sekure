@@ -115,5 +115,5 @@ def evaluate_post(tool_name: str, tool_input: Any, tool_response: Any) -> list[W
     """Warn-tier findings; empty on any error (warnings must never break a session)."""
     try:
         return warn_rules.check(tool_name, tool_input, tool_response)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a warning must never break the session
         return []

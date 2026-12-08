@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from sekure import matcher, skills  # noqa: E402
+from sekure import matcher, skills  # noqa: E402 - imported after the sys.path insert above
 
 DATASET = ROOT / "evals" / "routing.jsonl"
 MIN_PRECISION = 0.95

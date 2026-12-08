@@ -6,7 +6,6 @@ capped (MAX_NEST) and strings re-parsed as code (`sh -c`, `eval`, "$(..)") are c
 from __future__ import annotations
 
 import codecs
-import os
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -65,19 +64,19 @@ class Command:
 
     def add_redir(self, op: str, target: str) -> None:
         if self.redirs:
-            self.redirs.append((op, target))  # type: ignore[union-attr]
+            self.redirs.append((op, target))  # type: ignore[union-attr] - truthy means a list, not the shared _NONE
         else:
             self.redirs = [(op, target)]
 
     def add_sub(self, sub: Sub) -> None:
         if self.subs:
-            self.subs.append(sub)  # type: ignore[union-attr]
+            self.subs.append(sub)  # type: ignore[union-attr] - truthy means a list, not the shared _NONE
         else:
             self.subs = [sub]
 
     def add_live(self, word: str) -> None:
         if self.live:
-            self.live.append(word)  # type: ignore[union-attr]
+            self.live.append(word)  # type: ignore[union-attr] - truthy means a list, not the shared _NONE
         else:
             self.live = [word]
 
@@ -94,6 +93,9 @@ class Command:
     def evals(self) -> bool:
         """`eval` appears among the wrappers: the remaining words are shell code."""
         return any(w.rpartition("/")[2] == "eval" for w in self.words[: len(self.words) - len(self.argv)])
+
+
+Pipeline = list[Command]  # commands joined by |
 
 
 class TooComplex(ValueError):
