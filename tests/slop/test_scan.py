@@ -1,3 +1,7 @@
+import shutil
+
+import pytest
+
 from sekure.slop import scan
 
 from .helpers import commit_all, git, init_repo, install_fake_ruff, install_fake_tool, ruff_item, write
@@ -188,3 +192,63 @@ def test_js_catch_that_only_logs_is_swallowed(tmp_path, monkeypatch):
     install_fake_tool(tmp_path / "bin", monkeypatch, "biome", {"diagnostics": []}, exit_code=0)
     result = scan.scan(root, [])
     assert [(f.line, f.signal, f.tier) for f in result.findings] == [(1, "swallowed-error", "A")]
+
+
+E2E_PY = '''def handler(items, unused):
+    import os  # a module-level import repeated would be a redefinition (F811), not a second F401
+    total = 0
+    for item in items:
+        try:
+            total += process(item)
+        except Exception:
+            pass
+    # increment the counter
+    total += 1
+    # Step 2: return the total
+    print(total)
+    # Initialize the cache
+    cache = {}
+    # ... rest of the code unchanged
+    return cache  # noqa
+
+
+def other(a, b, c, d, e, f, g):
+    try:
+        return a(b)
+    except:
+        return None
+'''
+E2E_TS = '''export function run(items: any[]) {
+  try { work(items); } catch (e) {}
+  try { work(items); } catch (e) { console.error(e); }
+  // TODO: retry
+  console.log(items);
+  return items.length == 0;
+}
+'''
+
+
+@pytest.mark.skipif(shutil.which("ruff") is None, reason="ruff not installed")
+def test_end_to_end_density_is_size_invariant(tmp_path):
+    """A file concatenated with itself has twice the lines and twice the findings: the density must not move.
+    Duplication is left out: by design it flags the second copy."""
+    def run(copies, name):
+        root = init_repo(tmp_path / name)
+        write(root, "a.py", E2E_PY * 15 * copies)  # above the 200-line KLOC floor
+        write(root, "web/a.ts", E2E_TS * 10 * copies)
+        commit_all(root)
+        return scan.scan(root, [])
+
+    once, twice = run(1, "once"), run(2, "twice")
+    assert once.graded_lines > 200
+    counts = {s: st.count for s, st in once.signals.items() if s != "duplicated-block"}
+    assert sum(counts.values()) >= 10
+    assert {s: st.count for s, st in twice.signals.items() if s != "duplicated-block"} == {
+        s: 2 * c for s, c in counts.items()}
+    assert twice.graded_lines == 2 * once.graded_lines and twice.logical_lines == 2 * once.logical_lines
+
+    def density(result):
+        weight = sum(f.weight for f in result.findings if f.signal != "duplicated-block" and f.path.endswith(".py"))
+        return weight / result.kloc
+
+    assert density(twice) == pytest.approx(density(once))
