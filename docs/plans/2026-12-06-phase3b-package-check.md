@@ -83,4 +83,4 @@ Tests: a corpus `tests/security/corpus_pkg.py` of (command → expected names / 
 - Mark the spec status "3b implemented" with any further deviations recorded in the decisions list.
 
 ## After the builder
-Opus security review (focus: false denies, budget overrun, cache trust, parse confusion); replay its findings by hand; real-history scan with the network on; live e2e with `claude -p` (a planted `npm install <random-name>` is denied, `npm install left-pad` runs); vault status in `~/Caspian/Core/Projects/Sekure.md`.
+Opus security review (focus: false denies, budget overrun, cache trust, parse confusion); replay its findings by hand; real-history scan with the network on; live e2e with `claude -p` (a planted `npm install <random-name>` is denied, `npm install left-pad` runs); record the status in the maintainer's private notes.

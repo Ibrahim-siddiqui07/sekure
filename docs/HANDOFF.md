@@ -46,4 +46,4 @@ Read this first in a new session. The repo is `~/Developer/agents/sekure` and is
 - **zsh does not word-split `$VAR`.** Pass CLI flags as separate quoted arguments.
 - **Builders** work in a git worktree when the main checkout is in use. Merge with `--ff-only` when possible.
 - **Security-critical code** gets an independent opus review before merge, and the findings are replayed by hand.
-- **Vault:** status goes into `~/Caspian/Core/Projects/Sekure.md` as dated sections, and decisions go into `Decisions/`.
+- **Project notes:** status and decisions also go into the maintainer's private notes (outside this repo).

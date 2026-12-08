@@ -1,2 +1,8 @@
-bd54a373c3c8cf49bc9de6ade61b9c8b87a0586b:tests/test_detect.py:generic-api-key:33
+# Reviewed false positives, so gitleaks stays a hard gate in CI.
+# A test fixture: the warn tier must flag this fake key.
+tests/security/test_warn_rules.py:generic-api-key:14
+b27fc30adf088afd1f3ebcec4f3f67e574fada12:tests/security/test_warn_rules.py:generic-api-key:14
+# Directory names in a test and in the Phase 1a plan ("src/auth", "app/money").
+tests/test_detect.py:generic-api-key:33
+docs/plans/2026-12-06-phase1a-core-runtime.md:generic-api-key:1771
 ba3f8275baa65a0319d395678d99ade95f5ee1c5:docs/plans/2026-12-06-phase1a-core-runtime.md:generic-api-key:1732
