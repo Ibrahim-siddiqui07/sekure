@@ -362,6 +362,9 @@ Tools: gitleaks (per edit), semgrep CE + bandit (single file), osv-scanner (depe
     - **Narration:** step-narration patterns ("Step 1:", "First, we…", "Now we…", "Here we…", "This function returns…", an imperative from a closed verb list followed by an article: "Initialize the…", "Create a new…") join the token-overlap rule. A file's narrating comments count only when it has **at least 3** (MDPI Narrative Comment P 0.91 with that threshold). Still tier B; a reason word skips the comment.
     - **Absolute tier-A count** (graded languages only) is printed next to the density (and as `tier_a_count` in JSON), and `--diff` lists every tier-A finding even at grade A: one swallowed error in a 2,000-line diff must not disappear into the denominator. `--ratchet` already gates on counts.
   - **Complexity is not comparable across languages.** Python uses ruff `C901` (cyclomatic) at 15 and TS/JS uses Biome `noExcessiveCognitiveComplexity` (cognitive) at 15. Same number, different metrics, so the Python and TS/JS grades are not directly comparable.
+  - **Known limits (accepted after review):**
+    - A duplicated block that grows stays one finding: `--ratchet` counts blocks, not duplicated lines, so copying more lines into an existing duplicate does not make the file worse.
+    - `--diff` reports findings on changed lines only, so a change that causes a finding on an unchanged line (removing the last use of an import makes it unused) is missed. `--ratchet`, which compares whole-file counts, catches it; it is the gate.
   - **v1 limitation:** `C901`, `PLR0913` and cognitive complexity anchor on the function's first line, so in `--diff` mode an edit inside a function body does not surface them.
 
 ### Phase 5: 4by1
