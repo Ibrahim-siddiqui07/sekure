@@ -161,3 +161,38 @@ def test_gate_dict_shape():
     assert gate.to_dict() == {"name": "x", "passed": False, "findings": [{"file": "f", "line": 2, "message": "m"}],
                               "notes": ["n"]}
     assert gates.Finding("f", 0, "m").render() == "f: m"
+
+
+def test_parser_internal_errors_become_a_parse_finding(monkeypatch):
+    """Python 3.11.0's html.parser raises AssertionError on input like '<![<![': never crash, report it."""
+    parser = gates.parse_master("<!doctype html><main><![<![<![", "m.html")   # must not raise on any version
+    assert parser is not None
+
+    def broken(self, data):
+        raise AssertionError("expected name token")
+
+    monkeypatch.setattr(gates._MasterParser, "feed", broken)
+    parser = gates.parse_master("<!doctype html><main></main>", "m.html")
+    assert any("could not be parsed" in f.message for f in parser.parse)
+
+
+def test_old_html_parser_refuses_large_html_with_a_clear_message(monkeypatch, tmp_path):
+    """Python 3.11.0-3.11.13, 3.12.0-3.12.11 and 3.13.0-3.13.5 have a quadratic html.parser (measured)."""
+    page = tmp_path / "m.html"
+    page.write_text("<!doctype html><main>" + "<p>x</p>" * (17 * 1024 // 8) + "</main>")
+    monkeypatch.setattr(gates, "QUADRATIC_PARSER", True)
+    parse = next(g for g in gates.static_gates(page) if g.name == "parse")
+    assert len(parse.findings) == 1 and "over 16 KB" in parse.findings[0].message
+    small = tmp_path / "s.html"
+    small.write_text("<!doctype html><main>" + "<p>x</p>" * (15 * 1024 // 8) + "</main>")
+    assert next(g for g in gates.static_gates(small) if g.name == "parse").findings == []
+    assert "quadratic" in parse.findings[0].message and "3.11.14" in parse.findings[0].message
+    monkeypatch.setattr(gates, "QUADRATIC_PARSER", False)
+    assert next(g for g in gates.static_gates(page) if g.name == "parse").findings == []
+
+
+def test_quadratic_parser_versions():
+    assert gates.quadratic_parser((3, 11, 0)) and gates.quadratic_parser((3, 11, 13))
+    assert not gates.quadratic_parser((3, 11, 14)) and not gates.quadratic_parser((3, 12, 12))
+    assert gates.quadratic_parser((3, 12, 11)) and gates.quadratic_parser((3, 13, 5))
+    assert not gates.quadratic_parser((3, 13, 6)) and not gates.quadratic_parser((3, 14, 0))

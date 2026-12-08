@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 
 import pytest
@@ -70,8 +71,22 @@ def test_capture_tokens_check_end_to_end(fake, tmp_path, capsys, monkeypatch):
         assert path.startswith(str(cap.run_dir(run))) and path.endswith(".png")
     compare = (cap.run_dir(run) / "rounds" / "01" / "compare-390.html").read_text()
     assert "reference 390px" in compare and (cap.run_dir(run) / "ref" / "390.png").as_uri() in compare
+    assert report["ssim"]["1440"]["card-1"] == {"ssim": 0.97, "gated": True}
+    assert [Path(z).name for z in report["zooms"]["1440"]][:1] == ["zoom-1440-card-1.png"]
+    assert "zoomed crops (2x, reference left):" in out
     assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run, "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["round"] == 2
+
+
+def test_check_fails_a_region_that_looks_different(fake, tmp_path, capsys, monkeypatch):
+    fake.set_captures({str(w): section(width=w) for w in WIDTHS}, {str(w): section(width=w, refs=True) for w in WIDTHS})
+    run = cap.capture("https://example.invalid/", "#s")
+    folder = make_master(tmp_path)
+    fake.env("FAKE_AB_SSIM", "0.4")
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 1
+    out = capsys.readouterr().out
+    assert "card-1 (e3): looks different from the reference (SSIM 0.40, limit 0.7)" in out
+    assert "title (e1): text-only region, SSIM 0.40 (reported, not gated)" in out
 
 
 def test_check_fails_with_exit_1_and_lists_findings(fake, tmp_path, capsys):
@@ -169,3 +184,81 @@ def test_ui_check_real_browser(tmp_path, real_ab, capsys):
     assert report["match"]["score"] == 100
     png = report["images"]["800"]
     assert open(png, "rb").read(8) == b"\x89PNG\r\n\x1a\n"
+
+
+def test_tokens_with_an_unknown_forced_font_is_a_usage_error(fake, tmp_path, capsys):
+    run = cap.capture("https://example.invalid/", "#s")
+    assert cli.main(["ui", "tokens", run, "--no-font", "--font", "Comic Sans MS"]) == 2
+    assert "not in the font table" in capsys.readouterr().err
+    assert cli.main(["ui", "tokens", run, "--no-font", "--font", "Inter Tight"]) == 0
+    assert "Inter Tight (OFL-1.1, forced" in capsys.readouterr().out
+
+
+def test_font_unavailable_fails_until_the_gap_is_accepted(fake, tmp_path, capsys):
+    from sekure.ui import tokens
+
+    odd = {}
+    for w in WIDTHS:
+        odd[str(w)] = section(width=w)
+        odd[str(w)]["ts"] = [[0, 400, 0, 1, 30.0, 0.2265, 0.0948]]   # far wider than any font in the table
+    fake.set_captures(odd, {str(w): section(width=w, refs=True) for w in WIDTHS})
+    run = cap.capture("https://example.invalid/", "#s")
+    folder = make_master(tmp_path)
+    tokens.write_tokens(run, None)
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 1
+    out = capsys.readouterr().out
+    assert "font: FAIL" in out and "font-unavailable: no available font matches Inter within the limits" in out
+    assert "the closest is " in out and "advance -" in out and f"sekure ui tokens {run} --font <family>" in out
+    assert "--accept-font-gap" in out
+    tokens.write_tokens(run, None, font="Inter")   # the master renders Inter, so its gap is the one to accept
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run, "--accept-font-gap"]) == 0
+    out = capsys.readouterr().out
+    assert "font: gap accepted by the user (--accept-font-gap)" in out
+    report = json.loads(sorted((cap.run_dir(run) / "rounds").glob("*/report.json"))[-1].read_text())
+    assert report["font"]["accepted"] and report["font"]["findings"]
+    notes = [n for r in report["match"]["widths"].values() for n in r["notes"]]
+    assert any(n.startswith("accepted font gap: ") and "narrower" in n for n in notes)
+
+
+
+def test_accepting_the_font_gap_only_covers_text_in_the_unfitting_font():
+    matched = {"missing_widths": [], "passed": False, "widths": {"1440": {
+        "passed": False, "notes": [],
+        "findings": ["a (e1) 12px text: type wider than the reference by 20.0% (limit 2%)",
+                     "a (e1) 14px text: type heavier than the reference: stem +30% (limit 6%; ink +20%, diagnostic)",
+                     "b (e9): type lighter than the reference: stem -9% (limit 6%; ink -6%, diagnostic)"],
+        "pairs": [{"id": "a", "ref": "e1", "type": {"12": {"master": {"ff": 1}}, "14": {"master": {"ff": 0}}}},
+                  {"id": "b", "ref": "e9", "type": {"12": {"master": {"ff": 1}}}}]}}}
+    caps = {"1440": {"fonts": [["Cal Sans UI", "sans-serif"], ["JetBrains Mono", "ui-monospace"]]}}
+    uck.accept_font_gap(matched, caps, {"JetBrains Mono"})
+    result = matched["widths"]["1440"]
+    assert result["findings"] == [
+        "a (e1) 14px text: type heavier than the reference: stem +30% (limit 6%; ink +20%, diagnostic)"]
+    assert len(result["notes"]) == 2 and all(n.startswith("accepted font gap: ") for n in result["notes"])
+    assert not result["passed"] and not matched["passed"]
+
+
+def test_check_warns_when_the_reference_predates_a_measurement_fix(fake, tmp_path, capsys):
+    run = cap.capture("https://example.invalid/", "#pricing")
+    folder = make_master(tmp_path)
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 0
+    assert "recapture recommended" not in capsys.readouterr().out
+    path = cap.run_dir(run) / "capture.json"
+    data = json.loads(path.read_text())
+    del data["code"]                                    # captured before capture codes existed
+    path.write_text(json.dumps(data))
+    assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 0   # a warning, not a failure
+    out = capsys.readouterr().out
+    assert "warning: the reference was captured before these measurement fixes" in out
+    assert "border width from any side (f73be5f)" in out and "box-shadow rings" in out
+    assert "recapture recommended" in out
+
+
+def test_stale_warning_names_unmeasured_thickness_on_old_schema_references():
+    old = {"version": 3, "widths": {"1440": {"els": []}}}
+    warning = " ".join(uck.stale_capture(old))
+    assert "thickness not measured: recapture" in warning and "schema 3" in warning
+    assert "border width from any side (f73be5f)" in warning
+    assert "thickness not measured" in " ".join(uck.stale_capture({"version": 3}))
+    current = {"version": cap.SCHEMA_VERSION, "code": cap.CAPTURE_CODE, "widths": {"1440": {"els": [], "ts": []}}}
+    assert uck.stale_capture(current) == []

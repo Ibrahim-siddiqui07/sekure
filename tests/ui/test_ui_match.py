@@ -245,7 +245,7 @@ def test_decorative_must_be_boolean():
 
 
 def test_ui1_round5_wireframe_card_fails_density_but_nothing_else():
-    """Regression: this box-only card passed UI-1 at score 100. Only the density gate may reject it."""
+    """Regression: this box-only card passed UI-1 at score 100. Its boxes still match; density rejects it."""
     from pathlib import Path
 
     fixture = json.loads((Path(__file__).parent / "fixtures" / "wireframe_card.json").read_text())
@@ -255,5 +255,6 @@ def test_ui1_round5_wireframe_card_fails_density_but_nothing_else():
     assert not result["passed"]
     assert "card-1 (e1): content too sparse: 10 elements vs 35 in the reference (needs at least 40%)" in findings
     assert "card-1 (e1): missing graphic content that the reference has" in findings
-    others = [f for f in findings if "content" not in f and not f.startswith(("type scale", "spacing"))]
-    assert others == []
+    boxes = [f for f in findings if "off by" in f or "columns" in f]
+    assert boxes == [], "its boxes match; density (and, since UI-2, region style) is what rejects it"
+    assert "card-1 (e1): shadow in the reference only" in findings

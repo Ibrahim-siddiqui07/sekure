@@ -216,12 +216,18 @@ def cmd_skills_disable(args: argparse.Namespace) -> int:
 def _ui(run):
     """UI commands import lazily (hooks never pay for them) and map tool failures to exit 2."""
     def wrapped(args: argparse.Namespace) -> int:
+        import http.client
+
         from .ui.browser import UiError
+        from .ui.similarity import SimilarityError
 
         try:
             return run(args)
-        except UiError as exc:
+        except (UiError, SimilarityError) as exc:
             print(f"sekure: {exc}", file=sys.stderr)
+            return 2
+        except http.client.HTTPException as exc:
+            print(f"sekure: invalid HTTP response ({type(exc).__name__}: {str(exc)[:120]})", file=sys.stderr)
             return 2
     return wrapped
 
@@ -264,9 +270,14 @@ def cmd_ui_capture(args: argparse.Namespace) -> int:
 
 @_ui
 def cmd_ui_tokens(args: argparse.Namespace) -> int:
-    from .ui import tokens as uit
+    from .ui import fonts as uif, tokens as uit
 
-    path, notes = uit.write_tokens(args.run, Path(args.out) if args.out else None, fetch=not args.no_font)
+    try:
+        path, notes = uit.write_tokens(args.run, Path(args.out) if args.out else None, fetch=not args.no_font,
+                                       font=args.font)
+    except uif.FontError as exc:
+        print(f"sekure: {exc}", file=sys.stderr)
+        return 2
     print(f"wrote {path}")
     for note in notes:
         print(f"font: {note}")
@@ -279,8 +290,34 @@ def cmd_ui_check(args: argparse.Namespace) -> int:
     from .ui import browser as uib, check as uck
 
     uib.require_tool()
-    report = uck.check(Path(args.master), args.run, Path(args.manifest) if args.manifest else None)
+    report = uck.check(Path(args.master), args.run, Path(args.manifest) if args.manifest else None,
+                       accept_gap=args.accept_font_gap)
     print(json.dumps(report, indent=1, sort_keys=True) if args.json else uck.render(report))
+    return 0 if report["passed"] else 1
+
+
+@_ui
+def cmd_ui_port(args: argparse.Namespace) -> int:
+    from .ui import port as uip
+
+    project = Path(args.project)
+    stack = uip.detect(project)
+    print(f"stack: {stack.describe()}")
+    for path in uip.emit(stack, args.run, project, force=args.force):
+        print(f"wrote {path.relative_to(project.resolve()) if path.is_absolute() else path}")
+    print(f"next: write the components, a preview route that renders the master's section, then "
+          f"sekure ui port-check {args.project} --run {args.run} --master <master.html> --route <route>")
+    return 0
+
+
+@_ui
+def cmd_ui_port_check(args: argparse.Namespace) -> int:
+    from .ui import browser as uib, portcheck as upc
+
+    uib.require_tool()
+    report = upc.check(Path(args.project), args.run, Path(args.master), args.route, build=not args.no_build,
+                       run_project=args.run_project, keep_env=args.keep_env)
+    print(json.dumps(report, indent=1, sort_keys=True) if args.json else upc.render(report))
     return 0 if report["passed"] else 1
 
 
@@ -299,14 +336,36 @@ def _add_ui(sub: argparse._SubParsersAction) -> None:
     tokens_p.add_argument("run")
     tokens_p.add_argument("--out", help="also write tokens.css into this folder")
     tokens_p.add_argument("--no-font", action="store_true",
-                          help="do not fetch the chosen free font (from Google Fonts) into the run")
+                          help="do not fetch the chosen free font into the run")
+    tokens_p.add_argument("--font", help="use this family from the font table for the main font (e.g. after a "
+                                         "font-unavailable finding)")
     tokens_p.set_defaults(fn=cmd_ui_tokens)
     check_p = actions.add_parser("check", help="one round: capture the master, run gates and the structural match")
     check_p.add_argument("master", help="the master's HTML file")
     check_p.add_argument("--run", required=True)
     check_p.add_argument("--manifest", help="default: manifest.json next to the master")
     check_p.add_argument("--json", action="store_true")
+    check_p.add_argument("--accept-font-gap", action="store_true",
+                         help="accept a font-unavailable gap explicitly (the report records it)")
     check_p.set_defaults(fn=cmd_ui_check)
+    port_p = actions.add_parser("port", help="detect the project's stack and write the run's tokens and fonts into it")
+    port_p.add_argument("project")
+    port_p.add_argument("--run", required=True)
+    port_p.add_argument("--force", action="store_true", help="overwrite sekure/ files that were changed since")
+    port_p.set_defaults(fn=cmd_ui_port)
+    pc_p = actions.add_parser("port-check", help="one port round: build, serve, and diff the port against the master")
+    pc_p.add_argument("project")
+    pc_p.add_argument("--run", required=True)
+    pc_p.add_argument("--master", required=True, help="the master's HTML file")
+    pc_p.add_argument("--route", default="/sekure-preview", help="path of the preview route (default /sekure-preview)")
+    pc_p.add_argument("--no-build", action="store_true", help="serve the existing build")
+    pc_p.add_argument("--run-project", action="store_true",
+                      help="consent to running the project's own build and server (its configs, plugins and "
+                           "dependencies execute on this machine); ask the user first")
+    pc_p.add_argument("--keep-env", action="store_true",
+                      help="pass secret-looking environment variables to the build and server too")
+    pc_p.add_argument("--json", action="store_true")
+    pc_p.set_defaults(fn=cmd_ui_port_check)
 
 
 def _add_migrate(sub: argparse._SubParsersAction) -> None:

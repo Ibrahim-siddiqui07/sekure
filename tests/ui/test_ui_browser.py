@@ -54,7 +54,7 @@ def test_wrapper_commands_and_order(fake, tmp_path):
         s.screenshot(tmp_path / "full.png", full=True)
         diff = s.diff(shot, tmp_path / "d.png", selector="#pricing")
     assert shot.read_bytes().startswith(b"\x89PNG")
-    assert diff == {"mismatchPercentage": 0.0, "differentPixels": 0, "totalPixels": 100}
+    assert diff == {"mismatchPercentage": 0.0, "differentPixels": 0, "totalPixels": 100, "dimensionMismatch": None}
     calls = fake.calls()
     assert calls[0] == ["open", "--", "file:///x/index.html"]
     assert calls[1] == ["set", "viewport", "1440", "900"]

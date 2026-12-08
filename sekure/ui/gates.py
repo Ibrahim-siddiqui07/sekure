@@ -1,6 +1,7 @@
 """Deterministic quality gates for an HTML/CSS master. Each gate returns pass/fail plus file:line findings."""
 from __future__ import annotations
 
+import sys
 from dataclasses import asdict, dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
@@ -9,6 +10,19 @@ from .. import fsutil
 from . import css
 
 MAX_HTML_BYTES = 2 * 1024 * 1024
+# html.parser is quadratic on unclosed tags ("<a <a <a…") before these patch releases (measured with uv's CPython
+# builds: 3.11.13, 3.12.11 and 3.13.5 are slow; 3.11.14, 3.12.12 and 3.13.6 are linear). On 3.11.0 hostile input
+# takes 0.6 s at 8 KB, 2.6 s at 16 KB, 10 s at 32 KB and 50 s at 64 KB, so slow Pythons parse at most 16 KB.
+PARSER_FIXED = {(3, 11): 14, (3, 12): 12, (3, 13): 6}
+SLOW_PARSER_MAX_BYTES = 16 * 1024
+
+
+def quadratic_parser(version: tuple = tuple(sys.version_info[:3])) -> bool:
+    fixed = PARSER_FIXED.get(tuple(version[:2]))
+    return fixed is not None and version[2] < fixed
+
+
+QUADRATIC_PARSER = quadratic_parser()
 MAX_CSS_BYTES = 1024 * 1024
 CONTRAST_TEXT = 4.5
 CONTRAST_LARGE = 3.0
@@ -178,7 +192,11 @@ class _MasterParser(HTMLParser):
 
 def parse_master(html: str, name: str) -> _MasterParser:
     parser = _MasterParser(name)
-    parser.feed(html)
+    try:
+        parser.feed(html)
+    except AssertionError as exc:   # some html.parser versions (3.11.0) assert on malformed declarations like "<!["
+        parser.parse.append(Finding(name, 0, f"the HTML could not be parsed ({exc}); fix malformed markup"))
+        return parser
     parser.finish()
     return parser
 
@@ -256,6 +274,12 @@ def static_gates(master: Path) -> list[Gate]:
     raw = fsutil.read_capped(master, MAX_HTML_BYTES)
     if raw is None:
         raise FileNotFoundError(f"{master} not found")
+    if QUADRATIC_PARSER and len(raw) > SLOW_PARSER_MAX_BYTES:
+        version = ".".join(str(v) for v in sys.version_info[:3])
+        message = (f"{name} is {len(raw) // 1024} KB, over 16 KB: Python {version}'s html.parser is quadratic on "
+                   "unclosed tags, so the ui gates refuse large HTML here (fixed in Python 3.11.14, 3.12.12 and "
+                   "3.13.6). Split the master or use a newer Python.")
+        return [Gate("parse", [Finding(name, 0, message)])]
     parser = parse_master(raw.decode("utf-8", errors="replace"), name)
     parse_gate = Gate("parse", list(parser.parse))
     sheets = list(parser.styles)

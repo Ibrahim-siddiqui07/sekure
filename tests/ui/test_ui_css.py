@@ -3,7 +3,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from sekure.ui import css
+import pytest
+
+from sekure.ui import css, gates
 
 ROOT = Path(__file__).parents[2]
 PROBE = Path(__file__).with_name("linear_probe.py")
@@ -68,6 +70,8 @@ def test_parse_inline_and_errors():
     assert {m for _, m in css.parse("a{b:url(c").errors} >= {"unterminated url()"}
 
 
+@pytest.mark.skipif(gates.QUADRATIC_PARSER, reason="this Python's html.parser is quadratic on unclosed tags (fixed in "
+                                                   "3.11.14, 3.12.12 and 3.13.6); the ui gates cap HTML at 16 KB here")
 def test_parsers_are_linear_on_adversarial_64kb():
     proc = subprocess.run([sys.executable, "-I", str(PROBE), str(ROOT)], capture_output=True, text=True, timeout=600)
     assert proc.returncode == 0, proc.stderr[-2000:]

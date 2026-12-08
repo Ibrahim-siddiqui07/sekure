@@ -134,3 +134,243 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
 - **Judge:** a close match. The plan names look slightly heavier in the master.
 - Roots to pass took 2.5 min.
 - **Images viewed:** 4 for cal.com (the reference 1440, compare r1 1440, compare r2 390, compare r3 1440) and 3 for pricing (the roots tile, compare r2 1440, compare r4 768).
+
+## UI-2 as built
+
+### Part A: precision
+- **Capture schema v4.**
+  - Each text element now points (`s`) at a measured text style `ts = [font, weight, italic, web font matched, advance, ink, stem]`.
+  - Each element carries its widest border (`bw`, `bc`).
+  - Styles are measured by `fonts.MEASURE_JS`, shared with the free-font table measurement, on Sekure's own string at 192 px:
+    - advance = `measureText` width per em;
+    - ink = pixels with alpha ≥ 128 / (advance × size);
+    - stem = the mean of the median inked run on five rows between 0.3 and 0.7 x-height.
+  - 96 px was too coarse: a 1 px stem step was 10%, above the 6% limit. The canvas waits for `document.fonts.load`, and `wf` records whether a web font matched.
+- **Thickness, per region and per text size.**
+  - The reference's three largest text sizes (by area) are each paired with a master size within 10%. The dominant style at each size is compared:
+    - weight and italic must be equal;
+    - letter-spacing within 0.01 em;
+    - advance within 2% (`ADVANCE_LIMIT`);
+    - ink and stem within 6% (`THICKNESS_LIMIT`).
+  - A finding reads, for example, `card-1 (e5) 14px text: type heavier than the reference: ink +29%, stem +57% (limit 6%)`.
+  - Per-size pairing replaced a region-wide dominant style, which compared a card's 700 title against the master's 400 body.
+- **Region style** (`precision.style`, each limit a named constant):
+  - composited background and area-dominant text colour, ΔE ≤ 3;
+  - border width (0.5 px) and composited border colour;
+  - radius within 1 px;
+  - shadow on both sides or neither;
+  - opacity within 0.05;
+  - the most common SVG icon size, within 1 px.
+- **Font cut by measurement.**
+  - `MEASURED` holds advance, ink and stem at 400–700 for 86 free families. The table grew by 31 sans families in this phase, including condensed cuts, because none of the original 55 came close to cal.com's text cut.
+  - `choose()` picks the family with the smallest area-weighted mean error across the reference's styles. It keeps the named family when that family is within 0.03 of the best.
+  - The licence text comes from `raw.githubusercontent.com/google/fonts` and is stored next to the font. If the download fails, a generated notice is written instead.
+  - Fixes found on the way:
+    - Roboto, Roboto Mono, Arimo and Cousine are now OFL in the Google Fonts repo, so their labels were corrected.
+    - Google sometimes serves dynamic `/l/font?kit=…` URLs. The fetcher accepts these (same host, no `..`), which fixed a fetch that silently fell back to the system font.
+    - Variable fonts that share one file are downloaded once.
+- **Region SSIM** (`similarity.py`):
+  - **Method.** Both screenshots go into a local page as data: URIs, because file:// images taint the canvas. Each region is copied 1:1, box-averaged to 32 px wide, given a Gaussian blur (σ 1.5) in plain JS, and compared with 7×7 grayscale SSIM.
+  - **Determinism.** Canvas scaling and `filter: blur` gave run-to-run differences of up to 0.02, so both steps are now done in plain arithmetic.
+  - **Not gated:** text-only regions, and regions more than 25% photo or video in the reference (clean-room shapes never match a photo). Both are still reported.
+  - **Calibration**, gated regions at three widths, measured with the shipped code:
+
+    | Master | Min | Median | Under 0.75 |
+    |---|---|---|---|
+    | cal.com UI-1.5 round 3 | 0.746 (panel-1 at 390) | 0.896 | 1 of 21 |
+    | pricing UI-1.5 round 4 | 0.826 | 0.905 | 0 of 12 |
+    | UI-1 wireframe | 0.441 | 0.731 | 14 of 21 |
+
+    `SSIM_LIMIT = 0.75`. The margin is thin at 390, where crops are tall and narrow.
+  - Media share clips each photo to its parent box: cal.com's avatars are 256 px images cropped by 64 px circles, and counting the whole images had wrongly excluded two regions.
+- **Zoom crops.** Each round writes 2× side-by-sides of the failing regions and the three least similar (at most 8 per width), capped at 640 px per side. Wide cards are therefore shown smaller than 2×.
+- **cal.com before/after** (run `20261208-051652-b59750`):
+
+  | Round | Change | Thickness at 14 px body | Title (700) |
+  |---|---|---|---|
+  | 1 | UI-1.5 master, Cal Sans display cut | ink +29%, stem +57%, advance +4.3% | ink +13%, stem +19% |
+  | 2 | font only → Roboto (55-family table) | ink −13%, stem 0%, advance +7.4% | |
+  | 3 | Inter Tight chosen, but fell back to the system font (kit-URL bug) | | |
+  | 4 | Inter Tight loaded | ink −9%, stem −4%, advance +3.8% | ink −2%, stem +9%, advance +4.6% |
+  | 5 | the master's own weights and box style fixed | | |
+
+  - In round 1, 27 thickness findings appeared at each width.
+  - In round 5, style findings fell from 21 to 5 and weight findings from 8 to 5. Removing card borders moved one row by 21 px, which the 16 px cap caught.
+  - **Per-limit check:** every family in the table was checked against each limit separately at the reference's 400–700 styles. None passes all twelve checks (advance, ink and stem at four weights).
+    - Fewest violations: Asap Condensed, 5 of 12, but its advance is 12–18% too narrow.
+    - Inter Tight: 6 of 12.
+    - So the mean-error objective is kept.
+  - **Diagnostic, not a gate:** ink × advance (total ink per string) for Inter Tight 400 is −5.3% against the reference, versus −9% for density alone. Part of the "lighter" result is width.
+  - **Result:** the display cut fails as required. The measured pick cuts the error by about two thirds and brings stem within the limit, but ink and advance still fail. No free family in the table renders cal.com's text cut within 6% ink and 2% advance. The thickness check therefore does not pass after the fix; the limits were not loosened to make it pass.
+  - `tests/ui/fixtures/calcom_type.json` holds these numbers.
+
+### Part A, after the lead's decisions (font source, thickness metric, SSIM)
+- **Font sources.** The clean-room rule forbids the reference site's assets. A family's official open-licence release is not one of them.
+  - `fonts.OFFICIAL_REPOS` is a bundled allow-list, pinned to a commit:
+    - `calcom/font` at `5f31683`: 48 cuts, including Cal Sans, Text, UI, Micro, A11y, Geo, Tall and Sharp;
+    - `rsms/inter`: Inter Display.
+  - Geist and Inter come from Google Fonts. Nothing is ever searched for at runtime or taken from the page.
+  - The licence file is downloaded from the same commit and must state OFL-1.1 or Apache-2.0 before any font file is fetched. An official family whose licence cannot be verified is refused. A Google licence without the licence name becomes the "could not download" notice.
+  - The source and licence are written in `tokens.css` and in `<run>/fonts/LICENSE`, which records every family, its source, its licence URL and the licence text.
+  - calcom/font's Cal Sans 2.020 has four real weights, so it supersedes Google's older single-weight Cal Sans.
+  - Every cut was measured like the Google table and is a candidate.
+  - **Download checks.**
+    - Only https URLs on the fixed hosts are fetched, and the final URL after redirects must pass the same check.
+    - The body must match `Content-Length`; a short read is an error.
+    - A family's weights are written under temporary names and renamed into the cache only when every weight and the licence succeeded.
+    - Official files and licences must match the SHA-256 pinned in `fonts.OFFICIAL_SHA256` (198 files at the pinned commits).
+    - A Google Fonts licence must name the licence with its version (`SIL Open Font License` and `Version 1.1`, or `Apache License` and `Version 2.0`) and must not negate it ("not released under", "not licensed under", and similar).
+    - A cached fallback notice is retried and never reported as verified. `tokens.json` records `licence_verified`, and the tokens notes say "licence text NOT verified" when it is false.
+- **Chooser.**
+  - Ranking is:
+    1. whether every reference style fits the gate limits (stem ≤ 6%, advance ≤ 2%);
+    2. the area-weighted mean of |advance| + |stem|. Ink is dropped because it moves with width.
+  - A cut of the named family (key prefix, e.g. `calsans` → `Cal Sans UI`) is preferred when it fits or is within 0.03 of the best.
+  - `tokens --font <family>` forces a family (reason `forced`). Each font entry records `gap`: the worst style's weight, advance, stem, ink and whether all styles fit.
+- **Thickness gate.** Stem width ≤ 6%. Advance (≤ 2%), weight and style are gated as before. Ink density is printed as a diagnostic in the finding, or as a note when only ink is off, and never gates.
+- **font-unavailable.** When the run's chosen font does not fit, `check` adds a font finding. It names the closest font, its stem and advance gap, and the fix (`--font`, or the brand's own licensed files).
+  - The gate fails until `check --accept-font-gap`. That flag turns stem and advance findings into "accepted font gap" notes, but only on text the master renders in a family whose gap does not fit. Stem and advance on text in a fitting font, weight, style and everything else still gate.
+  - The report records `font.accepted`. Nothing passes silently.
+- **SSIM limit 0.70.** Gated regions at all widths, at 32 px:
+
+  | Master | Min | Median | Under 0.70 |
+  |---|---|---|---|
+  | cal.com round 3 | 0.746 | 0.896 | 0 of 21 |
+  | pricing | 0.826 | 0.905 | 0 of 12 |
+  | wireframe | 0.441 | 0.731 | 9 of 21 |
+
+  - The density gate is what rejects the wireframe.
+  - At 64 px, cal.com drops to a minimum of 0.723 and a median of 0.839, so 32 px stays.
+  - Synthetic card test (`test_real_ssim_catches_a_wrong_shape_under_the_limit`):
+
+    | Change | SSIM |
+    |---|---|
+    | same layout, different copy | 0.982 |
+    | icon moved, divider missing, body moved up | 0.693 (caught, thin margin) |
+    | missing 2 px divider alone | 0.994 (not caught) |
+    | one moved icon alone | 0.868 (not caught) |
+    | divider and icon together | 0.868 (not caught) |
+
+    64 px does not change this (0.990 and 0.886). SSIM catches a wrong layout inside a region, not single small details; the zoom crops and the judge cover those.
+- **cal.com rerun** (run `20261208-063549-e5f66c`, same reference capture, one change per round):
+
+  | Round | Change | Title 56/17 px (700) | Body 13/14 px (400) | Findings at 1440 |
+  |---|---|---|---|---|
+  | 1 | UI-1.5 master, Google Cal Sans | stem +19%, advance −2.8% | stem +57%, advance +4.3% | 81, with 26 thickness |
+  | 2 | font only: Cal Sans UI, picked by measurement | stem +3.6%, advance +0.1%: pass | stem +1.1%, advance +0.1%: pass | 54 |
+  | 3 | the master's CSS weights and box styles | | | 31 |
+
+  - Round 2 cut thickness findings from 26 to 9 at each width.
+  - Of the remaining 11 type findings in round 3, 9 sit at a size where the master's CSS uses a different weight than the reference. Those are master bugs the weight findings name.
+  - The other 2 are card-5's 12 px code sample. The reference sets it in a mono stack, but the master renders it in Cal Sans UI: a master bug (advance −20.9%), not a font gap.
+  - Separately, no free mono font fits the reference's mono stack. The font-unavailable finding names JetBrains Mono: stem −10%, advance −0.3%.
+  - `tests/ui/fixtures/calcom_type.json` now also holds the round 2 card text, which passes stem and advance.
+
+- **Text roles in `ui check`** (lead's item 5; `precision.text_roles`).
+  - Inside each paired region, text is assigned to its innermost region and grouped by font size, within the type scale's 10%.
+  - When a size has the same number of elements on both sides, they are paired in DOM order, and weight and letter-spacing are compared one to one: `card-1 (e3): 16px text 2 of 3: font-weight 600 vs reference 500`.
+  - When the counts differ, because the copy has a different number of lines, the weights and letter-spacings used at that size are compared as sets: `16px text: font-weight 600 in the master; the reference uses 400, 500 at this size`.
+  - Why not plain rank pairing: pairing across sizes by rank shifted every pair after one missing line. It produced 8 false findings per width on the good pricing master (e.g. 36 px against 18 px).
+  - With size groups, the good pricing master shows 2 findings per width: its 12 px toggle text lacks the reference's +0.02em letter-spacing, which is real. The cal.com round 3 master shows 6–8 findings, all real weight mismatches in its CSS.
+  - Font size is not compared per element; the type scale gates it.
+- **Detail inventory** (`inventory.py`; the lead chose this over a finer SSIM). SSIM stays at 0.70 for layout-level mismatch.
+  - Per paired region and width, from capture numbers only, it lists the region's visible details:
+    - dividers and vertical rules: at most 2 px thick and at least 24 px long, painted or bordered;
+    - short rules: thin painted marks under 24 px;
+    - icons: svg and media up to 48 px (their insides are skipped);
+    - dots and badges: painted boxes up to 24 px;
+    - bordered boxes: borders up to 2 px;
+    - controls: inputs, buttons and control roles.
+  - Same-box duplicates (a wrapper and its content) count once. At most 150 items per side are kept.
+  - Each reference item needs a master partner of the same kind within max(8 px, 3% of the region) on each axis and within 2 px in size (icons 4 px). Positions are relative to the region's box.
+  - Leftovers are findings, at most 6 per region and width plus a count:
+    - `divider missing at x=24, y=84 (352x2 px in the reference)`;
+    - `icon moved 14 px right (reference x=24, y=24; master x=38, y=24)`;
+    - `divider is 357x2 px, reference 352x2 px`;
+    - `extra dot or badge at x=…`.
+    A far item of another size is reported as missing plus extra, not as moved.
+  - **Capture fix.** The border width used to be read only when the top border had a style, so a `border-bottom` divider was captured as no border. Each side now uses its own style. References captured before this fix should be captured again.
+  - **Limit.** `bw` is the widest side, so a 1 px outline and a bottom-ruled row are both "bordered box".
+  - **Tests.** The synthetic card, with its icon now an inline svg:
+    - divider missing fails;
+    - icon moved 320 px fails;
+    - copy only passes.
+
+    These are the cases SSIM scored 0.994 and 0.868. The fragile 0.693 test and the strict xfail are gone. `test_real_ssim_catches_a_gross_layout_change_without_any_text` (panel and block swap sides; 0.201, and 1.000 for the same page) keeps the limit tested without depending on the system font.
+  - **Other findings on the recaptured references** (not from the inventory or the border fix; no new style findings came from `bw`):
+    - Pricing: 18 font findings per width (Inter in the master is 6.8–7.7% wider than the site's `inter`, stem +7%). The old reference had no text styles, so these are measured for the first time. The 12 px letter-spacing role finding is the known real one.
+    - cal.com: the text-role weight findings from B are new by code. Stem values moved by a few points (for example +18% to +15%), which is site drift.
+  - **After the lead's decisions:**
+    - A box-shadow ring with zero offsets and blur, up to 2 px, counts as a border. Capture schema 5 records each element's box-shadow `bs` (x, y, blur, spread) and `bsc` (colour), taken from the first visible ring, else the first visible layer.
+    - A master control may pair with any reference element of the same box, whatever its tag.
+    - Controls, bordered boxes and badges that contain text compare height and position, not width, because their width follows placeholder copy.
+    - Painted, text-free boxes up to 48 px are `tile`s, with the icon tolerance (4 px).
+    - Each capture records a capture code (`CAPTURE_CODE`, now 3), and `check` warns when the reference predates a measurement fix: border width from any side (f73be5f) and box-shadow rings. The warning says "recapture recommended" and does not fail the check.
+    - On Pythons whose `html.parser` is quadratic on unclosed tags, the ui gates refuse HTML over 16 KB and the linearity test skips. Hostile input on 3.11.0 takes 0.6 s at 8 KB, 2.6 s at 16 KB, 10 s at 32 KB and 50 s at 64 KB. Measured with uv's builds: 3.11.13, 3.12.11 and 3.13.5 are slow; 3.11.14, 3.12.12 and 3.13.6 are linear. The global Python floor is unchanged.
+    - **Proofs after the decisions**, with both references captured again with schema 5:
+      - Pricing: 1 finding per width, the real one: plan-2's reference pill is bordered and the master's is filled. The control-width finding is gone. One recapture returned a different variant of the page (280 elements, other boxes); the next one matched the manifest again.
+      - cal.com round 3: 40/49/46 at 1440/768/390, because ring-outlined boxes now count on the reference side.
+        - Size differs: 7 per width (for example, ring boxes 5–9 px shorter than the master's bordered ones).
+        - Moved: 10/11/14 (calendar dots and avatars).
+        - Missing: 13/14/11 (ring-outlined tabs and panels the master draws without an outline).
+        - Extra: 8/15/7.
+        - Likely false: 2/2/7, where the kind differs at the same place (the reference paints a 32 px tile around an icon, the master draws a 32 px svg).
+  - **Good proofs**, after both references were captured again with the fix:
+    - **Pricing:** 2 findings per width.
+      - Real: plan-2's reference pill has a 1 px border; the master fills it instead.
+      - Copy width: plan-2's control is 65 px against 57 px, because its width follows its copy.
+    - **cal.com round 3:** 37/40/36 findings at 1440/768/390 (uncapped).
+      - 7/6/4 are technique: the reference outlines boxes with a box-shadow ring (`sh`, `bw=0`); the master uses a 1 px border.
+      - 4 at 1440 are semantics: the master uses `<button>` where the reference draws a plain `div` with the same box.
+      - The other 26/34/32 are real detail differences in the master's own calendar and avatars: available-day dots in other cells, two icons 69 and 139 px off, 14 px icons where the reference has 8×6 and 3×4, and extra tab controls.
+    - Nothing was loosened. The lead decides whether rings count as borders and whether controls match by box.
+- **Port DOM gates** (item 6; `portcheck.port_dom`).
+  - On the rendered port, one `eval` returns counts and `data-ref` ids or tag names only:
+    - `<main>` landmarks;
+    - images without `alt`;
+    - unlabelled form controls;
+    - focusable elements;
+    - whether a `:focus-visible` rule exists;
+    - which elements show no visible change in computed style (outline, box-shadow, border colour, background, colour, underline) after being focused as a keyboard would focus them (`focus({focusVisible: true})`, up to 40 elements). The browser's default ring counts; `outline: none` with nothing in its place does not;
+    - whether a rule that styles an element on this page animates or transitions;
+    - whether a `prefers-reduced-motion` rule exists.
+  - These become the a11y, focus and motion gates, next to overflow and contrast.
+  - Reduced motion is read from the loaded stylesheet rules, not computed style: the anti-flake CSS sets animation and transition values to zero before anything is read. Token discipline and HTML parse read the master's files and run on the master only.
+  - Motion counts only rules that match an element on the page. The first real run flagged create-next-app's home page `transition-colors`, which sits in the shared stylesheet but is not used by the preview route.
+  - The pricing port passes all five gates (round 7, 0.00% diff).
+
+### Part B: port
+- **`sekure ui port <project> --run <run>`** (`port.py`).
+  - **Detection.** It reads `package.json` (size-capped at 1 MB, parsed as data; `port` never runs project code, `port-check` does, with `--run-project` consent and secret-looking environment variables withheld unless `--keep-env`), the framework config, the Tailwind v3 config and the CSS entry. It recognises Next.js or Vite, with Tailwind v4, Tailwind v3 or plain CSS. Anything else exits 2.
+  - **Output.** It writes into `<app dir or src>/sekure/` through `fsutil.safe_write`, which now also accepts bytes:
+    - `theme.css` holds the master's tokens as `:root` variables. Port code that uses `var(--color-1)` therefore needs no changes.
+    - On Tailwind v4, `theme.css` also gets an `@theme inline` block with aliases that cannot collide (`--color-cN`, `--text-tN`, `--spacing-sN`, `--radius-rN`, `--leading-lN`, `--font-fN`, `--shadow-shN`).
+    - On Tailwind v3, `tailwind.theme.cjs` holds a `theme.extend` snippet.
+    - The fetched font files and their licence go in `fonts/`.
+    - On Next.js, `fonts.ts` loads them with `next/font/local`, exposing `--sekure-font-N`.
+  - **No silent overwrite.** If `theme.css`, `fonts.ts`, `tailwind.theme.cjs` or a font file already exists with other content, `port` lists them, writes nothing and exits 2. `--force` overwrites them.
+  - **Font placement.** `--font-N` reads `--sekure-font-N`, so the font class goes on `<html>`. Without fetched fonts, the family name with its generic fallback is used.
+- **`sekure ui port-check <project> --run <run> --master <html> [--route /sekure-preview]`** (`portcheck.py`).
+  - **Build and serve.** It builds with the project's own CLI (`next build`, then `next start -H 127.0.0.1 -p <free port>`; or `vite build` + `vite preview`), using an argv list, never a shell.
+    - Timeouts: 600 s for the build, 120 s to become ready.
+    - The server runs in its own session and its whole process group is stopped on exit.
+    - A production build avoids the dev overlay and on-demand compile flakes.
+  - **Pixel gate.** It renders the master and the port at each width and runs `agent-browser diff screenshot` on the root. At most 1% of pixels may differ (`PIXEL_LIMIT_PCT`). A size mismatch is a finding, not a crash. When the screenshots are identical, agent-browser writes no diff image, and the report says so.
+  - **Per-region diff.** The red pixels of the diff image are counted inside each `data-ref` box, in a local canvas page.
+  - **Boxes.** Every `data-ref` must be within 1 px on x, y, width and height (`BOX_PX`).
+  - **Precision.** The Part A thickness and style checks run with the master as the reference. A port font that did not load (`wf = 0`) fails.
+  - **Text elements.** Each text element is paired one to one, in reading order within its innermost region, and must match on size, weight, italic, measured thickness, letter-spacing, colour and position within 1 px.
+    - Why this was added: in proof round 3, plan names one weight too heavy (600 instead of 500) changed only 0.05% of pixels, and the region's dominant 16 px style was still 400. That round passed until this check existed.
+  - **Gates.** Overflow and contrast run on the port capture. The static gates read HTML and CSS files, so they run on the master only, and the report lists them as not run.
+  - **Rounds.** Only finished rounds count toward the limit of 5. A failed build keeps its `server.log` for the next try.
+- **Proof** (pricing master, run `20261208-032438-cc26d5`, fresh `create-next-app` in the scratchpad):
+  - **Packages.** Next.js 16.5.1, React 19.3.1, Tailwind CSS 4.3.3 with `@tailwindcss/turbopack`, TypeScript 5.9.3. `node_modules` is 394 MB, most of it Next.js and its SWC binary.
+  - **Port.** The components use only the generated utilities. The create-next-app globals, Geist and `antialiased` were removed.
+
+  | Round | State | Diff % at 1440 / 768 / 390 | Result |
+  |---|---|---|---|
+  | 1 | first port | 0.00 / 0.00 / 0.00 | pass; byte-identical at 1440 |
+  | 2 | control: `antialiased` put back | 2.26 / 3.14 / 2.67 | fail; all plans |
+  | 3 | control: plan names `font-semibold` | 0.05 / 0.07 / 0.06 | pass: a gap |
+  | 4 | same as round 3, with the text-element check | 0.05 / 0.07 / 0.06 | fail; `plan-N: text 1 (16px at 43,22): font-weight 600 vs master 500` |
+  | 5 | controls reverted | 0.00 / 0.00 / 0.00 | pass |

@@ -24,7 +24,9 @@ Look at `1440.png` first, then `map-1440.png` to pick the regions you will pair.
 - `--leading-N`, `--space-N`, `--radius-N`, `--font-N`;
 - `--shadow-1`, a neutral placeholder when the reference has shadows.
 
-Font names are the only words that cross. If a font is not installed, keep the stack and accept the fallback; never download the reference's font files.
+Font names are the only words that cross. Never download the reference site's font files.
+- `tokens` picks the font by measurement from two sources: Google Fonts, and a bundled allow-list of official open-licence releases pinned to a commit (for example every Cal Sans cut from calcom/font). Each licence is verified first. The source and licence are recorded in `tokens.css` and `<run>/fonts/LICENSE`.
+- `--font <family>` picks a family from the table by name.
 
 ## 4. Write the master
 - `master.html`: `<!doctype html>`, `<main>`, and semantic elements. Every non-void element is closed explicitly. `<img>` has `alt`. Form controls have labels. It links `tokens.css` and `master.css`. Nothing remote.
@@ -66,11 +68,24 @@ Density is measured, so a box with a few chips fails. Rebuild each widget as the
   - content density for each non-decorative pair: the master needs at least 40% of the reference's descendant elements (when the reference has 5 or more), plus every kind of content the reference has (text, graphic for svg or img, control, rows of repeated items);
   - the type scale (each size needs a partner within 10%);
   - spacing rhythm (recurring paddings and gaps, within 15% or 2 px);
-  - column counts, which must be equal.
+  - column counts, which must be equal;
+  - **type thickness** for each region's main text sizes, measured on canvas:
+    - font-weight and italic must be equal;
+    - letter-spacing within 0.01em;
+    - advance width within 2%;
+    - stem width within 6%.
+
+    Inside each region, text is also paired by role: by size, then in reading order. Weight and letter-spacing are compared one to one, or as sets when the copy has a different number of lines. One label one weight too heavy fails.
+
+    A finding says "heavier" or "lighter" and by how much. Ink density is printed as a diagnostic and never gates. Fix it with the master's weight or the font (re-run `tokens`), never by faking weight;
+  - **font-unavailable**: no font in the table meets the stem and advance limits, so `check` names the closest font and its gap. Fix it with `sekure ui tokens <run> --font <family>` or with the brand's own licensed files. Only if the user agrees, pass `--accept-font-gap`: stem and advance findings on text in that font then become notes, and the report records that the gap was accepted. Never accept it on your own;
+  - **region style**: background and text colour (ΔE ≤ 3), border width and colour, radius (1 px), shadow on both or neither, opacity, and icon size (1 px);
+  - **region similarity**: blurred grayscale SSIM of each region crop, which must be at least 0.70. This catches a wrong layout inside a region, such as blocks moved or a widget of a different shape. Small details are below its resolution, so the **detail inventory** checks them from the capture. Every divider, short rule, icon (up to 48 px), dot or badge (up to 24 px), bordered box and control in a reference region needs a partner of the same kind in the master, within max(8 px, 3% of the region) and 2 px in size (4 px for icons). Otherwise you get a finding such as `divider missing at x=24, y=84` or `icon moved 14 px right`. A box-shadow ring of up to 2 px counts as a border, and a 25–48 px painted box without text is a tile. Controls and pills with text are compared by height and position, not width. If `check` warns that the reference predates a measurement fix, capture it again. Text-only and mostly-photo regions are reported but not gated.
 - The 0–100 score is context only; pass/fail is the gate.
 
 ## 6. Judge
 - View `compare-1440.png` first. It shows the reference on the left and the master on the right, about 1000 px wide. View 768 and 390 only when the round changed the responsive layout or the numbers fail there.
+- Then view the `zoom-1440-*.png` crops `check` lists: 2× side-by-sides of failing regions and the three least similar ones. Look there for small things the full view hides: font weight, icon style, border colour, alignment. These are still notes.
 - For each region, ask: does its content resemble the reference's kind of widget? For example, a slot picker should look like a slot picker, not a box with chips.
 - List taste issues the numbers miss: alignment, visual weight, hierarchy, density, spacing that is measured right but looks wrong, broken wrapping, orphans, and icon or placeholder sizes.
 - Write the judge notes apart from the score. They never change pass/fail.

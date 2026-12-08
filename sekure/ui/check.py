@@ -7,7 +7,8 @@ import time
 from pathlib import Path
 
 from . import capture as cap
-from . import gates, match
+from . import fonts as fontlib
+from . import gates, match, similarity
 from .browser import Session
 
 MASTER_ROOT = '[data-ref="root"]'
@@ -15,6 +16,68 @@ ROUND_LIMIT = 5
 COMPARE_WIDTH = 1000
 COMPARE_HEIGHT = 600
 MAX_FINDINGS_SHOWN = 8
+FONT_GAP_FINDINGS = ("type heavier than", "type lighter than", "type wider than", "type narrower than")
+
+
+def font_findings(run_id: str) -> list[str]:
+    """font-unavailable: the run's chosen font cannot meet the stem and advance limits (from tokens.json)."""
+    path = cap.run_dir(run_id) / "tokens.json"
+    if not path.is_file():
+        return []
+    out = []
+    for font in json.loads(path.read_text(encoding="utf-8")).get("font", []):
+        gap = font.get("gap")
+        if not gap or gap.get("fits", True):
+            continue
+        named = next((n for n in font.get("captured", []) if n not in fontlib.GENERIC), font["family"])
+        how = ("the font chosen with --font is " + gap["family"] if font.get("reason") == "forced"
+               else f"no available font matches {named} within the limits; the closest is {gap['family']}")
+        out.append(f"font-unavailable: {how}: stem {gap['stem']:+.0%}, advance {gap['advance']:+.1%} at weight "
+                   f"{gap['weight']} (limits 6%, 2%; ink {gap['ink']:+.0%}, diagnostic). Fix: "
+                   f"`sekure ui tokens {run_id} --font <family>`, or supply the brand font's own licensed files; "
+                   "or accept the gap explicitly with --accept-font-gap.")
+    return out
+
+
+def unfit_families(run_id: str) -> set[str]:
+    path = cap.run_dir(run_id) / "tokens.json"
+    if not path.is_file():
+        return set()
+    return {f["family"] for f in json.loads(path.read_text(encoding="utf-8")).get("font", [])
+            if f.get("gap") and not f["gap"].get("fits", True) and f.get("family")}
+
+
+def _gap_labels(pair: dict, fonts: list, unfit: set[str]) -> set[str]:
+    """Finding labels of the pair's text sizes that the master renders in a font whose gap was accepted."""
+    labels = set()
+    name = f"{pair['id']} ({pair['ref']})"
+    for size, info in (pair.get("type") or {}).items():
+        ff = info.get("master", {}).get("ff", -1)
+        family = fonts[ff][0] if 0 <= ff < len(fonts) and fonts[ff] else None
+        if family in unfit:
+            labels.add(f"{name} {size}px text")
+            if len(pair["type"]) == 1:
+                labels.add(name)
+    return labels
+
+
+def accept_font_gap(matched: dict, master_caps: dict, unfit: set[str]) -> None:
+    """The user accepted the font gap. Stem and advance findings on text the master renders in an unfitting font
+    become notes; everything else, including stem and advance on text in a fitting font, still gates."""
+    for width, result in matched["widths"].items():
+        fonts = master_caps.get(width, {}).get("fonts", [])
+        labels = set().union(*(_gap_labels(p, fonts, unfit) for p in result.get("pairs", []))) if result.get(
+            "pairs") else set()
+        kept = []
+        for finding in result["findings"]:
+            if any(kind in finding for kind in FONT_GAP_FINDINGS) and finding.split(":", 1)[0] in labels:
+                result["notes"].append(f"accepted font gap: {finding}")
+            else:
+                kept.append(finding)
+        result["findings"] = kept
+        result["passed"] = not kept
+    matched["passed"] = bool(matched["widths"]) and not matched["missing_widths"] and \
+        all(r["passed"] for r in matched["widths"].values())
 
 
 def next_round(run_id: str) -> tuple[int, Path]:
@@ -61,9 +124,10 @@ def capture_master(session: Session, master: Path, widths: list[int], out_dir: P
 
 
 def check(master: Path, run_id: str, manifest: Path | None = None,
-          session_factory: cap.SessionFactory = Session) -> dict:
+          session_factory: cap.SessionFactory = Session, accept_gap: bool = False) -> dict:
     started = time.monotonic()
     reference = cap.load_capture(run_id)
+    warnings = stale_capture(reference)
     manifest = manifest or master.parent / "manifest.json"
     regions = match.read_manifest(manifest) if manifest.is_file() else []
     static = gates.static_gates(master)
@@ -81,20 +145,54 @@ def check(master: Path, run_id: str, manifest: Path | None = None,
             key = str(width)
             images[key] = str(render_compare(session, Path(reference["widths"][key]["shot"]),
                                              Path(master_caps[key]["shot"]), key, directory))
+        matched = match.compare(reference["widths"], master_caps, regions)
+        sims, zooms = {}, {}
+        for key, result in matched["widths"].items():
+            ref_shot, master_shot = Path(reference["widths"][key]["shot"]), Path(master_caps[key]["shot"])
+            sims[key] = similarity.measure(session, directory, key, ref_shot, master_shot,
+                                           reference["widths"][key], master_caps[key], regions)
+            similarity.findings(result, sims[key])
+            zooms[key] = similarity.zoom(session, directory, key, ref_shot, master_shot, reference["widths"][key],
+                                         master_caps[key], regions, similarity.zoom_targets(result))
+        matched["passed"] = matched["passed"] and all(r["passed"] for r in matched["widths"].values())
+        matched["limits"]["ssim"] = similarity.SSIM_LIMIT
+    font_gap = font_findings(run_id)
+    if font_gap and accept_gap:
+        accept_font_gap(matched, master_caps, unfit_families(run_id))
     result_gates = static + gates.capture_gates(master.name, master_caps)
-    matched = match.compare(reference["widths"], master_caps, regions)
     report = {
-        "round": number, "limit": ROUND_LIMIT, "run": run_id, "master": str(master.resolve()),
+        "round": number, "limit": ROUND_LIMIT, "run": run_id, "master": str(master.resolve()), "warnings": warnings,
         "manifest": str(manifest) if regions else None,
         "gates": [g.to_dict() for g in result_gates], "match": matched,
-        "passed": all(g.passed for g in result_gates) and matched["passed"],
-        "images": images, "reference": {w: v["shot"] for w, v in reference["widths"].items()},
+        "font": {"findings": font_gap, "accepted": bool(font_gap and accept_gap)},
+        "passed": all(g.passed for g in result_gates) and matched["passed"] and (not font_gap or accept_gap),
+        "images": images, "ssim": sims, "zooms": zooms,
+        "reference": {w: v["shot"] for w, v in reference["widths"].items()},
         "master_shots": {w: v["shot"] for w, v in master_caps.items()},
         "seconds": round(time.monotonic() - started, 1),
     }
-    cap.write_json(directory / "master-capture.json", {"version": cap.SCHEMA_VERSION, "widths": master_caps})
+    cap.write_json(directory / "master-capture.json", {"version": cap.SCHEMA_VERSION, "code": cap.CAPTURE_CODE, "widths": master_caps})
     (directory / "report.json").write_text(json.dumps(report, indent=1, sort_keys=True), encoding="utf-8")
     return report
+
+
+def stale_capture(reference: dict) -> list[str]:
+    """A warning (never a failure) when the reference was captured before a fix that changes measurements."""
+    code = reference.get("code", 1)
+    code = code if isinstance(code, int) and not isinstance(code, bool) else 1
+    fixes = [cap.CAPTURE_FIXES[c] for c in range(code + 1, cap.CAPTURE_CODE + 1) if c in cap.CAPTURE_FIXES]
+    out = []
+    widths = reference.get("widths") or {}
+    version = reference.get("version")
+    old_schema = isinstance(version, int) and not isinstance(version, bool) and version < 4   # text styles came in 4
+    if old_schema or any(isinstance(w, dict) and "ts" not in w for w in widths.values()):
+        out.append(f"the reference has no text styles (schema {reference.get('version', '?')}), so type thickness "
+                   "and width were skipped: thickness not measured: recapture (sekure ui capture).")
+    if fixes:
+        out.append(f"the reference was captured before these measurement fixes: {'; '.join(fixes)}. The master is "
+                   "captured with the current code, so the two can differ for that reason alone; recapture "
+                   "recommended (sekure ui capture, then rerun check).")
+    return out
 
 
 def render(report: dict) -> str:
@@ -103,6 +201,7 @@ def render(report: dict) -> str:
              f"({report['seconds']}s)"]
     if report["round"] >= report["limit"]:
         lines.append("round limit reached: stop refining and report what is left.")
+    lines.extend(f"warning: {w}" for w in report.get("warnings", []))
     summary = " | ".join(g["name"] + (" ok" if g["passed"] else f" FAIL ({len(g['findings'])})")
                          for g in report["gates"])
     lines.append(f"gates: {summary}")
@@ -113,6 +212,10 @@ def render(report: dict) -> str:
         if len(gate["findings"]) > len(shown):
             lines.append(f"  +{len(gate['findings']) - len(shown)} more {gate['name']} findings in report.json")
         lines.extend(f"  note: {n}" for n in gate["notes"][:3])
+    font = report.get("font", {"findings": []})
+    if font["findings"]:
+        lines.append("font: gap accepted by the user (--accept-font-gap)" if font["accepted"] else "font: FAIL")
+        lines.extend(f"  {f}" for f in font["findings"])
     matched = report["match"]
     lines.append(f"match: score {matched['score']}/100 (context only; the gate is pass/fail per width)"
                  + ("" if report["manifest"] else "; no manifest.json, so no region pairs were compared"))
@@ -128,4 +231,10 @@ def render(report: dict) -> str:
         lines.extend(f"    note: {n}" for n in result["notes"][:3])
     lines.append("side-by-side images for the judge pass (reference left, master right):")
     lines.extend(f"  {width}px: {path}" for width, path in report["images"].items())
+    zooms = report.get("zooms") or {}
+    if any(zooms.values()):
+        lines.append("zoomed crops (2x, reference left): failing regions and the 3 least similar; look here for "
+                     "weight, icon style, borders and alignment")
+        for width, paths in zooms.items():
+            lines.extend(f"  {width}px: {path}" for path in paths)
     return "\n".join(lines)

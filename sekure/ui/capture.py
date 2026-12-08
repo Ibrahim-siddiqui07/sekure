@@ -15,7 +15,7 @@ from typing import Callable
 
 from .. import paths
 from .browser import Session
-from .fonts import METRIC_SAMPLE
+from .fonts import MEASURE_JS, METRIC_SAMPLE
 
 WIDTHS = (1440, 768, 390)
 VIEWPORT_HEIGHTS = {1440: 900, 768: 1024, 390: 844}
@@ -35,7 +35,12 @@ LABEL_PX = 11
 ROOT_LABEL_PX = 22
 TILE_HEIGHT = 2000        # roots map tiles: 1440x2000, so labels survive downscaling to ~1000 px
 MAX_TILES = 12
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 5
+# Capture code: bumped when a fix changes what is measured, so `ui check` can warn about older references.
+CAPTURE_CODE = 3
+CAPTURE_FIXES = {2: "border width from any side (f73be5f)",
+                 3: "box-shadow rings captured with offsets, blur and spread (schema 5)"}
+MAX_STYLES = 48         # distinct (family, weight, style) text styles measured per capture
 LIMIT = 1e6
 RADIUS_CLAMP = 9999.0     # Chrome reports "infinite" pill radii as 33554400px
 
@@ -44,15 +49,17 @@ FONT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 \-]{0,31}")
 REF_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 FONT_WORDS = 3
 
-INT_KEYS = ("i", "p", "d", "v", "bi", "sh", "ds", "po", "cl", "t", "rp", "ff", "k")
+INT_KEYS = ("i", "p", "d", "v", "bi", "sh", "ds", "po", "cl", "t", "rp", "ff", "k", "s")
 KIND_CONTROL, KIND_LIST, KIND_SVG, KIND_MEDIA = 1, 2, 3, 4   # element kind codes ("k"), from tag names and roles
 NUM_KEYS = ("x", "y", "w", "h", "fs", "fw", "lh", "ls", "op")
-LIST_KEYS = {"c": 4, "bg": 4, "eb": 3, "pd": 4, "mg": 4, "gp": 2}
-ELEMENT_KEYS = frozenset(INT_KEYS + NUM_KEYS + ("r",) + tuple(LIST_KEYS))
-COLOR_KEYS = ("c", "bg", "eb")
+LIST_KEYS = {"c": 4, "bg": 4, "eb": 3, "pd": 4, "mg": 4, "gp": 2, "bc": 4, "bs": 4, "bsc": 4}
+ELEMENT_KEYS = frozenset(INT_KEYS + NUM_KEYS + ("r", "bw") + tuple(LIST_KEYS))
+COLOR_KEYS = ("c", "bg", "eb", "bc", "bsc")
+STYLE_KEYS = ("ff", "fw", "it", "wf", "adv", "ink", "stem")
 
 CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
 (async (args) => {
+  __MEASURE__
   if (args.delay) await new Promise(r => setTimeout(r, args.delay));
   const root = args.selector ? document.querySelector(args.selector) : document.body;
   if (!root) return {missing: 1};
@@ -98,6 +105,7 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
   const nodes = [root];
   for (let k = 0; k < all.length && nodes.length <= args.cap; k++) nodes.push(all[k]);
   const index = new Map(), under = [], img = [], els = [], fonts = [], fontIdx = new Map(), refs = {};
+  const styles = [], styleIdx = new Map();
   for (let i = 0; i < nodes.length; i++) {
     const el = nodes[i];
     index.set(el, i);
@@ -114,6 +122,38 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
     const fam = String(cs.fontFamily).slice(0, 200);
     if (fontIdx.has(fam)) ff = fontIdx.get(fam);
     else if (fonts.length < args.maxFonts) { ff = fonts.length; fontIdx.set(fam, ff); fonts.push(fam); }
+    let s = -1;
+    if (t && v && ff >= 0) {
+      const italic = cs.fontStyle === 'normal' ? 0 : 1, key = `${italic}|${cs.fontWeight}|${ff}`;
+      if (styleIdx.has(key)) s = styleIdx.get(key);
+      else if (styles.length < args.maxStyles) {
+        s = styles.length; styleIdx.set(key, s); styles.push([ff, num(cs.fontWeight), italic, fam]);
+      }
+    }
+    const sides = [[cs.borderTopWidth, cs.borderTopColor, cs.borderTopStyle], [cs.borderRightWidth, cs.borderRightColor, cs.borderRightStyle],
+                   [cs.borderBottomWidth, cs.borderBottomColor, cs.borderBottomStyle], [cs.borderLeftWidth, cs.borderLeftColor, cs.borderLeftStyle]];
+    let bw = 0, bc = [0, 0, 0, 0];
+    for (const [sw, sc, st] of sides) {
+      const wv = num(sw);
+      if (wv > bw && st !== 'none' && st !== 'hidden') { bw = wv; bc = rgba(sc); }
+    }
+    // box-shadow: x, y, blur, spread and colour of the first visible ring (zero offsets and blur), else of the
+    // first visible layer; Tailwind draws outlines this way
+    let bs = [0, 0, 0, 0], bsc = [0, 0, 0, 0];
+    if (cs.boxShadow && cs.boxShadow !== 'none') {
+      let first = null, ring = null;
+      for (const layer of cs.boxShadow.split(/,(?![^(]*\))/)) {
+        const cm = layer.match(/[a-z-]+\([^)]*\)|#[0-9a-f]+/i);
+        const col = cm ? rgba(cm[0]) : [0, 0, 0, 0];
+        const ns = (cm ? layer.replace(cm[0], ' ') : layer).match(/-?[\d.]+px|\b0\b/g) || [];
+        const v = [0, 1, 2, 3].map(k => k < ns.length ? num(ns[k]) : 0);
+        if (col[3] <= 0 || (!v[0] && !v[1] && !v[2] && !v[3])) continue;
+        if (!first) first = [v, col];
+        if (!ring && !v[0] && !v[1] && !v[2] && v[3] > 0) ring = [v, col];
+      }
+      const pick = ring || first;
+      if (pick) { bs = pick[0]; bsc = pick[1]; }
+    }
     const ds = Object.hasOwn(DISPLAY, cs.display) ? DISPLAY[cs.display] : 8;
     let cl = 0;
     if (v && ds >= 4 && ds <= 7) {
@@ -136,7 +176,7 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
       gp: [cs.rowGap === 'normal' ? 0 : num(cs.rowGap), cs.columnGap === 'normal' ? 0 : num(cs.columnGap)],
       r: num(cs.borderTopLeftRadius), sh: cs.boxShadow !== 'none' ? 1 : 0, ds,
       po: Object.hasOwn(POSITION, cs.position) ? POSITION[cs.position] : 0, cl, t,
-      rp: REPLACED.has(el.tagName) ? 1 : 0, op: num(cs.opacity), ff, k: kindOf(el)});
+      rp: REPLACED.has(el.tagName) ? 1 : 0, op: num(cs.opacity), ff, k: kindOf(el), s, bw, bc, bs, bsc});
     if (args.withRefs && el.hasAttribute('data-ref')) refs[el.getAttribute('data-ref')] = i;
   }
   const SAMPLE = args.metricSample;
@@ -147,8 +187,10 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
     return [r3(cx.measureText(SAMPLE).width / 100), r3(cx.measureText('x').actualBoundingBoxAscent / 100),
             r3(cx.measureText('H').actualBoundingBoxAscent / 100)];
   });
+  const ts = [];
+  for (const [f, w, it, fam] of styles) ts.push([f, w, it, ...await sekureMeasure(fam, w, it, SAMPLE)]);
   const de = document.documentElement;
-  const out = {v: 3, fm, vp: {w: innerWidth, h: innerHeight, sw: de.scrollWidth, cw: de.clientWidth},
+  const out = {v: 5, fm, ts, vp: {w: innerWidth, h: innerHeight, sw: de.scrollWidth, cw: de.clientWidth},
     root: {x: r2(rr.left + scrollX), y: r2(rr.top + scrollY), w: r2(rr.width), h: r2(rr.height)},
     total: all.length + 1, fonts, els};
   if (args.withRefs) out.refs = refs;
@@ -176,6 +218,8 @@ ROOTS_JS = r"""/* __SEKURE_ROOTS__ */
   walk(document.body, [], null, 1);
   return {v: 1, roots: out, ph: Math.round(document.documentElement.scrollHeight)};
 })()"""
+
+CAPTURE_JS = CAPTURE_JS.replace("__MEASURE__", MEASURE_JS)
 
 MAP_ON_JS = r"""((boxes) => {
   const layer = document.createElement('div');
@@ -274,16 +318,28 @@ def font_stack(raw: object) -> list[str]:
     return names
 
 
-def _element(raw: object, count: int) -> dict:
+def _style(raw: object, fonts: int) -> dict:
+    if not isinstance(raw, list) or len(raw) != len(STYLE_KEYS):
+        raise CaptureError("capture text style has the wrong shape")
+    ff, fw, it, wf = _integer(raw[0], -1, fonts - 1), _number(raw[1], 1, 1000), _integer(raw[2], 0, 1), \
+        _integer(raw[3], 0, 1)
+    return {"ff": ff, "fw": fw, "it": it, "wf": wf, "adv": _number(raw[4], 0, 50), "ink": _number(raw[5], 0, 1),
+            "stem": _number(raw[6], 0, 0.5)}
+
+
+def _element(raw: object, count: int, styles: int) -> dict:
     if not isinstance(raw, dict) or set(raw) != ELEMENT_KEYS:
         raise CaptureError("capture element has unexpected keys")
     out: dict = {key: _integer(raw[key]) for key in INT_KEYS}
     out.update({key: _number(raw[key]) for key in NUM_KEYS})
     out["r"] = min(_number(raw["r"], 0, 1e12), RADIUS_CLAMP)
+    out["bw"] = _number(raw["bw"], 0, 1000)
     for key, length in LIST_KEYS.items():
         out[key] = _color(raw[key], length) if key in COLOR_KEYS else _numbers(raw[key], length)
     if not 0 <= out["k"] <= KIND_MEDIA:
         raise CaptureError("capture element kind out of range")
+    if not -1 <= out["s"] < styles:
+        raise CaptureError("capture element text style out of range")
     if not 0 <= out["i"] < count or not -1 <= out["p"] < count:
         raise CaptureError("capture element index out of range")
     return out
@@ -294,7 +350,7 @@ def sanitize(raw: object, with_refs: bool = False) -> dict:
     master only) data-ref names. Raises CaptureError on anything else."""
     if isinstance(raw, dict) and raw.get("missing") == 1 and len(raw) == 1:
         raise CaptureError("the selector matched nothing on the page")
-    expected = {"v", "vp", "root", "total", "fonts", "fm", "els"} | ({"refs"} if with_refs else set())
+    expected = {"v", "vp", "root", "total", "fonts", "fm", "ts", "els"} | ({"refs"} if with_refs else set())
     if not isinstance(raw, dict) or set(raw) != expected or raw["v"] != SCHEMA_VERSION:
         raise CaptureError("capture reply has unexpected keys")
     vp, root, els, fonts = raw["vp"], raw["root"], raw["els"], raw["fonts"]
@@ -308,13 +364,16 @@ def sanitize(raw: object, with_refs: bool = False) -> dict:
         raise CaptureError("capture font list has the wrong size")
     if not isinstance(raw["fm"], list) or len(raw["fm"]) != len(fonts):
         raise CaptureError("capture font metrics have the wrong size")
+    if not isinstance(raw["ts"], list) or len(raw["ts"]) > MAX_STYLES:
+        raise CaptureError("capture text styles have the wrong size")
     out = {
         "vp": {key: _number(vp[key]) for key in ("w", "h", "sw", "cw")},
         "root": {key: _number(root[key]) for key in ("x", "y", "w", "h")},
         "total": _integer(raw["total"], 0),
         "fonts": [font_stack(item) for item in fonts],
         "fm": [_numbers(item, 3, 0, 100) for item in raw["fm"]],
-        "els": [_element(item, len(els)) for item in els],
+        "ts": [_style(item, len(fonts)) for item in raw["ts"]],
+        "els": [_element(item, len(els), len(raw["ts"])) for item in els],
     }
     for index, element in enumerate(out["els"]):
         if element["i"] != index:
@@ -348,7 +407,7 @@ def _js(template: str, marker: str, value: object) -> str:
 
 def capture_args(selector: str | None, with_refs: bool, delay: int = 0) -> dict:
     return {"selector": selector, "withRefs": with_refs, "cap": MAX_ELEMENTS, "maxFonts": MAX_FONTS, "delay": delay,
-            "metricSample": METRIC_SAMPLE}
+            "metricSample": METRIC_SAMPLE, "maxStyles": MAX_STYLES}
 
 
 def sample(session: Session, selector: str | None, with_refs: bool = False, delay: int = 0) -> dict:
@@ -415,7 +474,7 @@ def capture(url: str, selector: str | None, widths: tuple[int, ...] = WIDTHS, ru
     directory = run_dir(run_id)
     ref_dir = directory / "ref"
     ref_dir.mkdir(parents=True, exist_ok=True)
-    result: dict = {"version": SCHEMA_VERSION, "url": url, "selector": selector, "widths": {}}
+    result: dict = {"version": SCHEMA_VERSION, "code": CAPTURE_CODE, "url": url, "selector": selector, "widths": {}}
     with session_factory() as session:
         session.open(url)
         session.reduced_motion()

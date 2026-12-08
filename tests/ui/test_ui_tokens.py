@@ -6,6 +6,7 @@ from sekure.ui import capture as cap
 from sekure.ui import tokens
 
 from .canned import element, reply, section
+from .conftest import FakeFontServer
 
 
 def captured(*replies):
@@ -59,10 +60,10 @@ def test_unstable_and_hidden_elements_are_ignored():
 
 
 def test_font_fallback_added_when_missing():
-    data = captured(reply([element(0, -1, t=1)], fonts=["Söhne, Arial"]))
+    data = captured(reply([element(0, -1, t=1, s=-1)], fonts=["Söhne, Arial"], styles=[]))
     font = tokens.build(data)["font"][0]
     assert font["value"] == '"Arimo", sans-serif' and font["reason"] == "lookalike" and font["captured"] == ["Arial"]
-    data = captured(reply([element(0, -1, t=1)], fonts=["'bad;name'"]))
+    data = captured(reply([element(0, -1, t=1, s=-1)], fonts=["'bad;name'"], styles=[]))
     assert tokens.build(data)["font"] == []
 
 
@@ -124,7 +125,7 @@ def test_tokens_name_the_font_and_its_licence():
 
 
 def test_unmatched_font_uses_metrics_then_generic():
-    data = captured(reply([element(0, -1, t=1)], fonts=["Mystery Serif, serif"]))
+    data = captured(reply([element(0, -1, t=1, s=-1)], fonts=["Mystery Serif, serif"], styles=[]))
     data["widths"]["1440"]["fm"] = [[16.77, 0.485, 0.69]]
     font = tokens.build(data)["font"][0]
     assert (font["family"], font["reason"], font["value"]) == ("Gelasio", "metrics", '"Gelasio", serif')
@@ -159,3 +160,50 @@ def test_fetch_failure_is_a_note_not_an_error(tmp_path):
     path, notes = tokens.write_tokens(run, None, fetch=True, opener=offline)
     assert notes == ["Inter: offline; the generic fallback will be used"]
     assert "@font-face" not in path.read_text()
+
+
+def test_font_is_chosen_by_measured_thickness():
+    styles = [[0, 400, 0, 1, 15.708, 0.2607, 0.0938], [0, 500, 0, 1, 16.0188, 0.2898, 0.1146]]
+    els = [element(0, -1, w=1000, h=400), element(1, 0, t=1, s=0, w=400, h=40), element(2, 0, t=1, s=1, w=600, h=80)]
+    data = captured(reply(els, fonts=["calSans, sans-serif"], styles=styles))
+    font = tokens.build(data)["font"][0]
+    assert font["reason"] == "measured" and font["family"] == "Cal Sans UI"
+    assert font["note"].startswith("Cal Sans UI: the Cal Sans cut that measures closest")
+    assert font["gap"]["fits"] and font["source"].startswith("https://github.com/calcom/font/tree/")
+    css = tokens.to_css(tokens.build(data))
+    assert "measured; captured calSans, sans-serif). Cal Sans UI: the Cal Sans cut" in css
+    assert "source https://github.com/calcom/font/tree/" in css
+
+
+def test_font_can_be_forced_and_the_gap_is_recorded():
+    styles = [[0, 400, 0, 1, 15.708, 0.2607, 0.0938]]
+    els = [element(0, -1, w=1000, h=400), element(1, 0, t=1, s=0, w=400, h=40)]
+    data = captured(reply(els, fonts=["calSans, sans-serif"], styles=styles))
+    font = tokens.build(data, font="Inter Tight")["font"][0]
+    assert (font["family"], font["reason"]) == ("Inter Tight", "forced")
+    assert not font["gap"]["fits"] and font["gap"]["family"] == "Inter Tight"
+
+
+def test_fetched_fonts_are_recorded_in_one_licence_file(tmp_path):
+    run = cap.new_run_id()
+    cap.write_json(cap.run_dir(run) / "capture.json", {"version": cap.SCHEMA_VERSION,
+                                                        "widths": {"1440": cap.sanitize(section())}})
+    tokens.write_tokens(run, None, fetch=True, opener=FakeFontServer())
+    record = (cap.run_dir(run) / "fonts" / "LICENSE").read_text()
+    assert record.startswith("Fonts in this folder") and "Inter (OFL-1.1)" in record
+    assert "source: https://fonts.google.com/specimen/Inter" in record and "SIL OPEN FONT LICENSE" in record
+
+
+def test_an_unverified_licence_is_named_in_the_notes(tmp_path):
+    def no_licence(url, timeout, limit):
+        if "githubusercontent" in url:
+            raise tokens.fontlib.FontError("404")
+        return FakeFontServer()(url, timeout, limit)
+
+    run = cap.new_run_id()
+    cap.write_json(cap.run_dir(run) / "capture.json", {"version": cap.SCHEMA_VERSION,
+                                                        "widths": {"1440": cap.sanitize(section())}})
+    _, notes = tokens.write_tokens(run, None, fetch=True, opener=no_licence)
+    assert notes == ["Inter (OFL-1.1): weights 400, 700; licence text NOT verified: fetch it before shipping"]
+    font = json.loads((cap.run_dir(run) / "tokens.json").read_text())["font"][0]
+    assert font["licence_verified"] is False

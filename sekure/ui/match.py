@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import fsutil
+from . import inventory, precision
 from .tokens import SPACE_ABS, SPACE_REL, TEXT_ABS, TEXT_REL, cluster
 
 POSITION_LIMIT_PCT = 2.0  # % of the section's width/height...
@@ -217,11 +218,12 @@ def _spacing_findings(ref: dict, master: dict, skip: tuple[frozenset, frozenset]
     return findings, scores
 
 
-def _pair(region: Region, ref: dict, master: dict) -> tuple[dict, list[str], list[str], list[float]]:
+def _pair(region: Region, ref: dict, master: dict,
+          owned: tuple[dict, dict] = ({}, {})) -> tuple[dict, list[str], list[str], list[float]]:
     label, index, ident = region.label, region.index, region.id
     name = f"{ident} ({label})"
     pair = {"id": ident, "ref": label, "pos": None, "size": None, "pos_px": None, "size_px": None, "cols": None,
-            "density": None, "decorative": region.decorative, "passed": True}
+            "density": None, "type": None, "style": None, "details": None, "decorative": region.decorative, "passed": True}
     findings: list[str] = []
     notes: list[str] = []
     if index >= len(ref["els"]):
@@ -261,6 +263,22 @@ def _pair(region: Region, ref: dict, master: dict) -> tuple[dict, list[str], lis
         pair["density"], density_findings, density_scores = _density(name, ref, index, master, m_index)
         findings += density_findings
         scores += density_scores
+        pair["type"], type_findings, type_notes, type_scores = precision.thickness(name, ref, index, master, m_index)
+        findings += type_findings
+        notes += type_notes
+        scores += type_scores
+        role_findings, role_notes = precision.text_roles(name, precision.region_texts(ref, owned[0], ident),
+                                                         precision.region_texts(master, owned[1], ident))
+        findings += role_findings
+        notes += role_notes
+        scores.append(1.0 if not role_findings else 0.0)
+        detail_findings, pair["details"] = inventory.region(name, ident, ref, index, owned[0], master, m_index, owned[1])
+        findings += detail_findings
+        scores.append(1.0 if not detail_findings else 0.0)
+    pair["style"], style_findings, style_scores = precision.style(name, ref, index, master, m_index,
+                                                                  region.decorative)
+    findings += style_findings
+    scores += style_scores
     pair["passed"] = not findings
     return pair, findings, notes, scores
 
@@ -280,8 +298,11 @@ def compare_width(ref: dict, master: dict, regions: list[Region]) -> dict:
     pairs = []
     skip = (_decorative_insides(ref, [r.index for r in regions if r.decorative]),
             _decorative_insides(master, [master.get("refs", {}).get(r.id, -1) for r in regions if r.decorative]))
+    in_ref = {r.id: r.index for r in regions if not r.decorative and r.index < len(ref["els"])}
+    in_master = {r.id: master["refs"][r.id] for r in regions if not r.decorative and r.id in master.get("refs", {})}
+    owned = (precision.owners(ref, in_ref), precision.owners(master, in_master))
     for region in regions:
-        pair, pair_findings, pair_notes, pair_scores = _pair(region, ref, master)
+        pair, pair_findings, pair_notes, pair_scores = _pair(region, ref, master, owned)
         pairs.append(pair)
         findings += pair_findings
         notes += pair_notes
