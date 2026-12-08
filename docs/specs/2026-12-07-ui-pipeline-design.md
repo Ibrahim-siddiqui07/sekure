@@ -1,6 +1,6 @@
 # Sekure UI Pipeline: Design
 
-- **Date:** 2026-12-07. **Status:** draft, UI-1 scope to confirm with the user.
+- **Date:** 2026-12-07. **Status:** UI-1 scope confirmed with the user. Proof target: one section of a SaaS landing page picked from the Saaspo gallery. Port gate: at most 1% of pixels differ, at each width.
 - **Parent:** `2026-12-06-sekure-design.md`, Phase 7 (built right after Phase 4, by decision of 2026-12-07).
 - **Ideas borrowed (not dependencies):** `/remix` (explain an effect, then rebuild it), Craft Anything (measured capture → build → compare → refine loop, clean-room by default).
 
@@ -19,7 +19,7 @@ One pipeline for four jobs: match a reference (URL or screenshot), polish an exi
    - **Visual judge:** Claude compares downscaled side-by-side screenshots (about 1000 px wide) and lists taste issues the numbers miss. Its verdict is reported separately from the measured score and never changes it.
 5. **Loop:** feed the failures back. Stop when all gates pass at all three widths, or after **5 rounds** (build plus 4 refinements), then report the scores, screenshots and what's left.
 6. **Re-skin** (optional, match mode): first match in the reference's colours, then swap in the brand tokens. The structure checks must still pass.
-7. **Port:** convert the master to the repo's stack (detected: React/Next, Tailwind, and others), reusing the repo's own components. The gate here is a **pixel diff of the port against the master** (`agent-browser diff screenshot`, mismatch % at each width), plus the same quality gates.
+7. **Port:** convert the master to the repo's stack (detected: React/Next, Tailwind, and others), reusing the repo's own components. The gate here is a **pixel diff of the port against the master** (`agent-browser diff screenshot`, mismatch % at each width; pass at ≤ 1%), plus the same quality gates.
 
 ## Mastered HTML/CSS: quality gates (deterministic)
 - No horizontal overflow at any width.
