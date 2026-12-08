@@ -83,7 +83,7 @@ NOT_NARRATING = [
 
 @pytest.mark.parametrize("lang,text", NOT_NARRATING)
 def test_not_narrating(lang, text):
-    assert signals(text, lang) == []
+    assert "narrating-comment" not in {signal for _, signal, _ in signals(text, lang)}
 
 
 def test_findings_carry_path_and_message():
@@ -97,3 +97,65 @@ def test_findings_carry_path_and_message():
 def test_very_long_comment_is_bounded():
     text = "x = 1\n# " + "rest of " * 50_000 + "\n"
     assert signals(text, "python") == []  # never hangs; only the first characters are matched
+
+
+# --- suppressions without a reason (adapted from the user's earlier scorer) ---
+
+UNEXPLAINED = [
+    ("python", "x = 1  # noqa: S608\n"),
+    ("python", "x = 1  # noqa\n"),
+    ("python", "x = 1  # type: ignore[arg-type]\n"),
+    ("python", "x = 1  # pyright: ignore\n"),
+    ("python", "x = 1  # NOQA: F401, E501\n"),
+    ("js", "x();  // eslint-disable-line no-console\n"),
+    ("js", "x();  // @ts-ignore\n"),
+    ("js", "x();  // @ts-expect-error\n"),
+    ("js", "x();  /* eslint-disable */\n"),
+    ("js", "x();  // biome-ignore lint/suspicious/noConsole:\n"),
+]
+
+
+@pytest.mark.parametrize("lang,text", UNEXPLAINED)
+def test_suppression_without_a_reason_is_tier_a(lang, text):
+    assert signals(text, lang) == [(1, "unexplained-suppression", "A")]
+
+
+EXPLAINED = [
+    ("python", "x = 1  # noqa: S608 (fixed query)\n"),
+    ("python", "x = 1  # type: ignore[arg-type]  # asyncpg's stub is wrong\n"),
+    ("python", "import os  # noqa: F401 - re-exported for callers\n"),
+    ("js", "x();  // eslint-disable-line no-console -- a bench prints\n"),
+    ("js", "x();  // @ts-expect-error the stub is wrong\n"),
+    ("js", "x();  // biome-ignore lint/suspicious/noConsole: the CLI prints\n"),
+    ("python", "x = 1  # we never noqa here\n"),
+    ("python", 's = "# noqa"\n'),
+    ("js", 'const s = "// @ts-ignore";\n'),
+]
+
+
+@pytest.mark.parametrize("lang,text", EXPLAINED)
+def test_explained_or_absent_suppression(lang, text):
+    assert signals(text, lang) == []
+
+
+# --- work markers ---
+
+@pytest.mark.parametrize("lang,text", [
+    ("python", "x = 1\n# TODO: handle retries\n"),
+    ("python", "x = 1  # FIXME later\n"),
+    ("js", "x();\n// HACK around the parser\n"),
+    ("js", "x();\n/* XXX unclear */\n"),
+])
+def test_markers_are_low_weight_tier_b(lang, text):
+    found = comments.scan_text(text, lang)
+    assert [(f.signal, f.tier) for f in found] == [("todo-marker", "B")]
+    assert found[0].weight < 0.5
+
+
+@pytest.mark.parametrize("lang,text", [
+    ("python", 'x = "TODO"\n'),
+    ("python", "x = 1\n# todos are tracked in the issue tracker\n"),
+    ("js", "x();\n// the TODOS list\n"),
+])
+def test_not_markers(lang, text):
+    assert signals(text, lang) == []

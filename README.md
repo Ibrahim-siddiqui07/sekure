@@ -41,7 +41,8 @@ Requires Python ≥ 3.11 as `python3`. Sekure itself has no Python dependencies.
 | `sekure init --answers a.json [--apply]` | Write the project files. Shows a diff first and only writes with `--apply` |
 | `sekure profile` | Show the effective profile (preset, overrides and invariants applied) |
 | `sekure off` / `sekure on` | Pause or resume warnings and hints for this project. Hard blocks stay on |
-| `sekure slop [paths…] [--diff BASE] [--json]` | Slop grade A–E (uncalibrated) and the top hotspots, from ruff, Biome and a comment scanner. `--diff HEAD` scores only what you changed. A missing tool is reported as "not measured" |
+| `sekure slop [paths…] [--diff BASE] [--json]` | Slop grade A–E (uncalibrated) and the top hotspots, from ruff, Biome, a comment scanner and a duplicate-block pass. `--diff HEAD` scores only what you changed. A missing tool is reported as "not measured" |
+| `sekure slop --ratchet BASE` | The gate: exits 1 only if a changed file has more findings of some signal than at BASE, so existing slop isn't blamed on the change |
 | `sekure budget` | Check the always-on token budget |
 | `sekure match "<prompt>"` | Show which skill a prompt routes to |
 

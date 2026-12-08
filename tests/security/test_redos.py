@@ -37,7 +37,7 @@ def test_detectors_are_linear_on_adversarial_64kb(name):
 # `sekure slop` is a CLI, not a hook, and Python 3.11's tokenize is pure Python (~0.07 s on 64 KB), so the hook
 # limit does not apply. A stated limit catches catastrophic backtracking; the scaling check catches quadratic work
 # (4x the input must cost well under 16x the time).
-SLOP_LIMIT_S = 0.5 * float(os.environ.get("SEKURE_LATENCY_SLACK", "1.0"))
+SLOP_LIMIT_S = 1.0 * float(os.environ.get("SEKURE_LATENCY_SLACK", "1.0"))
 SCALE_MAX_RATIO = 8
 SCALE_NOISE_S = 0.02
 

@@ -100,7 +100,7 @@ def test_scan_runs_biome_for_js_and_ts(tmp_path, monkeypatch):
                                              (src.resolve(), 2, "noEmptyBlockStatements")))
     result = scan.scan(root, [])
     assert [(f.path, f.line, f.signal) for f in result.findings] == [("web/a.ts", 1, "error-handling")]
-    assert result.measured == ["biome", "comments"]
+    assert result.measured == ["biome", "comments", "duplication"]
 
 
 SAMPLE_TS = """import { readFile } from "node:fs";

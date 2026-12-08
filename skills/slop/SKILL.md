@@ -12,18 +12,19 @@ Run `sekure step slop`.
 ## 1. Score
 
 - After an edit: `sekure slop --diff HEAD`. Only changed lines and untracked files count.
+- Before calling it done: `sekure slop --ratchet HEAD` (or the branch point, e.g. `main`). It exits 1 only if a changed file now has more findings of some signal than at that commit, so slop that was already there is never blamed on you. Fix every line it lists.
 - A path or the whole repo: `sekure slop [paths…]`. Add `--json` for machine-readable output.
 
 The grade is **uncalibrated**: weighted findings per 1,000 logical lines (tier A = 1, tier B = 0.5; floor 200 lines). A ≤2, B ≤5, C ≤10, D ≤20, E >20. A tool that could not run shows **not measured**, never 0. Say which signals were not measured when you report the grade. Signals and rules: [references/signals.md](references/signals.md).
 
 ## 2. Fix the hotspots, in this order
 
-1. Delete dead code (unused imports, variables, arguments; commented-out code).
+1. Delete dead code (unused imports, variables, arguments; commented-out code) and duplicated blocks (reuse the other copy).
 2. Fix exception handling (broad or swallowed exceptions).
 3. Remove chat residue and narrating comments. Keep comments that say *why*.
 4. Simplify complex functions and long parameter lists.
 
-Rerun `sekure slop --diff HEAD` after each pass. Stop when the grade stops improving. Don't game a finding: a `noqa` or an ignore needs a reason a reviewer would accept.
+Rerun `sekure slop --diff HEAD` after each pass. Stop when the grade stops improving. Don't game a finding: a `noqa` or an ignore needs a reason on the same line, or it counts as slop itself.
 
 ## 3. Review what the scanner can't see
 

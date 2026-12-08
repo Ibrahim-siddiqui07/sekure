@@ -93,3 +93,33 @@ def changed_lines(root: Path, base: str) -> dict[str, set[int] | None]:
             if rel:
                 result[rel] = None
     return result
+
+
+def changed_files(root: Path, sha: str) -> dict[str, str | None]:
+    """{path now: path at `sha`} for files changed since `sha`; None for files new since then (added or untracked).
+    Renames map to their old path; deleted files are left out."""
+    out = _git(root, "diff", "--name-status", "-z", "-M", "--relative", "--no-ext-diff", sha, "--")
+    if out.returncode != 0:
+        raise DiffError(f"git diff failed: {out.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    tokens = out.stdout.decode("utf-8", "surrogateescape").split("\0")
+    result: dict[str, str | None] = {}
+    i = 0
+    while i < len(tokens) and tokens[i]:
+        status = tokens[i][:1]
+        if status in "RC":
+            result[tokens[i + 2]] = tokens[i + 1]
+            i += 3
+            continue
+        if status != "D":
+            result[tokens[i + 1]] = None if status == "A" else tokens[i + 1]
+        i += 2
+    untracked = _git(root, "ls-files", "-z", "--others", "--exclude-standard")
+    if untracked.returncode == 0:
+        result.update((rel, None) for rel in untracked.stdout.decode("utf-8", "surrogateescape").split("\0") if rel)
+    return result
+
+
+def show(root: Path, sha: str, path: str) -> str | None:
+    """The file's text at `sha` (path relative to `root`), or None when it did not exist there."""
+    out = _git(root, "show", f"{sha}:./{path}")
+    return out.stdout.decode("utf-8", "replace") if out.returncode == 0 else None

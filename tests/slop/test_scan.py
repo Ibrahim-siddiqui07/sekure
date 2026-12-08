@@ -17,7 +17,7 @@ def test_repo_scan_combines_ruff_and_comments(tmp_path, monkeypatch):
     assert result.logical_lines == 4  # import, def, return, const
     assert [(f.path, f.line, f.signal) for f in result.findings] == [
         ("pkg/a.py", 1, "unused-code"), ("pkg/a.py", 6, "chat-residue")]
-    assert result.measured == ["biome", "comments", "ruff"]
+    assert result.measured == ["biome", "comments", "duplication", "ruff"]
 
 
 def test_ruff_findings_are_filtered_by_context(tmp_path, monkeypatch):
@@ -94,3 +94,37 @@ def test_diff_on_a_clean_tree_has_nothing_to_scan(tmp_path, monkeypatch):
     result = scan.scan(root, [], base="HEAD")
     assert result.grade is None and result.files == 0
     assert git(root, "status", "--porcelain") == ""  # the scan wrote nothing into the repo
+
+
+BLOCK = "".join(f"total_{i} = compute(value_{i}, factor={i})\n" for i in range(10))
+
+
+def test_diff_mode_finds_a_copy_of_unchanged_code(tmp_path, monkeypatch):
+    root = init_repo(tmp_path / "repo")
+    write(root, "helpers.py", BLOCK)
+    commit_all(root)
+    write(root, "copy.py", "w = 0\n" + BLOCK)
+    install_fake_ruff(tmp_path / "bin", monkeypatch, [], exit_code=0)
+    result = scan.scan(root, [], base="HEAD")
+    assert [(f.path, f.line, f.signal) for f in result.findings] == [("copy.py", 2, "duplicated-block")]
+    assert "another copy at helpers.py:1" in result.findings[0].message
+
+
+def test_diff_mode_reports_a_block_at_its_first_changed_line(tmp_path, monkeypatch):
+    root = init_repo(tmp_path / "repo")
+    write(root, "a.py", BLOCK)
+    write(root, "b.py", BLOCK.replace("total_9", "other_9"))
+    commit_all(root)
+    write(root, "b.py", BLOCK)  # line 10 now completes the copy
+    install_fake_ruff(tmp_path / "bin", monkeypatch, [], exit_code=0)
+    assert [(f.path, f.line) for f in scan.scan(root, [], base="HEAD").findings] == [("b.py", 10)]
+
+
+def test_duplication_over_the_cap_is_not_measured(tmp_path, monkeypatch):
+    root = init_repo(tmp_path / "repo")
+    write(root, "a.py", BLOCK)
+    commit_all(root)
+    install_fake_ruff(tmp_path / "bin", monkeypatch, [], exit_code=0)
+    monkeypatch.setattr("sekure.slop.dupes.MAX_LINES", 5)
+    result = scan.scan(root, [])
+    assert "duplication" in result.not_measured and not result.signals["duplicated-block"].measured

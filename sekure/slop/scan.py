@@ -1,39 +1,59 @@
-"""Orchestrate one slop scan: pick files, run the linters and the comment scanner, keep in-scope findings, score."""
+"""Orchestrate slop scans: pick files, run the linters, the comment scanner and the duplication pass, keep in-scope
+findings, then score them (`scan`) or compare each changed file with its base version (`ratchet`)."""
 from __future__ import annotations
 
-from dataclasses import replace
+import tempfile
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Callable
 
-from . import diff, files, runners
+from . import diff, dupes, files, runners
 from .comments import scan as scan_comments
+from .files import Lexed, Source
 from .model import Finding, ToolRun
-from .score import Score, score
+from .score import Score, dedupe, score
 
-COMMENT_SIGNALS = ("chat-residue", "narrating-comment")
+COMMENT_SIGNALS = ("chat-residue", "narrating-comment", "unexplained-suppression", "todo-marker")
+DUPLICATION_SIGNALS = ("duplicated-block",)
+Scope = Callable[[str, int], bool]
 
 
-def scan(root: Path, targets: list[str], base: str | None = None) -> Score:
-    """Score the files under `targets` (default: the whole root). With `base`, only lines changed since it count."""
-    root = root.resolve()
-    changed = diff.changed_lines(root, base) if base is not None else None
-    rels = files.discover(root, targets)
-    if changed is not None:
-        rels = [rel for rel in rels if rel in changed and changed[rel] != set()]
-    sources = {src.path: src for rel in rels if (src := files.load(root, rel)) is not None}
-    lexed = {path: files.lex(src.text, src.lang) for path, src in sources.items()}
+def _everywhere(_path: str, _line: int) -> bool:
+    return True
 
-    def in_scope(path: str, line: int) -> bool:
-        lines = None if changed is None else changed.get(path)
-        return lines is None or line in lines
+
+def _load(root: Path, rels: list[str]) -> dict[str, Source]:
+    return {src.path: src for rel in rels if (src := files.load(root, rel)) is not None}
+
+
+def _duplication(corpus: dict[str, Source], lexed: dict[str, Lexed], sources: dict[str, Source],
+                 in_scope: Scope) -> ToolRun:
+    try:
+        blocks = dupes.find(corpus.values(), lexed)
+    except dupes.TooLarge as exc:
+        return ToolRun("duplication", DUPLICATION_SIGNALS, error=str(exc))
+    found: list[Finding] = []
+    for block in blocks:
+        line = next((n for n in range(block.start, block.end + 1) if in_scope(block.path, n)), None)
+        if block.path in sources and line is not None:
+            found.append(Finding(block.path, line, "duplicated-block", "B", "sekure.duplicated-block",
+                                 f"{block.lines} duplicated lines ({block.start}-{block.end}); "
+                                 f"another copy at {block.other[0]}:{block.other[1]}"))
+    return ToolRun("duplication", DUPLICATION_SIGNALS, tuple(found))
+
+
+def _runs(root: Path, sources: dict[str, Source], corpus: dict[str, Source],
+          in_scope: Scope = _everywhere) -> tuple[list[ToolRun], dict[str, Lexed]]:
+    """Every tool's findings on `sources` that are in scope and not a known false positive. `corpus` (a superset of
+    `sources`) is what duplicated blocks are matched against."""
+    lexed = {path: files.lex(src.text, src.lang) for path, src in {**corpus, **sources}.items()}
 
     def kept(run: ToolRun) -> ToolRun:
-        findings = tuple(f for f in run.findings
-                         if f.path in sources and in_scope(f.path, f.line) and runners.keep(f, sources[f.path].text))
-        return replace(run, findings=findings)
+        return replace(run, findings=tuple(
+            f for f in run.findings
+            if f.path in sources and in_scope(f.path, f.line) and runners.keep(f, sources[f.path].text)))
 
-    comment_findings: list[Finding] = []
-    for path, src in sources.items():
-        comment_findings.extend(scan_comments(src, lexed[path]))
+    comment_findings = [f for path, src in sources.items() for f in scan_comments(src, lexed[path])]
     runs = [kept(ToolRun("comments", COMMENT_SIGNALS, tuple(comment_findings)))]
     python = [path for path, src in sources.items() if src.lang == "python"]
     if python:
@@ -41,5 +61,100 @@ def scan(root: Path, targets: list[str], base: str | None = None) -> Score:
     scripts = [path for path, src in sources.items() if src.lang == "js"]
     if scripts:
         runs.append(kept(runners.run_biome(root, scripts)))
-    logical = sum(1 for path, lex in lexed.items() for line in lex.code_lines if in_scope(path, line))
+    runs.append(_duplication({**corpus, **sources}, lexed, sources, in_scope))
+    return runs, lexed
+
+
+def scan(root: Path, targets: list[str], base: str | None = None) -> Score:
+    """Score the files under `targets` (default: the whole root). With `base`, only lines changed since it count."""
+    root = root.resolve()
+    changed = diff.changed_lines(root, base) if base is not None else None
+    every = files.discover(root, [])
+    rels = files.discover(root, targets) if targets else every
+    if changed is not None:
+        rels = [rel for rel in rels if rel in changed and changed[rel] != set()]
+    sources = _load(root, rels)
+    corpus = sources if rels is every else {**_load(root, every), **sources}
+
+    def in_scope(path: str, line: int) -> bool:
+        lines = None if changed is None else changed.get(path)
+        return lines is None or line in lines
+
+    runs, lexed = _runs(root, sources, corpus, in_scope)
+    logical = sum(1 for path in sources for line in lexed[path].code_lines if in_scope(path, line))
     return score(runs, logical, len(sources))
+
+
+@dataclass(frozen=True)
+class Worse:
+    path: str
+    signal: str
+    was: int
+    now: int
+
+
+@dataclass
+class Ratchet:
+    files: list[str]
+    worse: list[Worse] = field(default_factory=list)
+    not_measured: dict[str, str] = field(default_factory=dict)
+
+
+def _counts(runs: list[ToolRun]) -> dict[tuple[str, str], int]:
+    counts: dict[tuple[str, str], int] = {}
+    for finding in dedupe([f for run in runs if run.measured for f in run.findings]):
+        key = (finding.path, finding.signal)
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def _base_sources(root: Path, sha: str, now: dict[str, Source], old_paths: dict[str, str | None],
+                  scratch: Path) -> tuple[dict[str, Source], set[str]]:
+    """Each changed file's text at `sha`, written under the file's current name into `scratch` (never the repo).
+    Returns the base sources and the files that can't be compared (generated or too large at base)."""
+    before: dict[str, Source] = {}
+    incomparable: set[str] = set()
+    for path in now:
+        old = old_paths.get(path)
+        text = diff.show(root, sha, old) if old else None
+        if text is None:
+            continue  # new since base: compared with zero
+        target = scratch / path
+        if scratch not in target.resolve().parents:
+            incomparable.add(path)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        src = files.load(scratch, path)
+        if src is None:
+            incomparable.add(path)
+        else:
+            before[path] = src
+    return before, incomparable
+
+
+def ratchet(root: Path, targets: list[str], base: str) -> Ratchet:
+    """Fail-only-if-worse: each changed file's per-signal finding counts now versus at `base`. Legacy slop a change
+    didn't add is never blamed; a new file is compared with zero."""
+    root = root.resolve()
+    sha = diff.resolve_base(root, base)
+    old_paths = diff.changed_files(root, sha)
+    allowed = set(files.discover(root, targets))
+    now = _load(root, sorted(path for path in old_paths if path in allowed))
+    corpus_now = {**_load(root, files.discover(root, [])), **now}
+    with tempfile.TemporaryDirectory(prefix="sekure-ratchet-") as scratch_dir:
+        scratch = Path(scratch_dir).resolve()
+        before, incomparable = _base_sources(root, sha, now, old_paths, scratch)
+        corpus_before = {**{p: s for p, s in corpus_now.items() if p not in now}, **before}
+        runs_now, _ = _runs(root, now, corpus_now)
+        runs_before, _ = _runs(scratch, before, corpus_before)
+    broken_before = {s for run in runs_before if not run.measured for s in run.signals}
+    measured = sorted({s for run in runs_now if run.measured for s in run.signals} - broken_before)
+    was, is_now = _counts(runs_before), _counts(runs_now)
+    compared = sorted(set(now) - incomparable)
+    worse = [Worse(path, signal, was.get((path, signal), 0), is_now.get((path, signal), 0))
+             for path in compared for signal in measured
+             if is_now.get((path, signal), 0) > was.get((path, signal), 0)]
+    not_measured = {run.tool: run.error for run in sorted(runs_now + runs_before, key=lambda r: r.tool)
+                    if run.error is not None}
+    return Ratchet(compared, worse, not_measured)

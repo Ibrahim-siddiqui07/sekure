@@ -32,6 +32,19 @@ _RESIDUE = re.compile("|".join([
     r"\bi(?:'ve| have) (?:updated|changed|modified|added|removed|fixed|refactored) (?:the|this|your)\b",
 ]), re.IGNORECASE)
 
+# Suppressions must say why on their own line (adapted from the user's earlier slop scorer).
+_PY_SUPPRESSIONS = (
+    re.compile(r"(?:^|#)\s*noqa\b(?::?\s*[A-Z]+[0-9]+(?:\s*,\s*[A-Z]+[0-9]+)*)?(?P<rest>.*)$", re.IGNORECASE),
+    re.compile(r"(?:^|#)\s*(?:type|pyright):\s*ignore\b(?:\[[^\]]*\])?(?P<rest>.*)$"),
+)
+_JS_SUPPRESSIONS = (  # (pattern, separator before the reason or "")
+    (re.compile(r"^\s*eslint-disable(?:-next-line|-line)?\b(?P<rest>.*)$"), "--"),
+    (re.compile(r"^\s*@ts-(?:ignore|expect-error|nocheck)\b(?P<rest>.*)$"), ""),
+    (re.compile(r"^\s*biome-ignore(?:-all|-start)?(?![-\w])(?P<rest>.*)$"), ":"),
+)
+_REASON = re.compile(r"[A-Za-z]{3,}")
+_MARKER = re.compile(r"\b(?:TODO|FIXME|HACK|XXX)\b")
+
 _PRAGMA = re.compile(r"^(?:!|noqa\b|type:|pylint:|pyright:|mypy:|fmt:|isort:|ruff:|pragma\b|coding[:=]|-\*-|"
                      r"eslint|@ts-|istanbul\b|prettier-ignore|biome-ignore|c8\b|jshint|global\b|#region|#endregion)",
                      re.IGNORECASE)
@@ -128,11 +141,30 @@ def _narrates(comment: Comment, lexed: Lexed, comment_lines: set[int]) -> bool:
     return bool(words) and set(words) <= _code_vocabulary(code)
 
 
+def unexplained(text: str, lang: str) -> bool:
+    """A lint or type suppression with no reason after it on the same comment."""
+    if lang == "python":
+        found = next((m for m in (p.search(text) for p in _PY_SUPPRESSIONS) if m), None)
+        return found is not None and not _REASON.search(found.group("rest"))
+    for pattern, separator in _JS_SUPPRESSIONS:
+        found = pattern.search(text)
+        if found:
+            rest = found.group("rest")
+            return not _REASON.search(rest.partition(separator)[2] if separator else rest)
+    return False
+
+
 def scan(source: Source, lexed: Lexed) -> list[Finding]:
     standalone = {c.line for c in lexed.comments if not c.trailing}
     found: list[Finding] = []
     for comment in lexed.comments:
         head = comment.text[:MAX_COMMENT_CHARS]
+        if unexplained(head, source.lang):
+            found.append(Finding(source.path, comment.line, "unexplained-suppression", "A",
+                                 "sekure.unexplained-suppression", "suppression without a reason; say why after it"))
+        if _MARKER.search(head):
+            found.append(Finding(source.path, comment.line, "todo-marker", "B", "sekure.todo-marker",
+                                 "TODO/FIXME/HACK/XXX left in the code"))
         residue = _RESIDUE.search(head)
         if residue:
             found.append(Finding(source.path, comment.line, "chat-residue", "A", "sekure.chat-residue",

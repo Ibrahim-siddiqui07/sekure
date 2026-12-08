@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict
 
+from .scan import Ratchet
 from .score import Score, hotspots
 
 TOP_HOTSPOTS = 10
@@ -49,3 +50,17 @@ def to_json(result: Score, scope: str = "repo", base: str | None = None) -> str:
         "findings": [asdict(f) for f in result.findings],
     }
     return json.dumps(payload, indent=2, sort_keys=False)
+
+
+def render_ratchet(result: Ratchet, base: str) -> str:
+    head = f"slop ratchet against {base}: {len(result.files)} changed files"
+    lines = [f"{head}, {len({w.path for w in result.worse})} got worse" if result.worse
+             else f"{head}; no changed file got worse"]
+    lines.extend(f"  {w.path}: {w.signal} was {w.was} → now {w.now}" for w in result.worse)
+    lines.extend(f"not measured: {tool} ({reason})" for tool, reason in result.not_measured.items())
+    return "\n".join(lines) + "\n"
+
+
+def ratchet_json(result: Ratchet, base: str) -> str:
+    return json.dumps({"base": base, "files": result.files, "worse": [asdict(w) for w in result.worse],
+                       "not_measured": result.not_measured}, indent=2, ensure_ascii=False)
