@@ -125,3 +125,30 @@ def test_media_crops_are_cut_to_their_frame(fake, tmp_path):
         found, record = palette.media(session, tmp_path, "800", tmp_path / "r.png", tmp_path / "m.png", ref, master,
                                       regions)
     assert found == [] and record[0]["where"] == "media 24x24 at 20,20"
+
+
+def test_pick_region_reads_only_the_visible_part(fake, tmp_path, monkeypatch):
+    monkeypatch.setenv("SEKURE_HOME", str(tmp_path / "home"))
+    run = cap.new_run_id()
+    shot = cap.run_dir(run) / "ref" / "1440.png"
+    shot.parent.mkdir(parents=True)
+    shot.write_bytes(b"\x89PNG fake")
+    data = reply([element(0, -1, w=1440, h=500), element(1, 0, x=10, y=10, w=24, h=24, r=9999),
+                  element(2, 1, d=2, x=0, y=0, w=106, h=70, k=4, rp=1)], width=1440, height=500)
+    cap.write_json(cap.run_dir(run) / "capture.json",
+                   {"version": 6, "code": 4, "widths": {"1440": {**cap.sanitize(data), "shot": str(shot)}}})
+    palette.pick(run, region="e2")
+    script = [s for s in fake.scripts() if "__SEKURE_PALETTE__" in s][-1]
+    assert '"crops": [["ref", 10, 10, 24, 24]]' in script
+
+
+def test_media_under_a_transparent_layer_is_not_checked(fake, tmp_path):
+    ref = cap.sanitize(reply([element(0, -1, w=800, h=400), element(1, 0, x=100, y=50, w=300, h=300),
+                              element(2, 1, d=2, x=120, y=70, w=100, h=100, op=0, v=0),
+                              element(3, 2, d=3, x=120, y=70, w=40, h=40, k=4, rp=1)], width=800, height=400))
+    master = cap.sanitize(reply([element(0, -1, w=800, h=400), element(1, 0, x=100, y=50, w=300, h=300)],
+                                width=800, height=400, refs={"root": 0, "card": 1}), with_refs=True)
+    regions = match.load_manifest({"regions": [{"ref": "e1", "id": "card"}]})
+    with uib.Session() as session:
+        assert palette.media(session, tmp_path, "800", tmp_path / "r.png", tmp_path / "m.png", ref, master,
+                             regions) == ([], [])

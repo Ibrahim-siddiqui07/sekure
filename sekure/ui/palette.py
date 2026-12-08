@@ -131,9 +131,20 @@ def visible_box(cap_: dict, el: dict) -> dict:
     return {**el, "x": x0, "y": y0, "w": max(0.0, x1 - x0), "h": max(0.0, y1 - y0)}
 
 
+def _faded(cap_: dict, el: dict) -> bool:
+    """Under an opacity-0 ancestor, so not on screen."""
+    parent = el["p"]
+    while 0 <= parent < len(cap_["els"]):
+        if cap_["els"][parent]["op"] == 0:
+            return True
+        parent = cap_["els"][parent]["p"]
+    return False
+
+
 def _media(cap_: dict, owner: dict[int, str], ident: str) -> list[dict]:
     found = [visible_box(cap_, el) for el in cap_["els"]
-             if owner.get(el["i"]) == ident and el["v"] and (el["k"] == 4 or el.get("bi"))]
+             if owner.get(el["i"]) == ident and el["v"] and el["op"] > 0 and (el["k"] == 4 or el.get("bi"))
+             and not _faded(cap_, el)]
     return [el for el in found if min(el["w"], el["h"]) >= MEDIA_MIN_PX]
 
 
@@ -212,7 +223,7 @@ def pick(run_id: str, at: tuple[float, float] | None = None, width: str | None =
     root = data["root"]
     if region is not None:
         index = _region_index(run_id, region, data)
-        el = data["els"][index]
+        el = visible_box(data, data["els"][index])
         box = (el["x"], el["y"], el["w"], el["h"])
     else:
         if not at or not (0 <= at[0] < root["w"] and 0 <= at[1] < root["h"]):

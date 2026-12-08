@@ -1,6 +1,7 @@
 """A fake `agent-browser` on PATH: logs each call and answers with canned JSON, so UI orchestration runs without Chrome."""
 from __future__ import annotations
 
+import base64
 import json
 import os
 import struct
@@ -140,6 +141,11 @@ class FakeAgentBrowser:
 
     def commands(self) -> list[str]:
         return [call[0] for call in self.calls()]
+
+    def scripts(self) -> list[str]:
+        """The scripts passed to `eval`, decoded."""
+        return [base64.b64decode(call[call.index("-b") + 1]).decode() for call in self.calls()
+                if call and call[0] == "eval" and "-b" in call]
 
 
 def tiny_png() -> bytes:

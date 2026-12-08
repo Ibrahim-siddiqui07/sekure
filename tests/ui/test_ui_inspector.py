@@ -113,6 +113,14 @@ def test_visually_hidden_text_is_not_paired():
     assert out["diffs"] == []
 
 
+def test_text_under_a_transparent_parent_is_not_paired():
+    """A closed menu (opacity 0) keeps its options in the DOM; they are not on screen, so they are not compared."""
+    menu = dict(x=24, y=230, w=200, h=90, op=0, v=0)
+    option = dict(x=30, y=236, w=60, h=16, t=1, fs=13, fw=400, c=WHITE, p=2, d=3)
+    assert diffs(REF, REF, [menu, option])["diffs"] == []
+    assert diffs(REF, REF, [dict(menu, op=1, v=1), option])["diffs"] != []
+
+
 def test_nested_regions_are_left_to_their_own_check():
     ref, master = plan(REF), plan([dict(MONTHLY, c=WHITE)] + REF[1:], refs=True)
     # the toggle label belongs to a nested region "toggle": the plan's own check must skip it

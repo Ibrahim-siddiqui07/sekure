@@ -59,7 +59,8 @@ def _visible(el: dict) -> bool:
 def region_elements(cap_: dict, index: int, owner: dict[int, str] | None = None, ident: str = "") -> list[dict]:
     """Visible elements of the region in DOM order, svg insides skipped: the region itself only when it holds text
     (its box is the region check's). With an owner map, elements of nested regions are left to those regions' own
-    checks. Visually hidden text (1 px boxes, as screen-reader-only labels use) is skipped."""
+    checks. Visually hidden text (1 px boxes, as screen-reader-only labels use) and everything under an opacity-0
+    element are skipped."""
     els = cap_["els"]
     depth = els[index]["d"]
     out, skip = [], None
@@ -72,7 +73,8 @@ def region_elements(cap_: dict, index: int, owner: dict[int, str] | None = None,
             break
         if skip is not None and el["d"] > skip:
             continue
-        skip = el["d"] if el["k"] == 3 else None
+        # svg insides are drawing, not elements; under opacity 0 nothing is on screen (a closed menu, a faded slide)
+        skip = el["d"] if el["k"] == 3 or el["op"] == 0 else None
         if owner is not None and owner.get(el["i"]) != ident:
             continue
         if _visible(el) and not (el["t"] and min(el["w"], el["h"]) < HIDDEN_PX):
