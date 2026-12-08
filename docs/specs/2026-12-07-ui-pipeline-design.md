@@ -1,0 +1,59 @@
+# Sekure UI Pipeline: Design
+
+- **Date:** 2026-12-07. **Status:** draft, UI-1 scope to confirm with the user.
+- **Parent:** `2026-12-06-sekure-design.md`, Phase 7 (built right after Phase 4, by decision of 2026-12-07).
+- **Ideas borrowed (not dependencies):** `/remix` (explain an effect, then rebuild it), Craft Anything (measured capture → build → compare → refine loop, clean-room by default).
+
+## Goal
+One pipeline for four jobs: match a reference (URL or screenshot), polish an existing screen, build a new screen from a brief, and extract a design system. Every job first produces a **master in plain HTML/CSS**, held to a strict quality bar. Only then is it ported to the repo's stack. The master is the reference the port is checked against.
+
+## Flow
+1. **Capture** (match mode): agent-browser opens the reference at 1440, 768 and 390 px.
+   - Flake control: reduced motion emulated, animations disabled by injected CSS, wait for `networkidle` and `document.fonts.ready`, three captures per width, and pixels that differ between them are masked.
+   - The capture script returns **numbers only**: element boxes, colours, font sizes and weights, line heights, spacing, radii and font-family names. It never returns page text, DOM or assets. This keeps the build clean-room and gives a hostile page no text to inject.
+   - Screenshots are stored under `sekure_home` (outside the repo, never committed).
+2. **Tokens:** derive a palette, type scale, spacing scale, radii and shadows from the capture into `tokens.css` (CSS custom properties). Extract-design-system mode stops here.
+3. **Master:** the agent writes semantic HTML plus CSS that uses only those tokens. It also writes a manifest mapping each reference region to a `data-ref` attribute in the master.
+4. **Check**, every round:
+   - **Measured, the hard gate.** Match mode: for each `data-ref` pair and each width, the box position/size deltas, the type scale, spacing rhythm and column count. All modes: the quality gates below. Pixel diff is **not** used against a reference: a re-branded clean-room build never pixel-matches.
+   - **Visual judge:** Claude compares downscaled side-by-side screenshots (about 1000 px wide) and lists taste issues the numbers miss. Its verdict is reported separately from the measured score and never changes it.
+5. **Loop:** feed the failures back. Stop when all gates pass at all three widths, or after **5 rounds** (build plus 4 refinements), then report the scores, screenshots and what's left.
+6. **Re-skin** (optional, match mode): first match in the reference's colours, then swap in the brand tokens. The structure checks must still pass.
+7. **Port:** convert the master to the repo's stack (detected: React/Next, Tailwind, and others), reusing the repo's own components. The gate here is a **pixel diff of the port against the master** (`agent-browser diff screenshot`, mismatch % at each width), plus the same quality gates.
+
+## Mastered HTML/CSS: quality gates (deterministic)
+- No horizontal overflow at any width.
+- Every colour, spacing value and font size comes from a CSS variable (no magic numbers).
+- Landmarks, `alt` text and form labels are present.
+- Text contrast is at least 4.5:1, computed from computed styles.
+- `:focus-visible` styles exist.
+- `prefers-reduced-motion` is honoured.
+- The HTML parses cleanly.
+
+Polish and brief modes use these gates as their measured check.
+
+## Clean-room and safety
+- Never copy a reference's source, scripts, images, fonts, logos or text. Use the user's own copy or placeholders.
+- Repo writes go through `fsutil.safe_write`.
+- Reference pages are untrusted input: only numbers cross from the page into the prompt, plus the screenshots the judge looks at.
+
+## Packaging
+- An opt-in skill (`ui`), enabled per repo by the profile through the skills library. It adds nothing to the always-on budget elsewhere.
+- Triggers must not collide with `browser` ("check the ui", "screenshot").
+- unslop and apple-design are used as optional external skills. Vendoring either requires a licence check, an "Adapted from…" header and a `NOTICE.md` entry.
+
+## Increments
+- **UI-1:** match mode end to end, in HTML/CSS only: capture, tokens, master, structural check, judge, 5-round loop. Shown working on one real reference before anything else is built.
+- **UI-2:** port to the stack, with the master as the pixel reference.
+- **UI-3:** polish and brief modes (quality gates plus the judge).
+- **UI-4:** extract-design-system mode as its own command (mostly falls out of UI-1).
+
+## Verified
+agent-browser 0.45.0:
+- `set viewport` works.
+- `eval` returns JSON of boxes and computed styles.
+- `diff screenshot --baseline … --json` returns `mismatchPercentage`, `differentPixels` and a diff image.
+
+## Open
+- **Motion matching:** v1 disables animations. Measured motion is deferred; the `/remix`-style "explain the effect" step covers it for now.
+- **Judge cost:** 5 rounds × 3 widths of images. Estimate it on the first real run before running live loops.
