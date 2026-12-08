@@ -146,7 +146,7 @@ def discover(root: Path, targets: list[str]) -> list[str]:
 
 
 def _generated(text: str, lang: str) -> bool:
-    head = text.splitlines()[:HEADER_LINES]
+    head = text.split("\n", HEADER_LINES)[:HEADER_LINES]  # "\n" only, and never split the whole file
     if any(marker in line.lower() for line in head for marker in GENERATED_MARKERS):
         return True
     return lang == "js" and any(len(line) > MINIFIED_LINE_CHARS for line in head)

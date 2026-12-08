@@ -33,7 +33,7 @@ class Block:
 
 
 def _kept(source: Source, lexed: Lexed) -> list[tuple[int, str]]:
-    raw = source.text.splitlines()
+    raw = source.text.split("\n")  # only "\n" ends a line, as for the lexer and linters (not \f, \x85, U+2028)
     kept: list[tuple[int, str]] = []
     for number in sorted(lexed.code_lines):
         line = " ".join(raw[number - 1].split()) if number <= len(raw) else ""

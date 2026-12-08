@@ -37,7 +37,8 @@ def snapshot(root: Path) -> Iterator[dict[str, str]]:
     out = run(root, "rev-parse", "--git-path", "index", "--git-path", "objects")
     if out.returncode != 0:
         raise OSError(f"git rev-parse failed: {out.stderr.decode('utf-8', 'replace').strip()[:200]}")
-    real_index, real_objects = (root / line for line in out.stdout.decode("utf-8", "surrogateescape").splitlines())
+    lines = out.stdout.decode("utf-8", "surrogateescape").split("\n")
+    real_index, real_objects = root / lines[0], root / lines[1]
     with tempfile.TemporaryDirectory(prefix="sekure-git-") as tmp:
         index, objects = Path(tmp) / "index", Path(tmp) / "objects"
         objects.mkdir()

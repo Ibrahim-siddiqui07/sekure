@@ -52,3 +52,19 @@ def test_js_and_python_share_the_pass():
     js = "".join(f"const total{i} = compute(value{i}, {i});\n" for i in range(9))
     blocks = dupes.find([src("a.ts", js, "js"), src("b.js", js, "js")])
     assert [b.path for b in blocks] == ["a.ts", "b.js"]
+
+
+@pytest.mark.parametrize("separator", ["\x0c", "\x85", " ", "\x1c"])
+def test_unicode_line_breaks_do_not_shift_lines(separator):
+    """Review: splitlines() splits on \\f, \\x85 and U+2028 too, so line numbers drifted from the linters'."""
+    from sekure.slop import dupes as d
+    from sekure.slop.files import Source
+    block = "".join(f"v{i} = v{i-1} * {i} + {i}\n" for i in range(1, 9))
+    found = d.find([Source("a.py", "python", f"x = 1  # page{separator}break\n" + block),
+                    Source("b.py", "python", "x = 1\n" + block)])
+    assert [(b.path, b.start, b.end) for b in found] == [("a.py", 2, 9), ("b.py", 2, 9)]
+
+
+def test_generated_header_counts_real_lines():
+    from sekure.slop import files
+    assert files._generated("a = 1\x0c\x0c\x0c\x0c\x0c\n# @generated\n", "python")
