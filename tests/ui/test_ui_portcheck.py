@@ -303,15 +303,16 @@ def test_text_count_mismatch_is_reported_once(fake, tmp_path):
 def test_port_dom_quality_gates_fail_when_accessibility_is_dropped(fake, tmp_path):
     fake.env("FAKE_AB_PORT_A11Y", json.dumps({"main": 0, "img": ["plan-1"], "controls": ["form", "x<y"],
                                                "focusables": 3, "focusVisible": 0, "animated": 1,
-                                               "reducedMotion": 0}))
+                                               "reducedMotion": 0, "unfocused": ["plan-1", "plan-1"]}))
     report = check(tmp_path)
     assert not report["passed"]
     found = {g["name"]: [f["message"] for f in g["findings"]] for g in report["gates"]}
     assert found["a11y"] == ["no <main> landmark", "image without alt text in plan-1",
                              "form control without a label in form", "form control without a label in (element)"]
-    assert found["focus"] == ["3 focusable elements but no :focus-visible style"]
+    assert found["focus"] == ["3 focusable elements but no :focus-visible style",
+                              "no visible focus indicator (computed style after focus) on 2 elements in plan-1"]
     assert found["motion"] == ["animations or transitions without @media (prefers-reduced-motion)"]
-    assert "gates: a11y FAIL (4) | focus FAIL (1) | motion FAIL (1)" in portcheck.render(report)
+    assert "gates: a11y FAIL (4) | focus FAIL (2) | motion FAIL (1)" in portcheck.render(report)
 
 
 def test_real_port_dom_gates(tmp_path, real_ab):
@@ -325,7 +326,22 @@ def test_real_port_dom_gates(tmp_path, real_ab):
         session.open(page.as_uri())
         result = portcheck.port_dom(session)
     assert result == {"main": 0, "img": ["hero"], "controls": ["hero"], "focusables": 3, "focusVisible": 0,
-                      "animated": 1, "reducedMotion": 0}
+                      "animated": 1, "reducedMotion": 0, "unfocused": []}
+
+
+def test_real_port_dom_focus_is_read_from_computed_style_after_focus(tmp_path, real_ab):
+    """outline:none with nothing in its place leaves no visible focus; the browser default ring or a custom
+    :focus-visible ring both count."""
+    from sekure.ui import browser as uib
+
+    page = tmp_path / "p.html"
+    page.write_text('<!doctype html><html><head><style>.bare{outline:none}.ring:focus-visible{outline:none;'
+                    'box-shadow:0 0 0 2px #36f}</style></head><body><main data-ref="cta"><button>a</button>'
+                    '<button class="bare">b</button><button class="bare ring">c</button></main></body></html>')
+    with uib.Session() as session:
+        session.open(page.as_uri())
+        result = portcheck.port_dom(session)
+    assert result["unfocused"] == ["cta"] and result["focusVisible"] == 1
 
 
 def test_real_port_dom_ignores_motion_rules_that_style_nothing_on_the_page(tmp_path, real_ab):

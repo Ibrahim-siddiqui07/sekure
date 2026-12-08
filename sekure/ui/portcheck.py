@@ -11,6 +11,8 @@
 """
 from __future__ import annotations
 
+from collections import Counter
+
 import json
 import re
 import shutil
@@ -31,8 +33,10 @@ MAX_TEXT_FINDINGS = 4       # ...and at most this many text findings per region,
 ROUND_LIMIT = 5
 MAX_FINDINGS_SHOWN = 10
 HOT_REGIONS = 5
-NOT_RUN = ["token discipline and HTML parse read the master's HTML and CSS files; they ran on the master. The "
-           "port's landmarks, alt text, labels, focus and motion are checked from its rendered DOM"]
+NOT_RUN = ["token discipline and HTML parse read the master's HTML and CSS files; they ran on the master only. The "
+           "port's landmarks, alt text and labels come from its rendered DOM, visible focus from computed style after "
+           "focusing each element, and reduced motion from its loaded stylesheet rules (the capture's anti-flake CSS "
+           "zeroes computed animation values, so they can't be read from computed style)"]
 MAX_DOM_NAMES = 20
 DOM_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
@@ -78,6 +82,20 @@ PORT_DOM_JS = r"""/* __SEKURE_PORT_A11Y__ */ (() => {
       if (((a && a !== 'none') || (tp && tp !== 'none' && td && td !== '0s')) && used(sel)) out.animated = 1; }
     if (r.cssRules) walk(r.cssRules, sel); } };
   for (const sheet of document.styleSheets) { let rules = null; try { rules = sheet.cssRules; } catch (e) {} if (rules) walk(rules, ''); }
+  // computed style: focus each element (as a keyboard would) and look for a visible change; at most 40 elements
+  const look = el => { const s = getComputedStyle(el);
+    return [s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 ? 'o' : '', s.boxShadow, s.borderColor,
+            s.backgroundColor, s.color, s.textDecorationLine].join('|'); };
+  out.unfocused = [];
+  const before = document.activeElement;
+  for (const el of q('a[href],button,input:not([type=hidden]),select,textarea,[tabindex]:not([tabindex="-1"])').slice(0, 40)) {
+    if (!el.getClientRects().length) continue;
+    const idle = look(el);
+    el.focus({preventScroll: true, focusVisible: true});
+    if (document.activeElement === el && look(el) === idle) out.unfocused.push(where(el));
+    el.blur();
+  }
+  if (before && before.focus) before.focus({preventScroll: true});
   return out;
 })()"""
 
@@ -90,7 +108,8 @@ def port_dom(session: Session) -> dict:
     count = lambda v: int(v) if isinstance(v, (int, float)) and 0 <= v <= 1e6 else 0  # noqa: E731
     return {"main": count(raw.get("main")), "img": names(raw.get("img")), "controls": names(raw.get("controls")),
             "focusables": count(raw.get("focusables")), "focusVisible": 1 if raw.get("focusVisible") else 0,
-            "animated": 1 if raw.get("animated") else 0, "reducedMotion": 1 if raw.get("reducedMotion") else 0}
+            "animated": 1 if raw.get("animated") else 0, "reducedMotion": 1 if raw.get("reducedMotion") else 0,
+            "unfocused": names(raw.get("unfocused"))}
 
 
 def dom_gates(dom: dict) -> list[gates.Gate]:
@@ -105,6 +124,8 @@ def dom_gates(dom: dict) -> list[gates.Gate]:
         add(a11y, f"form control without a label in {name}")
     if dom["focusables"] and not dom["focusVisible"]:
         add(focus, f"{dom['focusables']} focusable elements but no :focus-visible style")
+    for name, n in Counter(dom.get("unfocused", [])).items():
+        add(focus, f"no visible focus indicator (computed style after focus) on {n} element{'s' if n > 1 else ''} in {name}")
     if dom["animated"] and not dom["reducedMotion"]:
         add(motion, "animations or transitions without @media (prefers-reduced-motion)")
     return [a11y, focus, motion]
