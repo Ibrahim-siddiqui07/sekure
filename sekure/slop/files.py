@@ -151,18 +151,23 @@ def _generated(text: str, lang: str) -> bool:
     return lang == "js" and any(len(line) > MINIFIED_LINE_CHARS for line in head)
 
 
-def load(root: Path, rel: str) -> Source | None:
+def inspect(root: Path, rel: str) -> tuple[Source | None, str | None]:
+    """(source, None), or (None, "generated" | "too large") for a file deliberately skipped, or (None, None)."""
     lang = language(rel)
     if lang is None or not candidate(root, rel):
-        return None
+        return None, None
     path = root / rel
     try:
         if path.stat().st_size > MAX_FILE_BYTES:
-            return None
+            return None, "too large"
         text = path.read_bytes().decode("utf-8", "replace")
     except OSError:
-        return None
-    return None if _generated(text, lang) else Source(rel, lang, text)
+        return None, None
+    return (None, "generated") if _generated(text, lang) else (Source(rel, lang, text), None)
+
+
+def load(root: Path, rel: str) -> Source | None:
+    return inspect(root, rel)[0]
 
 
 # --- lexing ---

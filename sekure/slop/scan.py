@@ -151,6 +151,7 @@ class Ratchet:
     files: list[str]
     worse: list[Worse] = field(default_factory=list)
     not_measured: dict[str, str] = field(default_factory=dict)
+    skipped: dict[str, str] = field(default_factory=dict)  # changed files not compared: path -> why
 
 
 def _counts(runs: list[ToolRun]) -> dict[tuple[str, str], int]:
@@ -161,26 +162,26 @@ def _counts(runs: list[ToolRun]) -> dict[tuple[str, str], int]:
     return counts
 
 
-def _base_sources(root: Path, sha: str, now: dict[str, Source], old_paths: dict[str, str | None],
-                  scratch: Path) -> tuple[dict[str, Source], set[str]]:
+def _base_sources(root: Path, sha: str, paths: list[str], old_paths: dict[str, str | None],
+                  scratch: Path) -> tuple[dict[str, Source], dict[str, str | None]]:
     """Each changed file's text at `sha`, written under the file's current name into `scratch` (never the repo).
-    Returns the base sources and the files that can't be compared (generated or too large at base)."""
+    Returns the base sources, and for files that exist at base but can't be compared, why (None: unreadable)."""
     before: dict[str, Source] = {}
-    incomparable: set[str] = set()
-    for path in now:
+    incomparable: dict[str, str | None] = {}
+    for path in paths:
         old = old_paths.get(path)
         text = diff.show(root, sha, old) if old else None
         if text is None:
             continue  # new since base: compared with zero
         target = scratch / path
         if scratch not in target.resolve().parents:
-            incomparable.add(path)
+            incomparable[path] = None
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
-        src = files.load(scratch, path)
+        src, reason = files.inspect(scratch, path)
         if src is None:
-            incomparable.add(path)
+            incomparable[path] = reason
         else:
             before[path] = src
     return before, incomparable
@@ -193,21 +194,29 @@ def ratchet(root: Path, targets: list[str], base: str) -> Ratchet:
     sha = diff.resolve_base(root, base)
     old_paths = diff.changed_files(root, sha)
     allowed = set(files.discover(root, targets))
-    now = _load(root, sorted(path for path in old_paths if path in allowed))
+    changed = sorted(path for path in old_paths if path in allowed)
+    inspected = {path: files.inspect(root, path) for path in changed}
+    now = {path: src for path, (src, _) in inspected.items() if src is not None}
+    skipped = {path: reason for path, (src, reason) in inspected.items() if src is None and reason}
     corpus_now = {**_load(root, files.discover(root, [])), **now}
     with tempfile.TemporaryDirectory(prefix="sekure-ratchet-") as scratch_dir:
         scratch = Path(scratch_dir).resolve()
-        before, incomparable = _base_sources(root, sha, now, old_paths, scratch)
+        before, incomparable = _base_sources(root, sha, changed, old_paths, scratch)
         corpus_before = {**{p: s for p, s in corpus_now.items() if p not in now}, **before}
         runs_now, _ = _runs(root, now, corpus_now)
         runs_before, _ = _runs(scratch, before, corpus_before)
     broken_before = {s for run in runs_before if not run.measured for s in run.signals}
     measured = sorted({s for run in runs_now if run.measured for s in run.signals} - broken_before)
     was, is_now = _counts(runs_before), _counts(runs_now)
-    compared = sorted(set(now) - incomparable)
+    compared = sorted(set(now) - set(incomparable))
     worse = [Worse(path, signal, was.get((path, signal), 0), is_now.get((path, signal), 0))
              for path in compared for signal in measured
              if is_now.get((path, signal), 0) > was.get((path, signal), 0)]
+    # A file that was ordinary at base and now carries a generated marker hides everything in it: worse.
+    worse.extend(Worse(path, "became-generated", 0, 1) for path, reason in skipped.items()
+                 if reason == "generated" and path in before)
+    skipped.update({path: f"{reason} at base" for path, reason in incomparable.items() if reason and path in now})
     not_measured = {run.tool: run.error for run in sorted(runs_now + runs_before, key=lambda r: r.tool)
                     if run.error is not None}
-    return Ratchet(compared, worse, not_measured)
+    return Ratchet(compared, sorted(worse, key=lambda w: (w.path, w.signal)), not_measured,
+                   dict(sorted(skipped.items())))

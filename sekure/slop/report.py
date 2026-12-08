@@ -79,10 +79,13 @@ def render_ratchet(result: Ratchet, base: str) -> str:
     lines = [f"{head}, {len({w.path for w in result.worse})} got worse" if result.worse
              else f"{head}; no changed file got worse"]
     lines.extend(f"  {w.path}: {w.signal} was {w.was} → now {w.now}" for w in result.worse)
+    if result.skipped:
+        lines.append("skipped (generated / too large): "
+                     + ", ".join(f"{path} ({reason})" for path, reason in result.skipped.items()))
     lines.extend(f"not measured: {tool} ({reason})" for tool, reason in result.not_measured.items())
     return "\n".join(lines) + "\n"
 
 
 def ratchet_json(result: Ratchet, base: str) -> str:
     return json.dumps({"base": base, "files": result.files, "worse": [asdict(w) for w in result.worse],
-                       "not_measured": result.not_measured}, indent=2, ensure_ascii=False)
+                       "not_measured": result.not_measured, "skipped": result.skipped}, indent=2, ensure_ascii=False)
