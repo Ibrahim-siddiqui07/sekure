@@ -290,14 +290,17 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
     - copy only passes.
 
     These are the cases SSIM scored 0.994 and 0.868. The fragile 0.693 test and the strict xfail are gone. `test_real_ssim_catches_a_gross_layout_change_without_any_text` (panel and block swap sides; 0.201, and 1.000 for the same page) keeps the limit tested without depending on the system font.
+  - **Other findings on the recaptured references** (not from the inventory or the border fix; no new style findings came from `bw`):
+    - Pricing: 18 font findings per width (Inter in the master is 6.8–7.7% wider than the site's `inter`, stem +7%). The old reference had no text styles, so these are measured for the first time. The 12 px letter-spacing role finding is the known real one.
+    - cal.com: the text-role weight findings from B are new by code. Stem values moved by a few points (for example +18% to +15%), which is site drift.
   - **Good proofs**, after both references were captured again with the fix:
     - **Pricing:** 2 findings per width.
       - Real: plan-2's reference pill has a 1 px border; the master fills it instead.
       - Copy width: plan-2's control is 65 px against 57 px, because its width follows its copy.
-    - **cal.com round 3:** 37/40/36 findings at 1440/768/390.
-      - 9 per width are technique: the reference outlines boxes with a box-shadow ring (`sh`, `bw=0`); the master uses a 1 px border.
-      - 4 at 1440 are semantics: the master uses `<button>` where the reference draws a plain `div`.
-      - The rest are real detail differences in the master's own calendar and avatars: available-day dots in other cells, two icons 69 and 139 px off, 14 px icons where the reference has 8×6 and 3×4, and extra tab controls.
+    - **cal.com round 3:** 37/40/36 findings at 1440/768/390 (uncapped).
+      - 7/6/4 are technique: the reference outlines boxes with a box-shadow ring (`sh`, `bw=0`); the master uses a 1 px border.
+      - 4 at 1440 are semantics: the master uses `<button>` where the reference draws a plain `div` with the same box.
+      - The other 26/34/32 are real detail differences in the master's own calendar and avatars: available-day dots in other cells, two icons 69 and 139 px off, 14 px icons where the reference has 8×6 and 3×4, and extra tab controls.
     - Nothing was loosened. The lead decides whether rings count as borders and whether controls match by box.
 - **Port DOM gates** (item 6; `portcheck.port_dom`).
   - On the rendered port, one `eval` returns counts and `data-ref` ids or tag names only:
