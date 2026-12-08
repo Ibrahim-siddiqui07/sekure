@@ -1,6 +1,6 @@
 # Handoff: Sekure (2026-12-07)
 
-Read this first in a new session. The repo is `~/Developer/agents/sekure` and is published at github.com/Ibrahim-siddiqui07/sekure. `main` is at dbee74a or later and CI is green.
+Read this first in a new session. The repo is `~/Developer/agents/sekure` and is published at github.com/Ibrahim-siddiqui07/sekure. `main` is at f59a04d or later and CI is green.
 
 ## Done
 - **Phase 1 (Foundation):** core rules (`sekure/templates/agents_core.md`), 13 skills (including `plan`), 5 agents (scout plus the 4by1 panel), profiles and presets, onboarding (`sekure detect/init`), doctor/setup (reuses tools already on PATH and the system Chrome), status line, off switch, routing hint, and a CLI shim at `bin/sekure`. Always-on cost is about 1.9k tokens.
@@ -45,7 +45,14 @@ Read this first in a new session. The repo is `~/Developer/agents/sekure` and is
    - Proof on one public SaaS landing-page section: score 100 and all gates passed after 5 rounds. The layout matched, but the result looks like a wireframe (generic placeholder widgets, fallback font).
    - **UI-1.5 merged (dbee74a):** a content-density gate fails box-only regions, a 16 px cap sits on top of the % limits, colours merge by perceptual ΔE, and a free font is matched (same family if it's free, else a look-alike) and loaded from the run dir. Proofs: the same section now reads as a designed section (97, pass), and a pricing-card section passed at 99, where the 16 px cap caught a 27 px height miss the UI-1 limits would have passed.
    - Known weak spots: a font chosen by name can be the wrong cut (check names against captured metrics), and the "rows" kind is satisfied by any list tag.
-   - Then UI-2: port to the repo's stack, gated by a pixel diff of at most 1% against the master.
+   - **UI-2 merged (f59a04d):** `sekure ui port` / `port-check` convert a master to Next or Vite with Tailwind v3/v4 or CSS variables, and gate the port at ≤ 1% pixel diff against the master, with per-region diff, one-to-one text checks and the accessibility gates on the rendered port.
+     - Precision checks against the reference: stem-width thickness (6%), advance width (2%), weight and style; per-region styles; a detail inventory (rules, icons, dots, tiles, controls); blurred region SSIM (0.70, layout-level only).
+     - Fonts come only from pinned official open-licence releases (SHA-256 per file) or Google Fonts, and are picked by measurement. The check reports `font-unavailable` and accepts a gap only with `--accept-font-gap`.
+     - Running the project needs `--run-project`, and secret-looking env vars are withheld unless `--keep-env`. Existing theme or font files are not overwritten without `--force`.
+     - An independent review found 2 medium issues (server leak on errors and SIGTERM; running project code without consent) plus download issues. All are fixed and replayed.
+     - Proofs: the pricing port matched its master exactly (0.00%). cal.com picks Cal Sans UI by measurement (body stem +1.1%). Its remaining detail findings are real misses in the master.
+     - Known: Pythons before 3.11.14, 3.12.12 and 3.13.6 have a quadratic HTMLParser, so the `ui` gates cap HTML at 16 KB there. The slop linearity test can flake under heavy load.
+   - Next: UI-3 (polish and brief modes) and UI-4 (extract a design system).
 6. **Later phases:** 5 (automatic 4by1 triggers and model routing; also the deferred "starter prompts" and "prompt nudge" ideas), 6 (vault learning loop and integrations registry).
 7. **User actions pending:**
    - Update the installed Sekure plugin so it gets the hooks: `/plugin marketplace update sekure`.
