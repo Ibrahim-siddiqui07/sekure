@@ -161,3 +161,16 @@ def test_gate_dict_shape():
     assert gate.to_dict() == {"name": "x", "passed": False, "findings": [{"file": "f", "line": 2, "message": "m"}],
                               "notes": ["n"]}
     assert gates.Finding("f", 0, "m").render() == "f: m"
+
+
+def test_parser_internal_errors_become_a_parse_finding(monkeypatch):
+    """Python 3.11.0's html.parser raises AssertionError on input like '<![<![': never crash, report it."""
+    parser = gates.parse_master("<!doctype html><main><![<![<![", "m.html")   # must not raise on any version
+    assert parser is not None
+
+    def broken(self, data):
+        raise AssertionError("expected name token")
+
+    monkeypatch.setattr(gates._MasterParser, "feed", broken)
+    parser = gates.parse_master("<!doctype html><main></main>", "m.html")
+    assert any("could not be parsed" in f.message for f in parser.parse)

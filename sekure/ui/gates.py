@@ -178,7 +178,11 @@ class _MasterParser(HTMLParser):
 
 def parse_master(html: str, name: str) -> _MasterParser:
     parser = _MasterParser(name)
-    parser.feed(html)
+    try:
+        parser.feed(html)
+    except AssertionError as exc:   # some html.parser versions (3.11.0) assert on malformed declarations like "<!["
+        parser.parse.append(Finding(name, 0, f"the HTML could not be parsed ({exc}); fix malformed markup"))
+        return parser
     parser.finish()
     return parser
 
