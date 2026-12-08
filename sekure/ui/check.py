@@ -92,6 +92,7 @@ def check(master: Path, run_id: str, manifest: Path | None = None,
         "master_shots": {w: v["shot"] for w, v in master_caps.items()},
         "seconds": round(time.monotonic() - started, 1),
     }
+    cap.write_json(directory / "master-capture.json", {"version": cap.SCHEMA_VERSION, "widths": master_caps})
     (directory / "report.json").write_text(json.dumps(report, indent=1, sort_keys=True), encoding="utf-8")
     return report
 

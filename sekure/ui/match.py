@@ -19,6 +19,10 @@ TYPE_RATIO = 0.10         # each font size needs a partner within 10%
 SPACING_RATIO = 0.15      # each recurring spacing value needs a partner within 15%...
 SPACING_SLACK_PX = 2.0    # ...or 2 px
 RHYTHM_MIN_COUNT = 2      # a spacing value must recur to count as rhythm
+DENSITY_MIN_RATIO = 0.4   # a region needs at least 40% of the reference's descendant count...
+DENSITY_MIN_ELEMENTS = 5  # ...when the reference region has at least this many descendants
+ROW_MIN_ITEMS = 3         # this many same-height children on one line or column make a row/list
+ALIGN_PX = 1.0
 MAX_REGIONS = 200
 MAX_MANIFEST_BYTES = 256 * 1024
 WORST = 3
@@ -90,27 +94,103 @@ def _box(el: dict, root: dict) -> tuple[float, float, float, float]:
     return el["x"] / w * 100, el["y"] / h * 100, el["w"] / w * 100, el["h"] / h * 100
 
 
-def _usable(cap: dict):
-    return (el for el in cap["els"] if el["v"] and not el["u"])
+def _usable(cap: dict, skip: frozenset[int] = frozenset()):
+    return (el for el in cap["els"] if el["v"] and not el["u"] and el["i"] not in skip)
+
+
+def subtree(cap: dict, index: int) -> range:
+    """Descendants of an element: capture order is DOM pre-order, so they follow it contiguously."""
+    els = cap["els"]
+    depth = els[index]["d"]
+    end = index + 1
+    while end < len(els) and els[end]["d"] > depth:
+        end += 1
+    return range(index + 1, end)
+
+
+def _has_rows(kids: list[dict]) -> bool:
+    by_line: dict[tuple, int] = {}
+    for kid in kids:
+        for key in (("top", round(kid["y"] / ALIGN_PX), round(kid["h"] / ALIGN_PX)),
+                    ("left", round(kid["x"] / ALIGN_PX), round(kid["h"] / ALIGN_PX))):
+            by_line[key] = by_line.get(key, 0) + 1
+    return any(n >= ROW_MIN_ITEMS for n in by_line.values())
+
+
+def content_kinds(cap: dict, index: int) -> dict:
+    """Visible descendants of a region: how many, how deep, and which kinds of content they hold."""
+    els = cap["els"]
+    base = els[index]["d"]
+    kinds: set[str] = set()
+    kids: dict[int, list[dict]] = {}
+    count = depth = 0
+    for i in (index, *subtree(cap, index)):
+        el = els[i]
+        if not el["v"]:
+            continue
+        if i != index:
+            count += 1
+            depth = max(depth, el["d"] - base)
+            kids.setdefault(el["p"], []).append(el)
+        kind = el.get("k", 0)
+        if el["t"]:
+            kinds.add("text")
+        if el["rp"] or kind in (3, 4):
+            kinds.add("graphic")
+        if kind == 1:
+            kinds.add("control")
+        if kind == 2:
+            kinds.add("rows")
+    if any(_has_rows(group) for group in kids.values()):
+        kinds.add("rows")
+    return {"count": count, "depth": depth, "kinds": sorted(kinds)}
+
+
+def _density(name: str, ref: dict, r_index: int, master: dict, m_index: int) -> tuple[dict, list[str], list[float]]:
+    r, m = content_kinds(ref, r_index), content_kinds(master, m_index)
+    info = {"ref": r["count"], "master": m["count"], "depth": [r["depth"], m["depth"]],
+            "kinds": {"reference": r["kinds"], "master": m["kinds"]}}
+    findings, scores = [], []
+    if r["count"] >= DENSITY_MIN_ELEMENTS:
+        need = DENSITY_MIN_RATIO * r["count"]
+        scores.append(min(1.0, m["count"] / need))
+        if m["count"] < need:
+            findings.append(f"{name}: content too sparse: {m['count']} elements vs {r['count']} in the reference "
+                            f"(needs at least {DENSITY_MIN_RATIO:.0%})")
+    missing = sorted(set(r["kinds"]) - set(m["kinds"]))
+    scores.append(1.0 - len(missing) / max(len(r["kinds"]), 1))
+    if missing:
+        findings.append(f"{name}: missing {', '.join(missing)} content that the reference has")
+    return info, findings, scores
+
+
+def _decorative_insides(cap: dict, indices: list[int]) -> frozenset[int]:
+    skip: set[int] = set()
+    for index in indices:
+        if 0 <= index < len(cap["els"]):
+            skip.update(subtree(cap, index))
+    return frozenset(skip)
 
 
 def _nearest(value: float, others: list[float]) -> float | None:
     return min(others, key=lambda o: (abs(o - value), o)) if others else None
 
 
-def _type_sizes(cap: dict) -> list[float]:
-    return [round(v, 1) for v, _ in cluster([(el["fs"], 1.0) for el in _usable(cap) if el["t"]], TEXT_REL, TEXT_ABS)]
+def _type_sizes(cap: dict, skip: frozenset[int] = frozenset()) -> list[float]:
+    return [round(v, 1) for v, _ in cluster([(el["fs"], 1.0) for el in _usable(cap, skip) if el["t"]],
+                                            TEXT_REL, TEXT_ABS)]
 
 
-def _rhythm(cap: dict) -> list[float]:
-    values = [(v, 1.0) for el in _usable(cap) for v in (*el["pd"], *el["gp"]) if v > 0]
+def _rhythm(cap: dict, skip: frozenset[int] = frozenset()) -> list[float]:
+    values = [(v, 1.0) for el in _usable(cap, skip) for v in (*el["pd"], *el["gp"]) if v > 0]
     return [round(v, 1) for v, n in cluster(values, SPACE_REL, SPACE_ABS) if n >= RHYTHM_MIN_COUNT]
 
 
-def _type_findings(ref: dict, master: dict) -> tuple[list[str], list[float]]:
+def _type_findings(ref: dict, master: dict, skip: tuple[frozenset, frozenset]) -> tuple[list[str], list[float]]:
     findings, scores = [], []
-    for side, mine, theirs, other in (("reference", _type_sizes(ref), _type_sizes(master), "master"),
-                                      ("master", _type_sizes(master), _type_sizes(ref), "reference")):
+    r_sizes, m_sizes = _type_sizes(ref, skip[0]), _type_sizes(master, skip[1])
+    for side, mine, theirs, other in (("reference", r_sizes, m_sizes, "master"),
+                                      ("master", m_sizes, r_sizes, "reference")):
         for value in mine:
             near = _nearest(value, theirs)
             delta = abs(near - value) / value if near is not None and value else 1.0
@@ -121,10 +201,11 @@ def _type_findings(ref: dict, master: dict) -> tuple[list[str], list[float]]:
     return findings, scores
 
 
-def _spacing_findings(ref: dict, master: dict) -> tuple[list[str], list[float]]:
+def _spacing_findings(ref: dict, master: dict, skip: tuple[frozenset, frozenset]) -> tuple[list[str], list[float]]:
     findings, scores = [], []
-    for side, mine, theirs, other in (("reference", _rhythm(ref), _rhythm(master), "master"),
-                                      ("master", _rhythm(master), _rhythm(ref), "reference")):
+    r_rhythm, m_rhythm = _rhythm(ref, skip[0]), _rhythm(master, skip[1])
+    for side, mine, theirs, other in (("reference", r_rhythm, m_rhythm, "master"),
+                                      ("master", m_rhythm, r_rhythm, "reference")):
         for value in mine:
             near = _nearest(value, theirs)
             gap = abs(near - value) if near is not None else value
@@ -136,10 +217,11 @@ def _spacing_findings(ref: dict, master: dict) -> tuple[list[str], list[float]]:
     return findings, scores
 
 
-def _pair(label: str, index: int, ident: str, ref: dict, master: dict) -> tuple[dict, list[str], list[str], list[float]]:
+def _pair(region: Region, ref: dict, master: dict) -> tuple[dict, list[str], list[str], list[float]]:
+    label, index, ident = region.label, region.index, region.id
     name = f"{ident} ({label})"
     pair = {"id": ident, "ref": label, "pos": None, "size": None, "pos_px": None, "size_px": None, "cols": None,
-            "passed": True}
+            "density": None, "decorative": region.decorative, "passed": True}
     findings: list[str] = []
     notes: list[str] = []
     if index >= len(ref["els"]):
@@ -175,6 +257,10 @@ def _pair(label: str, index: int, ident: str, ref: dict, master: dict) -> tuple[
         scores.append(1.0 if r_el["cl"] == m_el["cl"] else 0.0)
         if r_el["cl"] != m_el["cl"]:
             findings.append(f"{name}: {m_el['cl']} columns, reference has {r_el['cl']}")
+    if not region.decorative:
+        pair["density"], density_findings, density_scores = _density(name, ref, index, master, m_index)
+        findings += density_findings
+        scores += density_scores
     pair["passed"] = not findings
     return pair, findings, notes, scores
 
@@ -192,14 +278,16 @@ def compare_width(ref: dict, master: dict, regions: list[Region]) -> dict:
         findings.append(f"section height off by {height:.1f}% / {height_px:.0f}px ({master_h:.0f} vs {ref_h:.0f}px, "
                         f"limits {SIZE_LIMIT_PCT:g}%, {ABS_LIMIT_PX:g}px)")
     pairs = []
+    skip = (_decorative_insides(ref, [r.index for r in regions if r.decorative]),
+            _decorative_insides(master, [master.get("refs", {}).get(r.id, -1) for r in regions if r.decorative]))
     for region in regions:
-        pair, pair_findings, pair_notes, pair_scores = _pair(region.label, region.index, region.id, ref, master)
+        pair, pair_findings, pair_notes, pair_scores = _pair(region, ref, master)
         pairs.append(pair)
         findings += pair_findings
         notes += pair_notes
         scores += pair_scores
     for part in (_type_findings, _spacing_findings):
-        part_findings, part_scores = part(ref, master)
+        part_findings, part_scores = part(ref, master, skip)
         findings += part_findings
         scores += part_scores
     badness = sorted((_over(p["pos"], p["pos_px"], POSITION_LIMIT_PCT) + _over(p["size"], p["size_px"], SIZE_LIMIT_PCT),
@@ -208,8 +296,8 @@ def compare_width(ref: dict, master: dict, regions: list[Region]) -> dict:
              for _, _, p in reversed(badness[-WORST:])]
     return {"passed": not findings, "score": round(100 * sum(scores) / len(scores)) if scores else 100,
             "findings": findings, "notes": notes, "pairs": pairs, "worst": worst,
-            "type": {"reference": _type_sizes(ref), "master": _type_sizes(master)},
-            "spacing": {"reference": _rhythm(ref), "master": _rhythm(master)}}
+            "type": {"reference": _type_sizes(ref, skip[0]), "master": _type_sizes(master, skip[1])},
+            "spacing": {"reference": _rhythm(ref, skip[0]), "master": _rhythm(master, skip[1])}}
 
 
 def compare(ref_caps: dict[str, dict], master_caps: dict[str, dict], regions: list[Region]) -> dict:
@@ -220,5 +308,5 @@ def compare(ref_caps: dict[str, dict], master_caps: dict[str, dict], regions: li
     return {"passed": bool(per) and not missing and all(r["passed"] for r in per.values()),
             "score": round(sum(scores) / len(scores)) if scores else 0, "widths": per, "missing_widths": missing,
             "limits": {"position_pct": POSITION_LIMIT_PCT, "size_pct": SIZE_LIMIT_PCT, "abs_px": ABS_LIMIT_PX,
-                       "type_ratio": TYPE_RATIO,
+                       "type_ratio": TYPE_RATIO, "density_ratio": DENSITY_MIN_RATIO,
                        "spacing_ratio": SPACING_RATIO}}

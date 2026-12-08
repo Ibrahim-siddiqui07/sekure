@@ -34,7 +34,7 @@ LABEL_PX = 11
 ROOT_LABEL_PX = 22
 TILE_HEIGHT = 2000        # roots map tiles: 1440x2000, so labels survive downscaling to ~1000 px
 MAX_TILES = 12
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 LIMIT = 1e6
 RADIUS_CLAMP = 9999.0     # Chrome reports "infinite" pill radii as 33554400px
 
@@ -43,7 +43,8 @@ FONT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 \-]{0,31}")
 REF_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 FONT_WORDS = 3
 
-INT_KEYS = ("i", "p", "d", "v", "bi", "sh", "ds", "po", "cl", "t", "rp", "ff")
+INT_KEYS = ("i", "p", "d", "v", "bi", "sh", "ds", "po", "cl", "t", "rp", "ff", "k")
+KIND_CONTROL, KIND_LIST, KIND_SVG, KIND_MEDIA = 1, 2, 3, 4   # element kind codes ("k"), from tag names and roles
 NUM_KEYS = ("x", "y", "w", "h", "fs", "fw", "lh", "ls", "op")
 LIST_KEYS = {"c": 4, "bg": 4, "eb": 3, "pd": 4, "mg": 4, "gp": 2}
 ELEMENT_KEYS = frozenset(INT_KEYS + NUM_KEYS + ("r",) + tuple(LIST_KEYS))
@@ -69,6 +70,19 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
   const DISPLAY = {none: 0, block: 1, inline: 2, 'inline-block': 3, flex: 4, 'inline-flex': 5, grid: 6, 'inline-grid': 7};
   const POSITION = {static: 0, relative: 1, absolute: 2, fixed: 3, sticky: 4};
   const REPLACED = new Set(['IMG', 'SVG', 'svg', 'VIDEO', 'CANVAS', 'PICTURE', 'IFRAME']);
+  const CONTROL_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON']);
+  const CONTROL_ROLES = new Set(['button', 'switch', 'checkbox', 'radio', 'combobox', 'slider', 'tab', 'textbox']);
+  const LIST_TAGS = new Set(['UL', 'OL', 'DL', 'TABLE', 'TBODY']);
+  const LIST_ROLES = new Set(['list', 'listbox', 'table', 'grid', 'menu', 'tablist']);
+  const MEDIA = new Set(['IMG', 'VIDEO', 'CANVAS', 'PICTURE', 'IFRAME']);
+  const kindOf = (el) => {
+    const role = el.getAttribute('role') || '';
+    if (CONTROL_TAGS.has(el.tagName) || CONTROL_ROLES.has(role)) return 1;
+    if (LIST_TAGS.has(el.tagName) || LIST_ROLES.has(role)) return 2;
+    if (el.tagName === 'svg' || el.tagName === 'SVG') return 3;
+    if (MEDIA.has(el.tagName)) return 4;
+    return 0;
+  };
   const blend = (top, under) => [0, 1, 2].map(k => Math.round(top[k] * top[3] + under[k] * (1 - top[3])));
   const chain = [];
   for (let a = root.parentElement; a; a = a.parentElement) chain.push(a);
@@ -121,11 +135,11 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
       gp: [cs.rowGap === 'normal' ? 0 : num(cs.rowGap), cs.columnGap === 'normal' ? 0 : num(cs.columnGap)],
       r: num(cs.borderTopLeftRadius), sh: cs.boxShadow !== 'none' ? 1 : 0, ds,
       po: Object.hasOwn(POSITION, cs.position) ? POSITION[cs.position] : 0, cl, t,
-      rp: REPLACED.has(el.tagName) ? 1 : 0, op: num(cs.opacity), ff});
+      rp: REPLACED.has(el.tagName) ? 1 : 0, op: num(cs.opacity), ff, k: kindOf(el)});
     if (args.withRefs && el.hasAttribute('data-ref')) refs[el.getAttribute('data-ref')] = i;
   }
   const de = document.documentElement;
-  const out = {v: 1, vp: {w: innerWidth, h: innerHeight, sw: de.scrollWidth, cw: de.clientWidth},
+  const out = {v: 2, vp: {w: innerWidth, h: innerHeight, sw: de.scrollWidth, cw: de.clientWidth},
     root: {x: r2(rr.left + scrollX), y: r2(rr.top + scrollY), w: r2(rr.width), h: r2(rr.height)},
     total: all.length + 1, fonts, els};
   if (args.withRefs) out.refs = refs;
@@ -259,6 +273,8 @@ def _element(raw: object, count: int) -> dict:
     out["r"] = min(_number(raw["r"], 0, 1e12), RADIUS_CLAMP)
     for key, length in LIST_KEYS.items():
         out[key] = _color(raw[key], length) if key in COLOR_KEYS else _numbers(raw[key], length)
+    if not 0 <= out["k"] <= KIND_MEDIA:
+        raise CaptureError("capture element kind out of range")
     if not 0 <= out["i"] < count or not -1 <= out["p"] < count:
         raise CaptureError("capture element index out of range")
     return out

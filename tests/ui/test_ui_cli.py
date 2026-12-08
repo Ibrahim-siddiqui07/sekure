@@ -59,6 +59,8 @@ def test_capture_tokens_check_end_to_end(fake, tmp_path, capsys):
     assert "match: score 100/100" in out
     report = json.loads((cap.run_dir(run) / "rounds" / "01" / "report.json").read_text())
     assert report["passed"] and set(report["images"]) == {"1440", "768", "390"}
+    stored = json.loads((cap.run_dir(run) / "rounds" / "01" / "master-capture.json").read_text())
+    assert stored["widths"]["1440"]["refs"]["card-1"] == 3
     for path in report["images"].values():
         assert path.startswith(str(cap.run_dir(run))) and path.endswith(".png")
     compare = (cap.run_dir(run) / "rounds" / "01" / "compare-390.html").read_text()

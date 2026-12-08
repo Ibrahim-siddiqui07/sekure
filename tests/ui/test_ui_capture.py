@@ -28,7 +28,7 @@ def test_sanitize_keeps_numbers_and_marks_stable():
 
 @pytest.mark.parametrize("field,value", [
     ("fs", "16px"), ("fs", True), ("fs", float("nan")), ("x", 1e9), ("c", [1, 2, 3]), ("c", [1, 2, 300, 1]),
-    ("c", [1, 2, 3, 2]), ("pd", "0"), ("i", 1.5), ("p", 99),
+    ("c", [1, 2, 3, 2]), ("pd", "0"), ("i", 1.5), ("p", 99), ("k", 5), ("k", -1),
 ])
 def test_sanitize_rejects_non_schema_values(field, value):
     raw = section()
@@ -61,7 +61,7 @@ def test_sanitize_rejects_extra_keys_anywhere():
 
 
 def test_sanitize_rejects_bad_containers():
-    for raw in ("text", [], {"missing": 1}, reply([]), {**section(), "v": 2}):
+    for raw in ("text", [], {"missing": 1}, reply([]), {**section(), "v": 99}):
         with pytest.raises(cap.CaptureError):
             cap.sanitize(raw)
     raw = section()
@@ -247,7 +247,7 @@ def test_real_capture_returns_numbers_only(tmp_path, real_ab):
     assert els[1]["r"] == 8 and els[1]["t"] == 1 and els[0]["t"] == 0
     assert els[2]["op"] == 1, "finite animations end in their final state"
     assert els[1]["bg"][3] == 1 and els[1]["bg"][2] > els[1]["bg"][0], "oklch is resolved to sRGB numbers"
-    assert els[4]["rp"] == 1
+    assert els[4]["rp"] == 1 and els[4]["k"] == 4
     assert data["fonts"][0] == ["Georgia", "serif"]
     assert data["flake"] == [0.0, 0.0] and all(el["u"] == 0 for el in els)
     assert "refs" not in data

@@ -173,3 +173,87 @@ def test_sixteen_pixels_is_still_inside_the_limit():
                                         refs={"title": 1, "body": 2}), with_refs=True)}
     manifest = match.load_manifest({"regions": [{"ref": "e1", "id": "title"}, {"ref": "e2", "id": "body"}]})
     assert match.compare(ref, master, manifest)["passed"]
+
+
+# ---------- content density ----------
+
+def card(i, parent, x, y, w, h, kids, kinds=(), d=1):
+    """A card element followed by `kids` descendants: text rows, plus one element per extra kind."""
+    out = [element(i, parent, d=d, x=x, y=y, w=w, h=h, bg=[30, 30, 30, 1])]
+    n = i + 1
+    for k in range(kids):
+        out.append(element(n, i, d=d + 1, x=x + 8, y=y + 8 + 20 * k, w=w - 16, h=16, t=1, fs=14))
+        n += 1
+    for kind in kinds:
+        extra = {"svg": dict(k=3), "img": dict(k=4, rp=1), "control": dict(k=1), "list": dict(k=2)}[kind]
+        out.append(element(n, i, d=d + 1, x=x + 8, y=y + h - 30, w=20, h=20, **extra))
+        n += 1
+    return out
+
+
+def density_caps(ref_kids, ref_kinds, master_kids, master_kinds, decorative=False):
+    ref = [element(0, -1, w=1440, h=800)] + card(1, 0, 0, 0, 600, 400, ref_kids, ref_kinds)
+    master = [element(0, -1, w=1440, h=800)] + card(1, 0, 0, 0, 600, 400, master_kids, master_kinds)
+    manifest = match.load_manifest({"regions": [{"ref": "e1", "id": "card", "decorative": decorative}]})
+    return ({"1440": cap.sanitize(reply(ref, height=800))},
+            {"1440": cap.sanitize(reply(master, height=800, refs={"card": 1}), with_refs=True)}, manifest)
+
+
+def test_density_passes_when_content_is_comparable():
+    ref, master, manifest = density_caps(10, ("svg", "control"), 6, ("svg", "control"))
+    result = match.compare(ref, master, manifest)
+    assert result["passed"], result["widths"]["1440"]["findings"]
+    density = result["widths"]["1440"]["pairs"][0]["density"]
+    assert density["ref"] == 12 and density["master"] == 8
+    assert density["kinds"] == {"reference": ["control", "graphic", "rows", "text"],
+                                "master": ["control", "graphic", "rows", "text"]}
+
+
+def test_box_only_card_fails_density():
+    ref, master, manifest = density_caps(20, ("svg", "img", "control"), 2, ())
+    findings = match.compare(ref, master, manifest)["widths"]["1440"]["findings"]
+    assert "card (e1): content too sparse: 2 elements vs 23 in the reference (needs at least 40%)" in findings
+    assert "card (e1): missing control, graphic, rows content that the reference has" in findings
+
+
+def test_repeated_children_count_as_rows():
+    els = [element(0, -1, w=1440, h=800), element(1, 0, w=600, h=400)]
+    els += [element(2 + k, 1, d=2, x=10 + 60 * k, y=10, w=50, h=30) for k in range(3)]
+    kinds = match.content_kinds(cap.sanitize(reply(els, height=800)), 1)
+    assert kinds["kinds"] == ["rows"] and kinds["count"] == 3 and kinds["depth"] == 1
+
+
+def test_decorative_regions_skip_density_type_and_spacing():
+    ref, master, manifest = density_caps(20, ("svg",), 1, (), decorative=True)
+    ref["1440"]["els"][2]["fs"] = 11
+    result = match.compare(ref, master, manifest)
+    assert result["passed"], result["widths"]["1440"]["findings"]
+    assert result["widths"]["1440"]["pairs"][0]["density"] is None
+    assert 11 not in result["widths"]["1440"]["type"]["reference"]
+
+
+def test_small_regions_only_check_kinds():
+    ref, master, manifest = density_caps(2, (), 1, ())
+    assert match.compare(ref, master, manifest)["passed"]
+    ref, master, manifest = density_caps(2, ("svg",), 1, ())
+    assert not match.compare(ref, master, manifest)["passed"]
+
+
+def test_decorative_must_be_boolean():
+    with pytest.raises(match.ManifestError, match="decorative"):
+        match.load_manifest({"regions": [{"ref": "e1", "id": "a", "decorative": "yes"}]})
+
+
+def test_ui1_round5_wireframe_card_fails_density_but_nothing_else():
+    """Regression: this box-only card passed UI-1 at score 100. Only the density gate may reject it."""
+    from pathlib import Path
+
+    fixture = json.loads((Path(__file__).parent / "fixtures" / "wireframe_card.json").read_text())
+    result = match.compare({"1440": fixture["reference"]}, {"1440": fixture["master"]},
+                           match.load_manifest(fixture["manifest"]))
+    findings = result["widths"]["1440"]["findings"]
+    assert not result["passed"]
+    assert "card-1 (e1): content too sparse: 10 elements vs 35 in the reference (needs at least 40%)" in findings
+    assert "card-1 (e1): missing graphic content that the reference has" in findings
+    others = [f for f in findings if "content" not in f and not f.startswith(("type scale", "spacing"))]
+    assert others == []
