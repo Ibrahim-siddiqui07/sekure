@@ -173,15 +173,16 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
   - **Method.** Both screenshots go into a local page as data: URIs, because file:// images taint the canvas. Each region is copied 1:1, box-averaged to 32 px wide, given a Gaussian blur (σ 1.5) in plain JS, and compared with 7×7 grayscale SSIM.
   - **Determinism.** Canvas scaling and `filter: blur` gave run-to-run differences of up to 0.02, so both steps are now done in plain arithmetic.
   - **Not gated:** text-only regions, and regions more than 25% photo or video in the reference (clean-room shapes never match a photo). Both are still reported.
-  - **Calibration**, gated regions at three widths:
+  - **Calibration**, gated regions at three widths, measured with the shipped code:
 
-    | Master | Range | Notes |
-    |---|---|---|
-    | cal.com UI-1.5 round 3 | 0.746–0.985 | lowest: panel-1 at 390 |
-    | pricing UI-1.5 round 4 | 0.826–0.979 | |
-    | UI-1 wireframe | 0.44–0.88 | 13 of 18 regions under 0.75 |
+    | Master | Min | Median | Under 0.75 |
+    |---|---|---|---|
+    | cal.com UI-1.5 round 3 | 0.746 (panel-1 at 390) | 0.896 | 1 of 21 |
+    | pricing UI-1.5 round 4 | 0.826 | 0.905 | 0 of 12 |
+    | UI-1 wireframe | 0.441 | 0.731 | 14 of 21 |
 
     `SSIM_LIMIT = 0.75`. The margin is thin at 390, where crops are tall and narrow.
+  - Media share clips each photo to its parent box: cal.com's avatars are 256 px images cropped by 64 px circles, and counting the whole images had wrongly excluded two regions.
 - **Zoom crops.** Each round writes 2× side-by-sides of the failing regions and the three least similar (at most 8 per width), capped at 640 px per side. Wide cards are therefore shown smaller than 2×.
 - **cal.com before/after** (run `20261208-051652-b59750`):
 
@@ -195,5 +196,10 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
 
   - In round 1, 27 thickness findings appeared at each width.
   - In round 5, style findings fell from 21 to 5 and weight findings from 8 to 5. Removing card borders moved one row by 21 px, which the 16 px cap caught.
+  - **Per-limit check:** every family in the table was checked against each limit separately at the reference's 400–700 styles. None passes all twelve checks (advance, ink and stem at four weights).
+    - Fewest violations: Asap Condensed, 5 of 12, but its advance is 12–18% too narrow.
+    - Inter Tight: 6 of 12.
+    - So the mean-error objective is kept.
+  - **Diagnostic, not a gate:** ink × advance (total ink per string) for Inter Tight 400 is −5.3% against the reference, versus −9% for density alone. Part of the "lighter" result is width.
   - **Result:** the display cut fails as required. The measured pick cuts the error by about two thirds and brings stem within the limit, but ink and advance still fail. No free family in the table renders cal.com's text cut within 6% ink and 2% advance. The thickness check therefore does not pass after the fix; the limits were not loosened to make it pass.
   - `tests/ui/fixtures/calcom_type.json` holds these numbers.

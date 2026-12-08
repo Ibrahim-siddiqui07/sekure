@@ -14,8 +14,9 @@ from pathlib import Path
 
 from .browser import Session
 
-# Calibrated on the UI-1.5 proofs (see the spec, "UI-2 as built"): good masters scored 0.746-0.985 on gated regions,
-# the UI-1 wireframe 0.44-0.88 with 13 of 18 regions under 0.75.
+# Calibrated on the UI-1.5 proofs (spec, "UI-2 as built"), gated regions at three widths: cal.com round 3 min 0.746,
+# median 0.896 (1 of 21 under 0.75); pricing round 4 min 0.826, median 0.905 (0 of 12); the UI-1 wireframe min 0.441,
+# median 0.731 (14 of 21 under).
 SSIM_LIMIT = 0.75          # a gated region below this looks different from the reference
 SSIM_SIZE = 32             # crops are box-averaged to this width
 SSIM_BLUR_PX = 1.5         # Gaussian sigma at the compare size, so placeholder copy reads as texture
@@ -127,9 +128,13 @@ def media_share(cap: dict, index: int) -> float:
         inside = None
         if el["v"] and el.get("k") == 4:
             inside = el["d"]
-            w = max(0.0, min(x1, el["x"] + el["w"]) - max(x0, el["x"]))
-            h = max(0.0, min(y1, el["y"] + el["h"]) - max(y0, el["y"]))
-            area += w * h
+            # clip to the region and to the parent box: avatars are large images cropped by a small round parent
+            parent = els[el["p"]] if 0 <= el["p"] < len(els) else region
+            left = max(x0, el["x"], parent["x"])
+            top = max(y0, el["y"], parent["y"])
+            right = min(x1, el["x"] + el["w"], parent["x"] + parent["w"])
+            bottom = min(y1, el["y"] + el["h"], parent["y"] + parent["h"])
+            area += max(0.0, right - left) * max(0.0, bottom - top)
     return min(1.0, area / max(region["w"] * region["h"], 1.0))
 
 

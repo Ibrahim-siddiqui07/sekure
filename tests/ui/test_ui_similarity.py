@@ -166,3 +166,14 @@ def test_real_ssim_separates_shape_changes_from_copy_changes(tmp_path, real_ab):
         same = similarity.measure(session, tmp_path, "a", base, copy, box, master, regions)["card"]["ssim"]
         other = similarity.measure(session, tmp_path, "b", base, moved, box, master, regions)["card"]["ssim"]
     assert same > 0.9 > other, (same, other)
+
+
+def test_media_cropped_by_a_small_parent_counts_only_the_visible_part():
+    ref, _ = caps()
+    card = ref["els"][3]
+    circle = dict(card, i=4, p=3, d=3, k=0, rp=0, t=0, x=card["x"] + 10, y=card["y"] + 10, w=64, h=64)
+    photo = dict(circle, i=5, p=4, d=4, k=4, rp=1, x=card["x"] - 90, w=256, h=171)
+    ref["els"][4:4] = [circle, photo]
+    for k, el in enumerate(ref["els"]):
+        el["i"] = k
+    assert similarity.media_share(ref, 3) == pytest.approx(64 * 64 / (card["w"] * card["h"]))
