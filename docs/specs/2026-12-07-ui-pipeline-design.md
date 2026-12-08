@@ -204,6 +204,60 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
   - **Result:** the display cut fails as required. The measured pick cuts the error by about two thirds and brings stem within the limit, but ink and advance still fail. No free family in the table renders cal.com's text cut within 6% ink and 2% advance. The thickness check therefore does not pass after the fix; the limits were not loosened to make it pass.
   - `tests/ui/fixtures/calcom_type.json` holds these numbers.
 
+### Part A, after the lead's decisions (font source, thickness metric, SSIM)
+- **Font sources.** The clean-room rule forbids the reference site's assets. A family's official open-licence release is not one of them.
+  - `fonts.OFFICIAL_REPOS` is a bundled allow-list, pinned to a commit:
+    - `calcom/font` at `5f31683`: 48 cuts, including Cal Sans, Text, UI, Micro, A11y, Geo, Tall and Sharp;
+    - `rsms/inter`: Inter Display.
+  - Geist and Inter come from Google Fonts. Nothing is ever searched for at runtime or taken from the page.
+  - The licence file is downloaded from the same commit and must state OFL-1.1 or Apache-2.0 before any font file is fetched. An official family whose licence cannot be verified is refused. A Google licence without the licence name becomes the "could not download" notice.
+  - The source and licence are written in `tokens.css` and in `<run>/fonts/LICENSE`, which records every family, its source, its licence URL and the licence text.
+  - calcom/font's Cal Sans 2.020 has four real weights, so it supersedes Google's older single-weight Cal Sans.
+  - Every cut was measured like the Google table and is a candidate.
+- **Chooser.**
+  - Ranking is:
+    1. whether every reference style fits the gate limits (stem ≤ 6%, advance ≤ 2%);
+    2. the area-weighted mean of |advance| + |stem|. Ink is dropped because it moves with width.
+  - A cut of the named family (key prefix, e.g. `calsans` → `Cal Sans UI`) is preferred when it fits or is within 0.03 of the best.
+  - `tokens --font <family>` forces a family (reason `forced`). Each font entry records `gap`: the worst style's weight, advance, stem, ink and whether all styles fit.
+- **Thickness gate.** Stem width ≤ 6%. Advance (≤ 2%), weight and style are gated as before. Ink density is printed as a diagnostic in the finding, or as a note when only ink is off, and never gates.
+- **font-unavailable.** When the run's chosen font does not fit, `check` adds a font finding. It names the closest font, its stem and advance gap, and the fix (`--font`, or the brand's own licensed files).
+  - The gate fails until `check --accept-font-gap`. That flag turns stem and advance findings into "accepted font gap" notes; weight, style and everything else still gate.
+  - The report records `font.accepted`. Nothing passes silently.
+- **SSIM limit 0.70.** Gated regions at all widths, at 32 px:
+
+  | Master | Min | Median | Under 0.70 |
+  |---|---|---|---|
+  | cal.com round 3 | 0.746 | 0.896 | 0 of 21 |
+  | pricing | 0.826 | 0.905 | 0 of 12 |
+  | wireframe | 0.441 | 0.731 | 9 of 21 |
+
+  - The density gate is what rejects the wireframe.
+  - At 64 px, cal.com drops to a minimum of 0.723 and a median of 0.839, so 32 px stays.
+  - Synthetic card test (`test_real_ssim_catches_a_wrong_shape_under_the_limit`):
+
+    | Change | SSIM |
+    |---|---|
+    | same layout, different copy | 0.982 |
+    | icon moved, divider missing, body moved up | 0.693 (caught, thin margin) |
+    | missing 2 px divider alone | 0.994 (not caught) |
+    | one moved icon alone | 0.868 (not caught) |
+    | divider and icon together | 0.868 (not caught) |
+
+    64 px does not change this (0.990 and 0.886). SSIM catches a wrong layout inside a region, not single small details; the zoom crops and the judge cover those.
+- **cal.com rerun** (run `20261208-063549-e5f66c`, same reference capture, one change per round):
+
+  | Round | Change | Title 56/17 px (700) | Body 13/14 px (400) | Findings at 1440 |
+  |---|---|---|---|---|
+  | 1 | UI-1.5 master, Google Cal Sans | stem +19%, advance −2.8% | stem +57%, advance +4.3% | 81, with 26 thickness |
+  | 2 | font only: Cal Sans UI, picked by measurement | stem +3.6%, advance +0.1%: pass | stem +1.1%, advance +0.1%: pass | 54 |
+  | 3 | the master's CSS weights and box styles | | | 31 |
+
+  - Round 2 cut thickness findings from 26 to 9 at each width.
+  - Of the remaining 11 type findings in round 3, 9 sit at a size where the master's CSS uses a different weight than the reference. Those are master bugs the weight findings name.
+  - The other 2 are the code sample in JetBrains Mono, where no free mono font fits. The font finding says so: stem −10%, advance −0.3%.
+  - `tests/ui/fixtures/calcom_type.json` now also holds the round 2 card text, which passes stem and advance.
+
 ### Part B: port
 - **`sekure ui port <project> --run <run>`** (`port.py`).
   - **Detection.** It reads `package.json` (size-capped at 1 MB, parsed as data, never executed), the framework config, the Tailwind v3 config and the CSS entry. It recognises Next.js or Vite, with Tailwind v4, Tailwind v3 or plain CSS. Anything else exits 2.

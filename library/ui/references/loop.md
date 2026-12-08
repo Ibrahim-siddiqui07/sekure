@@ -24,7 +24,9 @@ Look at `1440.png` first, then `map-1440.png` to pick the regions you will pair.
 - `--leading-N`, `--space-N`, `--radius-N`, `--font-N`;
 - `--shadow-1`, a neutral placeholder when the reference has shadows.
 
-Font names are the only words that cross. If a font is not installed, keep the stack and accept the fallback; never download the reference's font files.
+Font names are the only words that cross. Never download the reference site's font files.
+- `tokens` picks the font by measurement from two sources: Google Fonts, and a bundled allow-list of official open-licence releases pinned to a commit (for example every Cal Sans cut from calcom/font). Each licence is verified first. The source and licence are recorded in `tokens.css` and `<run>/fonts/LICENSE`.
+- `--font <family>` picks a family from the table by name.
 
 ## 4. Write the master
 - `master.html`: `<!doctype html>`, `<main>`, and semantic elements. Every non-void element is closed explicitly. `<img>` has `alt`. Form controls have labels. It links `tokens.css` and `master.css`. Nothing remote.
@@ -67,7 +69,14 @@ Density is measured, so a box with a few chips fails. Rebuild each widget as the
   - the type scale (each size needs a partner within 10%);
   - spacing rhythm (recurring paddings and gaps, within 15% or 2 px);
   - column counts, which must be equal;
-  - **type thickness** for each region's main text sizes, measured on canvas: font-weight and italic equal, letter-spacing within 0.01em, advance width within 2%, ink density and stem width within 6%. A finding says "heavier" or "lighter" and by how much. Fix it with the font (re-run `tokens`), never by faking weight;
+  - **type thickness** for each region's main text sizes, measured on canvas:
+    - font-weight and italic must be equal;
+    - letter-spacing within 0.01em;
+    - advance width within 2%;
+    - stem width within 6%.
+
+    A finding says "heavier" or "lighter" and by how much. Ink density is printed as a diagnostic and never gates. Fix it with the master's weight or the font (re-run `tokens`), never by faking weight;
+  - **font-unavailable**: no font in the table meets the stem and advance limits, so `check` names the closest font and its gap. Fix it with `sekure ui tokens <run> --font <family>` or with the brand's own licensed files. Only if the user agrees, pass `--accept-font-gap`: stem and advance findings then become notes, and the report records that the gap was accepted. Never accept it on your own;
   - **region style**: background and text colour (ΔE ≤ 3), border width and colour, radius (1 px), shadow on both or neither, opacity, and icon size (1 px);
   - **region similarity**: blurred grayscale SSIM of each region crop, which must be at least 0.70. This catches a wrong layout inside a region, such as blocks moved or a widget of a different shape. It does not catch small details like a missing 2 px divider or one moved icon: look for those in the zoomed crops. Text-only and mostly-photo regions are reported but not gated.
 - The 0–100 score is context only; pass/fail is the gate.

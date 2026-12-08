@@ -174,3 +174,17 @@ def test_calcom_display_cut_fails_thickness_and_a_google_only_pick_still_fails_w
     assert abs(after["stem"]) <= precision.THICKNESS_LIMIT
     assert not any("heavier" in f or "lighter" in f for f in after_findings)
     assert any("type wider than the reference by 3.8%" in f for f in after_findings)
+
+
+def test_calcom_official_text_cut_passes_thickness_and_width():
+    """Regression (real numbers): with the font source decision, the official calcom/font release offers every Cal
+    Sans cut; measurement picks Cal Sans UI, and the card body text then passes stem (6%) and advance (2%)."""
+    import json
+    from pathlib import Path
+
+    fixture = json.loads((Path(__file__).parent / "fixtures" / "calcom_type.json").read_text())
+    manifest = match.load_manifest(fixture["manifest"])
+    result = match.compare({"1440": fixture["reference"]}, {"1440": fixture["official"]}, manifest)["widths"]["1440"]
+    info = result["pairs"][0]["type"]["14"]
+    assert abs(info["stem"]) <= precision.THICKNESS_LIMIT and abs(info["advance"]) <= precision.ADVANCE_LIMIT
+    assert not [f for f in result["findings"] if "type" in f]
