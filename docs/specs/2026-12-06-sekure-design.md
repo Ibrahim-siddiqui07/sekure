@@ -112,6 +112,8 @@ Token estimate = chars / 4, a conservative proxy. CI fails if the budget is exce
 | **6. Vault and integrations** | `docs/brain/` workflows; learning loop; integrations registry (fast-anything, Decepticon, mcpfs watch…); task eval suite | 1–5 |
 | **7. Skill packs** | Opt-in packs enabled per repo by the profile, so they cost nothing elsewhere. First pack: frontend design (UI quality, design systems, accessibility, motion). It builds on the user's existing unslop and apple-design skills after license checks and a SkillSpector scan. **2026-12-07 decision:** the frontend pack becomes Sekure's own UI pipeline that combines tools rather than depending on one: explain-then-rebuild of a reference effect (idea from `/remix`), a measured capture → build → compare → refine loop at several widths that stops when the match is good enough or the rounds run out (idea from Craft Anything; clean-room by default, never copying the original's code or assets), Sekure's `browser` skill for capture, and unslop/apple-design for taste. Its own design comes later | 1, 6 |
 
+**Order change (2026-12-07):** the frontend UI pipeline (Phase 7) is built right after Phase 4, before Phases 5 and 6. It needs only the browser skill and Phase 4's diff and ratchet ideas.
+
 Phase 2 comes early on purpose. Auto-routing cannot be reliable while ~250 foreign skill descriptions still load.
 
 ---
