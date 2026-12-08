@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from pathlib import Path
 
@@ -51,8 +52,12 @@ REDPX_JS = r"""/* __SEKURE_REDPX__ __COUNT__ */ (async () => {
 def _round_dir(run_id: str) -> tuple[int, Path]:
     rounds = cap.run_dir(run_id) / "port-rounds"
     rounds.mkdir(parents=True, exist_ok=True)
-    number = max((int(p.name) for p in rounds.iterdir() if p.name.isdigit()), default=0) + 1
+    # only finished rounds count: a build or server failure leaves its folder (and server.log) for the next try
+    done = [int(p.name) for p in rounds.iterdir() if p.name.isdigit() and (p / "report.json").is_file()]
+    number = max(done, default=0) + 1
     directory = rounds / f"{number:02d}"
+    if directory.is_dir():
+        shutil.rmtree(directory)
     directory.mkdir()
     return number, directory
 
@@ -173,6 +178,10 @@ def check(project: Path, run_id: str, master: Path, route: str, build: bool = Tr
                                                  f"{PIXEL_LIMIT_PCT:g}%)")
                 if image.is_file():
                     regions = region_diff(session, directory, key, image, master_caps[key], result["pairs"])
+                elif pct == 0:
+                    regions = {ident: 0.0 for ident in result["pairs"]}
+                    result["notes"].append("pixel-identical to the master (no diff image is written)")
+                    image = None
             hot = sorted(((v, i) for i, v in regions.items() if i != "root" and v > 0), key=lambda x: (-x[0], x[1]))
             if hot:
                 result["notes"].insert(0, "most different regions: "
@@ -224,5 +233,6 @@ def render(report: dict) -> str:
         lines.extend(f"    note: {n}" for n in result["notes"][:3])
     lines.append("diff images (red = differs from the master):")
     for width, result in report["widths"].items():
-        lines.append(f"  {width}px: {result['diff_image'] or 'none (sizes differ)'}")
+        none = "pixel-identical, no diff image" if result["diff_pct"] == 0 else "none (sizes differ)"
+        lines.append(f"  {width}px: {result['diff_image'] or none}")
     return "\n".join(lines)

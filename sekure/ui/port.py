@@ -235,6 +235,7 @@ def free_port() -> int:
 
 def commands(stack: Stack, project: Path, port_number: int) -> tuple[list[str], list[str]]:
     """argv for a production build and for serving it on 127.0.0.1 (no shell; the project's own CLI)."""
+    project = project.resolve()
     tool = project / "node_modules" / ".bin" / stack.framework
     if not tool.is_file():
         raise PortError(f"{tool.relative_to(project)} is missing; install the project's dependencies first")
@@ -248,7 +249,7 @@ class Server:
     """Build the project, start it on a free local port, and always stop the whole process group."""
 
     def __init__(self, stack: Stack, project: Path, log: Path, build: bool = True):
-        self.stack, self.project, self.log, self.build = stack, project, log, build
+        self.stack, self.project, self.log, self.build = stack, project.resolve(), log, build
         self.proc = None
         self.url = ""
 

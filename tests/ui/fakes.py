@@ -83,7 +83,9 @@ elif cmd == "diff":
                                            "expected": {"width": 1440, "height": 520}},
                      "mismatchPercentage": 100.0, "differentPixels": 100, "totalPixels": 100, "match": False})
     else:
-        png(out)
+        mismatch = float(env.get("FAKE_AB_MISMATCH", "0"))
+        if mismatch or not env.get("FAKE_AB_REAL_DIFF"):
+            png(out)   # the real tool writes no diff image when the screenshots are identical
         data.update({"diffPath": out, "mismatchPercentage": float(env.get("FAKE_AB_MISMATCH", "0")),
                      "differentPixels": 0, "totalPixels": 100, "match": True})
 with open(state_path, "w") as fh:

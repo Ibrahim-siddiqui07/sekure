@@ -10,12 +10,12 @@ Do this only after `sekure ui check` passes, or after the user accepts what is s
   - `theme.css`. This has the master's tokens as `:root` variables, so `var(--color-1)` works unchanged. On Tailwind v4 it also has an `@theme inline` block whose utility names cannot collide: `bg-c1`, `text-t2`, `p-s3`, `rounded-r1`, `leading-l1`, `font-f1`, `shadow-sh1`.
   - `tailwind.theme.cjs` (Tailwind v3). Spread it into `theme.extend`.
   - `fonts/`: the free font files fetched by `sekure ui tokens`, with their licence next to them.
-  - `fonts.ts` (Next). This is `next/font/local` with a CSS variable per font. Put `sekureFonts` in the preview route's `className`.
+  - `fonts.ts` (Next). This is `next/font/local` with a CSS variable per font. Put `sekureFonts` in the `className` of `<html>` in the root layout. `--font-N` is defined on `:root`, so it can only read the variable there.
 - Without fetched fonts, `--font-N` falls back to the family name and generic family. Run `sekure ui tokens <run>` first if you want the files.
 
 ## 2. Wire the theme
 - Import `sekure/theme.css` from the CSS entry, after `@import "tailwindcss"`.
-- The preview route must not inherit page styles the master does not have, such as a dark-mode body, another font on `body`, or a max-width wrapper. Give its background the master's page colour.
+- The preview route must not inherit page styles the master does not have, such as a dark-mode body, another font on `body`, `antialiased` font smoothing, or a max-width wrapper. Give its background the master's page colour.
 
 ## 3. Write the components
 - Reuse the project's components first: look in `components/` and `ui/`, and follow their props and naming. Write new ones where the project keeps them.

@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -221,3 +222,33 @@ def test_real_diff_and_red_pixel_count_per_region(tmp_path, real_ab):
         regions = portcheck.region_diff(session, tmp_path, "t", tmp_path / "d.png", master, ["left", "right"])
     assert diff["mismatchPercentage"] == pytest.approx(12.5, abs=0.5)
     assert regions["left"] == pytest.approx(50.0, abs=2) and regions["right"] == 0.0
+
+
+def test_commands_use_absolute_paths_for_a_relative_project(tmp_path, monkeypatch):
+    root = with_fake_next(tmp_path, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    build, serve = port.commands(port.detect(Path(root.name)), Path(root.name), 4000)
+    assert Path(build[0]).is_absolute() and serve[-4:] == ["-H", "127.0.0.1", "-p", "4000"]
+
+
+def test_a_round_that_fails_to_serve_does_not_use_up_a_round(fake, tmp_path):
+    root, run, master = setup(tmp_path)
+
+    @contextlib.contextmanager
+    def broken(*_a, **_k):
+        raise port.PortError("build failed (exit 1)")
+        yield
+
+    with pytest.raises(port.PortError):
+        portcheck.check(root, run, master, "/p", server_factory=broken)
+    assert portcheck.check(root, run, master, "/p", server_factory=fake_server)["round"] == 1
+
+
+def test_identical_screenshots_have_no_diff_image(fake, tmp_path):
+    fake.env("FAKE_AB_REAL_DIFF", "1")
+    report = check(tmp_path)
+    result = report["widths"]["390"]
+    assert report["passed"] and result["diff_image"] is None
+    assert result["regions"] == {k: 0.0 for k in ("root", "title", "grid", "card-1", "card-2", "card-3")}
+    assert "pixel-identical to the master (no diff image is written)" in result["notes"]
+    assert "390px: pixel-identical, no diff image" in portcheck.render(report)
