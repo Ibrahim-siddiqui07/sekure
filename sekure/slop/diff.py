@@ -5,7 +5,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import gitcmd
+from . import files, gitcmd
 from .gitcmd import DIFF_FLAGS
 
 RENAMES = "-M40%"  # below git's default 50%: an agent's rename usually comes with heavy edits
@@ -82,23 +82,29 @@ def parse_unified(text: str) -> dict[str, set[int]]:
     return changed
 
 
-def _snapshot_diff(root: Path, sha: str, *args: str) -> bytes:
-    """`git diff --cached SHA` against a temp index holding the whole working state (see gitcmd.snapshot)."""
+def _scanned(name: str) -> bool:
+    return files.language(name) is not None and not files.excluded(name)
+
+
+def _snapshot_diff(root: Path, sha: str, *args: str) -> tuple[bytes, set[str]]:
+    """`git diff --cached SHA` against a temp index holding the working state of every scanned file (see
+    gitcmd.snapshot), and the files left out because a `filter` attribute makes them incomparable."""
     try:
-        with gitcmd.snapshot(root) as env:
-            out = _git(root, "diff", "--cached", *DIFF_FLAGS, "--relative", *args, sha, "--", env=env)
-    except OSError as exc:
+        with gitcmd.snapshot(root, _scanned) as snap:
+            out = _git(root, "diff", "--cached", *DIFF_FLAGS, "--relative", *args, sha, "--", env=snap.env)
+    except (OSError, subprocess.TimeoutExpired) as exc:
         raise DiffError(str(exc)) from exc
     if out.returncode != 0:
         raise DiffError(f"git diff failed: {out.stderr.decode('utf-8', 'replace').strip()[:200]}")
-    return out.stdout
+    return out.stdout, snap.filtered
 
 
 def changed_lines(root: Path, base: str) -> dict[str, set[int] | None]:
     """{path relative to root: changed new-side lines}. A new or untracked file is changed on every line."""
     sha = resolve_base(root, base)
-    out = _snapshot_diff(root, sha, "-U0", "--no-color", RENAMES, "--src-prefix=a/", "--dst-prefix=b/")
-    return dict(parse_unified(out.decode("utf-8", "surrogateescape")))
+    out, filtered = _snapshot_diff(root, sha, "-U0", "--no-color", RENAMES, "--src-prefix=a/", "--dst-prefix=b/")
+    return {path: lines for path, lines in parse_unified(out.decode("utf-8", "surrogateescape")).items()
+            if path not in filtered}
 
 
 def changed_files(root: Path, sha: str) -> dict[str, str | None]:
@@ -107,9 +113,10 @@ def changed_files(root: Path, sha: str) -> dict[str, str | None]:
     return changes(root, sha)[0]
 
 
-def changes(root: Path, sha: str) -> tuple[dict[str, str | None], list[str]]:
-    """changed_files, plus the paths deleted since `sha` (without a rename partner)."""
-    out = _snapshot_diff(root, sha, "--name-status", "-z", RENAMES)
+def changes(root: Path, sha: str) -> tuple[dict[str, str | None], list[str], set[str]]:
+    """changed_files, the paths deleted since `sha` (without a rename partner), and the scanned files left out
+    because a `filter` attribute makes their blobs incomparable with the working copy."""
+    out, filtered = _snapshot_diff(root, sha, "--name-status", "-z", RENAMES)
     tokens = out.decode("utf-8", "surrogateescape").split("\0")
     result: dict[str, str | None] = {}
     deleted: list[str] = []
@@ -125,7 +132,8 @@ def changes(root: Path, sha: str) -> tuple[dict[str, str | None], list[str]]:
         else:
             result[tokens[i + 1]] = None if status == "A" else tokens[i + 1]
         i += 2
-    return result, deleted
+    return ({path: old for path, old in result.items() if path not in filtered},
+            [path for path in deleted if path not in filtered], filtered)
 
 
 def show(root: Path, sha: str, path: str) -> str | None:

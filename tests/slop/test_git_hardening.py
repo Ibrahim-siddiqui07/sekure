@@ -80,3 +80,55 @@ def test_a_racily_clean_same_size_edit_is_seen(tmp_path):
     os.utime(root / "b.py", (stamp, stamp))
     os.utime(root / ".git" / "index", (stamp, stamp))  # racy: the entry is as new as the index
     assert diff.changed_files(root, diff.resolve_base(root, "HEAD")) == {"b.py": "b.py"}
+
+
+def _filtered_repo(tmp_path):
+    """A repo whose config names a clean filter for *.py. Set up after the commit: setup's own add would run it."""
+    root = init_repo(tmp_path / "repo")
+    write(root, "a.py", "def f(a):\n    return a\n")
+    write(root, "pkg/b.py", "x = 1\n")
+    commit_all(root)
+    marker = tmp_path / "filter-ran.txt"
+    script = tmp_path / "clean.sh"
+    script.write_text(f"#!/bin/sh\necho ran >> '{marker}'\ncat\n")
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    git(root, "config", "filter.x.clean", str(script))
+    write(root, ".gitattributes", "*.py filter=x\n")
+    return root, marker
+
+
+def test_clean_filters_never_run(tmp_path, monkeypatch):
+    root, marker = _filtered_repo(tmp_path)
+    write(root, "a.py", "import os\ndef f(a):\n    return a\n")
+    write(root, "new.py", "y = 2\n")
+    install_fake_ruff(tmp_path / "bin", monkeypatch, [], exit_code=0)
+    scan.scan(root, [])
+    scan.scan(root, [], base="HEAD")
+    result = scan.ratchet(root, [], "HEAD")
+    diff.changed_lines(root, "HEAD")
+    assert not marker.exists()
+    # Whether a filtered file changed can't be known without running its filter: every one is named, none compared.
+    assert result.worse == [] and result.skipped == {"a.py": "filtered", "new.py": "filtered", "pkg/b.py": "filtered"}
+
+
+def test_filtered_files_are_left_out_of_diff(tmp_path):
+    root, marker = _filtered_repo(tmp_path)
+    write(root, "a.py", "import os\ndef f(a):\n    return a\n")
+    assert diff.changed_lines(root, "HEAD") == {}
+    assert not marker.exists()
+
+
+def test_snapshot_works_from_a_subdirectory_root(tmp_path):
+    root = init_repo(tmp_path / "repo")
+    body = "".join(f"v{i} = {i}\n" for i in range(10))
+    write(root, "pkg/a.py", body)
+    write(root, "other/c.py", "z = 1\n")
+    commit_all(root)
+    write(root, "pkg/a.py", body.replace("v3 = 3", "v3 = 33"))
+    (root / "pkg" / "a.py").rename(root / "pkg" / "moved.py")
+    write(root, "pkg/new.py", "n = 1\n")
+    write(root, "other/c.py", "z = 2\n")
+    sub = root / "pkg"
+    sha = diff.resolve_base(sub, "HEAD")
+    assert diff.changed_files(sub, sha) == {"moved.py": "a.py", "new.py": None}
+    assert diff.changed_lines(sub, "HEAD") == {"moved.py": {4}, "new.py": {1}}

@@ -166,7 +166,7 @@ def test_a_file_that_became_generated_is_worse(repo):
     assert [(w.path, w.signal, w.was, w.now) for w in result.worse] == [("clean.py", "became-generated", 0, 1)]
     assert result.skipped == {"clean.py": "generated"}
     text = report.render_ratchet(result, "HEAD")
-    assert "skipped (generated / too large): clean.py (generated)" in text
+    assert "skipped (generated / too large / filtered): clean.py (generated)" in text
 
 
 def test_skipped_files_are_named(repo, monkeypatch):

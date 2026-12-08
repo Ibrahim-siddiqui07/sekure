@@ -8,6 +8,7 @@ from .scan import Ratchet
 from .score import Score, hotspots
 
 TOP_HOTSPOTS = 10
+MAX_SKIPPED_NAMED = 10
 LANGUAGE_LABELS = {"python": "Python", "js": "TS/JS"}
 
 
@@ -80,8 +81,9 @@ def render_ratchet(result: Ratchet, base: str) -> str:
              else f"{head}; no changed file got worse"]
     lines.extend(f"  {w.path}: {w.signal} was {w.was} → now {w.now}" for w in result.worse)
     if result.skipped:
-        lines.append("skipped (generated / too large): "
-                     + ", ".join(f"{path} ({reason})" for path, reason in result.skipped.items()))
+        named = [f"{path} ({reason})" for path, reason in result.skipped.items()]
+        more = f" and {len(named) - MAX_SKIPPED_NAMED} more" if len(named) > MAX_SKIPPED_NAMED else ""
+        lines.append("skipped (generated / too large / filtered): " + ", ".join(named[:MAX_SKIPPED_NAMED]) + more)
     lines.extend(f"not measured: {tool} ({reason})" for tool, reason in result.not_measured.items())
     return "\n".join(lines) + "\n"
 

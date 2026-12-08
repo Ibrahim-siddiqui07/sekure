@@ -219,12 +219,13 @@ def ratchet(root: Path, targets: list[str], base: str) -> Ratchet:
     didn't add is never blamed; a new file is compared with zero."""
     root = root.resolve()
     sha = diff.resolve_base(root, base)
-    old_paths, deleted = diff.changes(root, sha)
+    old_paths, deleted, filtered = diff.changes(root, sha)
     allowed = set(files.discover(root, targets))
     changed = sorted(path for path in old_paths if path in allowed)
     inspected = {path: files.inspect(root, path) for path in changed}
     now = {path: src for path, (src, _) in inspected.items() if src is not None}
     skipped = {path: reason for path, (src, reason) in inspected.items() if src is None and reason}
+    skipped.update({path: "filtered" for path in filtered if path in allowed})
     corpus_now = {**_load(root, files.discover(root, [])), **now}
     with tempfile.TemporaryDirectory(prefix="sekure-ratchet-") as scratch_dir:
         scratch = Path(scratch_dir).resolve()
