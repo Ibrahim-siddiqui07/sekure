@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 
@@ -178,3 +179,27 @@ def test_keep_line_numbers_ignore_unicode_line_breaks():
     from sekure.slop.model import Finding
     text = "x = 1  # page\x0cbreak   \x85\ntry { f() } catch (e) {}\n"
     assert runners.keep(Finding("a.js", 2, "swallowed-error", "A", "noEmptyBlockStatements", ""), text)
+
+
+def test_a_failing_chunk_is_retried_file_by_file(tmp_path, monkeypatch):
+    """One file the tool can't read leaves only that file unmeasured, not the whole run."""
+    import sys
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    script = bin_dir / "ruff"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "paths = sys.argv[sys.argv.index('--') + 1:]\n"
+        "if any('CRASH' in open(p).read() for p in paths): sys.exit(2)\n"
+        "print(json.dumps([{'code': 'F401', 'filename': os.path.abspath(p), 'location': {'row': 1, 'column': 1},"
+        " 'message': 'm'} for p in paths])); sys.exit(1)\n")
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    write(tmp_path / "r", "a.py", "CRASH\n")
+    write(tmp_path / "r", "b.py", "import os\n")
+    run = runners.run_ruff(tmp_path / "r", ["a.py", "b.py"])
+    assert run.measured and run.unmeasured_paths == ("a.py",)
+    assert [(f.path, f.rule) for f in run.findings] == [("b.py", "F401")]
+    only = runners.run_ruff(tmp_path / "r", ["a.py"])
+    assert not only.measured and "exited 2" in only.error

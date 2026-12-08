@@ -37,6 +37,15 @@ class ToolRun:
     signals: tuple[str, ...]  # what this tool measures
     findings: tuple[Finding, ...] = ()
     error: str | None = None  # set: the tool did not run, so its signals are "not measured"
+    unmeasured_paths: tuple[str, ...] = ()  # the tool ran, but could not check these files
+
+    def partial_note(self) -> dict[str, str]:
+        """For a not-measured listing: the files this run could not check, if any."""
+        if not self.unmeasured_paths:
+            return {}
+        paths = sorted(self.unmeasured_paths)
+        more = f" and {len(paths) - 5} more" if len(paths) > 5 else ""
+        return {f"{self.tool} on {len(paths)} file(s)": ", ".join(paths[:5]) + more}
 
     @property
     def measured(self) -> bool:

@@ -111,7 +111,8 @@ def score(runs: list[ToolRun], logical_lines: int, files: int, languages: dict[s
     result = Score(
         grade=None, weighted_density=0.0, logical_lines=logical_lines, files=files, signals=stats,
         findings=findings, measured=sorted(run.tool for run in runs if run.measured),
-        not_measured={run.tool: run.error for run in sorted(runs, key=lambda r: r.tool) if run.error is not None},
+        not_measured={**{run.tool: run.error for run in sorted(runs, key=lambda r: r.tool) if run.error is not None},
+                      **{k: v for run in runs for k, v in run.partial_note().items()}},
         languages=per_lang, graded_lines=sum(per_lang[name].lines for name in graded),
     )
     if files and graded:

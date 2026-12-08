@@ -180,24 +180,50 @@ def _first_line(text: str) -> str:
 def _run_chunks(empty: ToolRun, base: list[str], paths: list[str], cwd: Path,
                 parse: Callable[[str], list[Finding]]) -> ToolRun:
     """Run `base + chunk` per chunk of paths. Exit 0 or 1 ("findings found") is normal; anything else, a timeout or
-    unreadable output means the tool's signals are not measured."""
-    tool = empty.tool
+    unreadable output means the tool's signals are not measured.
+    A failing chunk is retried file by file, so one file the tool can't read leaves only that file unmeasured."""
     findings: list[Finding] = []
+    unmeasured: list[str] = []
+    first_error: str | None = None
     for chunk in chunked(paths):
-        try:
-            out = subprocess.run([*base, *chunk], cwd=cwd, capture_output=True, text=True,
-                                 timeout=TOOL_TIMEOUT_S, check=False)
-        except subprocess.TimeoutExpired:
-            return replace(empty, error=f"{tool} timed out after {TOOL_TIMEOUT_S}s")
-        except OSError as exc:
-            return replace(empty, error=f"{tool} could not start: {exc}")
-        if out.returncode not in (0, 1):
-            return replace(empty, error=f"{tool} exited {out.returncode}: {_first_line(out.stderr)}")
-        try:
-            findings.extend(parse(out.stdout))
-        except (ValueError, AttributeError, TypeError) as exc:
-            return replace(empty, error=f"unreadable {tool} output: {exc}")
-    return replace(empty, findings=tuple(findings))
+        found, error, fatal = _invoke(empty.tool, base, chunk, cwd, parse)
+        if fatal:
+            return replace(empty, error=error)
+        if error is None:
+            findings.extend(found)
+            continue
+        first_error = first_error or error
+        for path in chunk if len(chunk) > 1 else ():
+            found, path_error, fatal = _invoke(empty.tool, base, [path], cwd, parse)
+            if fatal:
+                return replace(empty, error=path_error)
+            if path_error is None:
+                findings.extend(found)
+            else:
+                unmeasured.append(path)
+        if len(chunk) == 1:
+            unmeasured.append(chunk[0])
+    if unmeasured and len(unmeasured) == len(paths):
+        return replace(empty, error=first_error)
+    return replace(empty, findings=tuple(findings), unmeasured_paths=tuple(unmeasured))
+
+
+def _invoke(tool: str, base: list[str], chunk: list[str], cwd: Path,
+            parse: Callable[[str], list[Finding]]) -> tuple[list[Finding], str | None, bool]:
+    """(findings, error, fatal). Fatal (timeout, can't start) ends the whole run; a bad exit or output does not."""
+    try:
+        out = subprocess.run([*base, *chunk], cwd=cwd, capture_output=True, text=True,
+                             timeout=TOOL_TIMEOUT_S, check=False)
+    except subprocess.TimeoutExpired:
+        return [], f"{tool} timed out after {TOOL_TIMEOUT_S}s", True
+    except OSError as exc:
+        return [], f"{tool} could not start: {exc}", True
+    if out.returncode not in (0, 1):
+        return [], f"{tool} exited {out.returncode}: {_first_line(out.stderr)}", False
+    try:
+        return parse(out.stdout), None, False
+    except (ValueError, AttributeError, TypeError) as exc:
+        return [], f"unreadable {tool} output: {exc}", False
 
 
 def run_ruff(root: Path, rels: list[str]) -> ToolRun:

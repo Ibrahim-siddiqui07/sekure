@@ -228,6 +228,8 @@ def ratchet(root: Path, targets: list[str], base: str) -> Ratchet:
         runs_now, _ = _runs(root, now, corpus_now)
         runs_before, _ = _runs(scratch, {**before, **gone}, corpus_before)
     broken_before = {s for run in runs_before if not run.measured for s in run.signals}
+    # A file a tool could not check (on either side) is not compared for that tool's signals; other files still are.
+    unchecked = {(path, s) for run in runs_before + runs_now for path in run.unmeasured_paths for s in run.signals}
     measured = sorted({s for run in runs_now if run.measured for s in run.signals} - broken_before)
     was, is_now = _counts(runs_before), _counts(runs_now)
     compared = sorted(set(now) - set(incomparable))
@@ -237,6 +239,8 @@ def ratchet(root: Path, targets: list[str], base: str) -> Ratchet:
     worse = []
     for path in compared:
         for signal in measured:
+            if (path, signal) in unchecked:
+                continue
             then, count = was.get((path, signal), 0), is_now.get((path, signal), 0)
             if old_paths.get(path) is None and count > then and credit[signal]:
                 offset = min(credit[signal], count - then)
@@ -250,5 +254,7 @@ def ratchet(root: Path, targets: list[str], base: str) -> Ratchet:
     skipped.update({path: f"{reason} at base" for path, reason in incomparable.items() if reason and path in now})
     not_measured = {run.tool: run.error for run in sorted(runs_now + runs_before, key=lambda r: r.tool)
                     if run.error is not None}
+    for run in runs_now:
+        not_measured.update(run.partial_note())
     return Ratchet(compared, sorted(worse, key=lambda w: (w.path, w.signal)), not_measured,
                    dict(sorted(skipped.items())), _unmeasured(now, runs_now))

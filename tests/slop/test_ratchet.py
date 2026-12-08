@@ -208,3 +208,35 @@ def test_deleted_files_do_not_offset_findings_in_existing_files(repo):
 def test_ratchet_reports_changed_languages_whose_linter_did_not_run(repo):
     write(repo, "legacy.py", "x = 1\n")
     assert scan.ratchet(repo, [], "HEAD").unmeasured == {"python": "ruff not installed (run: sekure setup)"}
+
+
+def install_crashing_ruff(bin_dir, monkeypatch):
+    """A fake ruff: exit 2 when any file it is given contains CRASH; else F401 on every `import os` line."""
+    import sys
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    script = bin_dir / "ruff"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "paths = sys.argv[sys.argv.index('--') + 1:]\n"
+        "out = []\n"
+        "for p in paths:\n"
+        "    text = open(p).read()\n"
+        "    if 'CRASH' in text:\n"
+        "        sys.stderr.write('panic'); sys.exit(2)\n"
+        "    out += [{'code': 'F401', 'filename': os.path.abspath(p), 'location': {'row': n, 'column': 1},\n"
+        "             'message': 'm'} for n, line in enumerate(text.split('\\n'), 1) if line == 'import os']\n"
+        "print(json.dumps(out)); sys.exit(1 if out else 0)\n")
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_one_unreadable_base_file_does_not_disable_a_signal_everywhere(repo, tmp_path, monkeypatch):
+    install_crashing_ruff(tmp_path / "crashbin", monkeypatch)
+    write(repo, "a.py", "CRASH = 1\n")
+    write(repo, "b.py", "x = 1\n")
+    commit_all(repo)
+    write(repo, "a.py", "import os\n")  # unreadable at base: not compared for ruff's signals
+    write(repo, "b.py", "import os\n")
+    result = scan.ratchet(repo, [], "HEAD")
+    assert worse(result) == [("b.py", "unused-code", 0, 1)]
