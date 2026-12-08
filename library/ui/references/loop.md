@@ -4,6 +4,7 @@
 - A reference URL and the section to match. A screenshot-only reference is not supported yet.
 - A scratch master folder. Use the repo only if the user asks; repo writes go through `sekure ui tokens --out`, which refuses symlinks.
 - The user's copy. If there is none, write neutral placeholders ("Plan name", "Feature title", "$00").
+- Screenshots show the reference's words. Never reuse them, paraphrase them, or mirror their structure clause by clause. Match only the line count: keep each placeholder about as long as the original, so it wraps the same way.
 
 ## 1. Pick the section
 `sekure ui roots <url>` prints candidate sections as structural selectors (`body > :nth-child(2) > :nth-child(3)`) with their boxes, plus `roots.png`: a full-page map labelled `r1`, `r2`, and so on. View the map, pick the label, and pass its selector to `capture --run <run>`. If the user gave a selector, skip this step.

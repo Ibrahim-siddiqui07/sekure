@@ -56,7 +56,7 @@ agent-browser 0.45.0:
 
 ## Open
 - **Motion matching:** v1 disables animations. Measured motion is deferred; the `/remix`-style "explain the effect" step covers it for now.
-- **Judge cost:** 5 rounds × 3 widths of images. Estimate it on the first real run before running live loops.
+- **Judge cost:** measured in the UI-1 proof run (see "UI-1 as built"): at most about 2 images per round.
 
 ## UI-1 as built
 Deviations from the plan, recorded as they happened:
@@ -79,7 +79,11 @@ Deviations from the plan, recorded as they happened:
   - 2 (98, pass): added placeholder widgets in the panels.
   - 3 (fail): the judge saw a 2-line versus 3-line heading at 390 px that the numbers had passed. Capping the heading's width then broke the size check (12.3%).
   - 4 (99, pass): capped the heading's lines instead of its box.
-- Each round took about 7 s, the capture 12 s and roots 10 s. Six images were viewed in all.
+- **Round 5** (100, pass; the round limit): a review found that the copy in rounds 1 to 4 paraphrased the reference's visible text and widget labels, so it was rewritten as neutral placeholders of the same length. The skill now forbids paraphrasing what the screenshots show.
+- **Timing:** each round took 6–8 s, the capture 12 s and roots 10 s. Wall time was 14 min, including a radius-clamp fix in the middle. Seven images were viewed: the roots map, `map-1440`, and five side-by-sides.
+- **Storage:** everything was written under a scratch `SEKURE_HOME`; nothing went into a repo or into the real `~/.sekure`.
+- **Roots map:** `roots.png` was 1440×18342, and its labels could not be read once downscaled. The section was picked by matching y values from the printed list. Cap the map's height or tile it.
+- **Judge cost:** at most two images per round (1440, plus 390 when the layout changes), about 1000 px wide each. That is cheap enough for live loops.
 - **Threshold notes:**
   - Normalising y by the section height hid a whole extra heading line at 390 px (1.4% of a 2622 px section). Size and position also need an absolute px floor, for example 16 px.
   - Section-wide type and spacing scales are dominated by illustration internals. Score them only inside the paired regions, or let the manifest exclude decorative regions.

@@ -12,6 +12,7 @@ Run `sekure step ui`. Opt-in: `sekure skills enable ui` links it into one projec
 
 ## Clean-room (always)
 - Never copy the reference's text, images, icons, logos, fonts, scripts or markup. Use the user's copy or neutral placeholders.
+- You can read the reference's copy in its screenshots. Do not paraphrase it or mirror its labels or widget text; write unrelated copy or placeholders ("Feature title", "Label").
 - Never read the reference DOM (`browser snapshot`, `get html`, `read`). Only numbers cross: `sekure ui` captures boxes, colours, sizes and font names, and you look at screenshots.
 - Screenshots live under `~/.sekure/ui/<run>/`. Never commit them or copy them into the repo.
 
