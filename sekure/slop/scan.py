@@ -15,7 +15,7 @@ from .files import Lexed, Source
 from .model import Finding, ToolRun
 from .score import Lang, Score, dedupe, score
 
-COMMENT_SIGNALS = ("chat-residue", "narrating-comment", "unexplained-suppression", "todo-marker")
+COMMENT_SIGNALS = ("chat-residue", "narrating-comment", "unexplained-suppression", "file-suppression", "todo-marker")
 DUPLICATION_SIGNALS = ("duplicated-block",)
 HANDLER_SIGNALS = ("swallowed-error",)
 BROAD_RULES = frozenset({"BLE001", "E722"})  # dropped on a handler that swallows: reported once, as swallowed-error

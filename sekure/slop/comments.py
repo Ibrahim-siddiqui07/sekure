@@ -43,6 +43,19 @@ _JS_SUPPRESSIONS = (  # (pattern, separator before the reason or "")
     (re.compile(r"^\s*@ts-(?:ignore|expect-error|nocheck)\b(?P<rest>.*)$"), ""),
     (re.compile(r"^\s*biome-ignore(?:-all|-start)?(?![-\w])(?P<rest>.*)$"), ":"),
 )
+# Whole-file suppressions: (pattern, separator before the reason or ""). Python ones count only on their own line;
+# `type: ignore` is whole-file only above the first code line; `eslint-disable` only without a rule list.
+_PY_FILE_SUPPRESSIONS = (
+    (re.compile(r"^\s*(?:ruff|flake8)\s*:\s*noqa\b(?::?\s*[A-Z]+[0-9]+(?:\s*,\s*[A-Z]+[0-9]+)*)?(?P<rest>.*)$",
+                re.IGNORECASE), ""),
+    (re.compile(r"^\s*mypy\s*:\s*ignore-errors\b(?P<rest>.*)$"), ""),
+)
+_PY_TOP_IGNORE = re.compile(r"^\s*type:\s*ignore\b(?:\[[^\]]*\])?(?P<rest>.*)$")
+_JS_FILE_SUPPRESSIONS = (
+    (re.compile(r"^\s*eslint-disable(?![-\w])(?P<rest>.*)$"), "--"),
+    (re.compile(r"^\s*@ts-nocheck\b(?P<rest>.*)$"), ""),
+    (re.compile(r"^\s*biome-ignore-all(?![-\w])(?P<rest>.*)$"), ":"),
+)
 _REASON = re.compile(r"[A-Za-z]{3,}")
 _MARKER = re.compile(r"\b(?:TODO|FIXME|HACK|XXX)\b")
 
@@ -177,6 +190,26 @@ def unexplained(text: str, lang: str) -> bool:
     return False
 
 
+def file_suppression(comment: Comment, text: str, lang: str, first_code: float) -> bool | None:
+    """None: not a whole-file suppression. Otherwise whether it gives a reason."""
+    if lang == "python":
+        if comment.trailing:
+            return None
+        patterns = list(_PY_FILE_SUPPRESSIONS)
+        if comment.line < first_code:
+            patterns.append((_PY_TOP_IGNORE, ""))
+    else:
+        patterns = list(_JS_FILE_SUPPRESSIONS)
+    for pattern, separator in patterns:
+        found = pattern.search(text)
+        if found:
+            before, _, reason = found.group("rest").partition(separator) if separator else ("", "", found.group("rest"))
+            if separator == "--" and before.strip():
+                return None  # `eslint-disable rule-a, rule-b`: scoped to those rules
+            return bool(_REASON.search(reason))
+    return None
+
+
 def narrating_lines(lexed: Lexed) -> list[int]:
     """Lines of narrating comments (restating the code, or step narration), before the per-file threshold."""
     standalone = {c.line for c in lexed.comments if not c.trailing}
@@ -196,11 +229,16 @@ def scan(source: Source, lexed: Lexed) -> list[Finding]:
         found.extend(Finding(source.path, line, "narrating-comment", "B", "sekure.narrating-comment",
                              "comment narrates the code it labels; delete it or say why")
                      for line in narrating)
+    first_code = min((n for n, code in lexed.code.items() if code.strip()), default=float("inf"))
     for comment in lexed.comments:
         head = comment.text[:MAX_COMMENT_CHARS]
-        if unexplained(head, source.lang):
+        whole_file = file_suppression(comment, head, source.lang, first_code)
+        if whole_file is False or (whole_file is None and unexplained(head, source.lang)):
             found.append(Finding(source.path, comment.line, "unexplained-suppression", "A",
                                  "sekure.unexplained-suppression", "suppression without a reason; say why after it"))
+        elif whole_file:
+            found.append(Finding(source.path, comment.line, "file-suppression", "B", "sekure.file-suppression",
+                                 "suppression silences the whole file"))
         if _MARKER.search(head):
             found.append(Finding(source.path, comment.line, "todo-marker", "B", "sekure.todo-marker",
                                  "TODO/FIXME/HACK/XXX left in the code"))

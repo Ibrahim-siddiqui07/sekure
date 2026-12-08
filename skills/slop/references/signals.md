@@ -14,6 +14,7 @@
 | debug-output | A | `T201` | `noConsole` | Not counted in tests or scripts (shebang or `__main__` guard). |
 | chat-residue | A | comment scanner | comment scanner | "rest of the code unchanged", "Here's the updated…", "as an AI". |
 | unexplained-suppression | A | `noqa`, `type: ignore`, `pyright: ignore` with no reason | `eslint-disable` (reason after `--`), `@ts-ignore`, `@ts-expect-error`, `biome-ignore` (reason after `:`) with no reason | Say why on the same line. |
+| file-suppression | B | `# ruff: noqa`, `# flake8: noqa`, `# mypy: ignore-errors`, top-of-file `# type: ignore` | `/* eslint-disable */` (no rule list), `@ts-nocheck`, `biome-ignore-all` | Silences a whole file. Counted even with a reason; without one it is unexplained-suppression (A). |
 | unused-argument | B | `ARG` | `noUnusedFunctionParameters` | Python tests skipped: pytest fixtures are injected by name. |
 | commented-out-code | B | `ERA001` | | |
 | footgun | B | `B006`, `F403` | `noVar`, `noDoubleEquals` | |

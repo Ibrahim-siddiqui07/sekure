@@ -145,3 +145,11 @@ def test_cli_ratchet_and_diff_are_exclusive(repo):
     with pytest.raises(SystemExit) as exc:
         cli.main(["slop", "--root", str(repo), "--ratchet", "HEAD", "--diff", "HEAD"])
     assert exc.value.code == 2
+
+
+def test_gaining_a_file_level_noqa_is_worse(repo):
+    """Review case `noqa`: `# ruff: noqa` hid the new findings and the ratchet passed."""
+    write(repo, "clean.py", "# ruff: noqa\nimport os\nimport sys\ndef f(a):\n    print(a)\n    return a\n")
+    result = scan.ratchet(repo, [], "HEAD")
+    assert [(w.path, w.signal, w.was, w.now) for w in result.worse] == [
+        ("clean.py", "unexplained-suppression", 0, 1)]
