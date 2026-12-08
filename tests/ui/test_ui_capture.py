@@ -293,3 +293,14 @@ def test_real_master_capture_reads_data_refs(tmp_path, real_ab):
         session.settle("#s")
         got = cap.sample(session, "#s", with_refs=True)
     assert got["refs"] == {"x": 3}
+
+
+def test_real_capture_sees_a_border_on_one_side_only(tmp_path, real_ab):
+    """A row ruled only by border-bottom is the commonest divider; its width must be captured."""
+    page = tmp_path / "rule.html"
+    page.write_text('<!doctype html><section id="s"><div style="height:40px;border-bottom:1px solid #ccc">a</div>'
+                    '<div style="height:40px;border-left:2px solid #000">b</div></section>')
+    run = cap.capture(page.as_uri(), "#s", widths=(800,))
+    els = json.loads((cap.run_dir(run) / "capture.json").read_text())["widths"]["800"]["els"]
+    assert els[1]["bw"] == 1 and els[1]["bc"][3] == 1
+    assert els[2]["bw"] == 2 and els[2]["bc"] == [0, 0, 0, 1]

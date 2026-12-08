@@ -126,12 +126,12 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
         s = styles.length; styleIdx.set(key, s); styles.push([ff, num(cs.fontWeight), italic, fam]);
       }
     }
-    const sides = [[cs.borderTopWidth, cs.borderTopColor], [cs.borderRightWidth, cs.borderRightColor],
-                   [cs.borderBottomWidth, cs.borderBottomColor], [cs.borderLeftWidth, cs.borderLeftColor]];
+    const sides = [[cs.borderTopWidth, cs.borderTopColor, cs.borderTopStyle], [cs.borderRightWidth, cs.borderRightColor, cs.borderRightStyle],
+                   [cs.borderBottomWidth, cs.borderBottomColor, cs.borderBottomStyle], [cs.borderLeftWidth, cs.borderLeftColor, cs.borderLeftStyle]];
     let bw = 0, bc = [0, 0, 0, 0];
-    for (const [sw, sc] of sides) {
+    for (const [sw, sc, st] of sides) {
       const wv = num(sw);
-      if (wv > bw && cs.borderTopStyle !== 'none') { bw = wv; bc = rgba(sc); }
+      if (wv > bw && st !== 'none' && st !== 'hidden') { bw = wv; bc = rgba(sc); }
     }
     const ds = Object.hasOwn(DISPLAY, cs.display) ? DISPLAY[cs.display] : 8;
     let cl = 0;
