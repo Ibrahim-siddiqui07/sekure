@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import copy
 
+from sekure.ui.capture import SCHEMA_VERSION
+
 
 def element(i: int, p: int = 0, **over) -> dict:
     base = {
         "i": i, "p": p, "d": 0 if p < 0 else 1, "v": 1, "x": 0, "y": 0, "w": 100, "h": 50,
         "c": [17, 17, 17, 1], "bg": [0, 0, 0, 0], "eb": [255, 255, 255], "bi": 0,
         "fs": 16, "fw": 400, "lh": 24, "ls": 0, "pd": [0, 0, 0, 0], "mg": [0, 0, 0, 0], "gp": [0, 0],
-        "r": 0, "sh": 0, "ds": 1, "po": 0, "cl": 0, "t": 0, "rp": 0, "op": 1, "ff": 0,
+        "r": 0, "sh": 0, "ds": 1, "po": 0, "cl": 0, "t": 0, "rp": 0, "op": 1, "ff": 0, "k": 0,
     }
     base.update(over)
     return base
@@ -18,11 +20,12 @@ def element(i: int, p: int = 0, **over) -> dict:
 def reply(els: list[dict], width: float = 1440, height: float = 600, refs: dict | None = None,
           fonts: list | None = None, sw: float | None = None) -> dict:
     out = {
-        "v": 1,
+        "v": SCHEMA_VERSION,
         "vp": {"w": width, "h": 900, "sw": width if sw is None else sw, "cw": width},
         "root": {"x": 0, "y": 100, "w": width, "h": height},
         "total": len(els),
         "fonts": ["Inter, system-ui, sans-serif"] if fonts is None else fonts,
+        "fm": [[17.916, 0.546, 0.728]] * (1 if fonts is None else len(fonts)),
         "els": copy.deepcopy(els),
     }
     if refs is not None:

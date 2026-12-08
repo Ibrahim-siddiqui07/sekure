@@ -7,6 +7,7 @@ from sekure.ui import capture as cap
 from sekure.ui import check as uck
 
 from .canned import section
+from .conftest import FakeFontServer
 from .fakes import FakeAgentBrowser
 from .test_ui_gates import GOOD_CSS
 from .test_ui_match import MANIFEST
@@ -41,7 +42,7 @@ def make_master(tmp_path, manifest=MANIFEST):
     return folder
 
 
-def test_capture_tokens_check_end_to_end(fake, tmp_path, capsys):
+def test_capture_tokens_check_end_to_end(fake, tmp_path, capsys, monkeypatch):
     assert cli.main(["ui", "capture", "https://example.invalid/", "--selector", "#pricing"]) == 0
     out = capsys.readouterr().out
     run = run_id_from(out)
@@ -49,8 +50,12 @@ def test_capture_tokens_check_end_to_end(fake, tmp_path, capsys):
     assert "at 1440, 768, 390px" in out and out.index("  768px:") < out.index("  390px:")
     assert f"next: sekure ui tokens {run}" in out
     folder = make_master(tmp_path)
+    server = FakeFontServer()
+    monkeypatch.setattr("sekure.ui.fonts._open", server)
     assert cli.main(["ui", "tokens", run, "--out", str(folder)]) == 0
     assert (folder / "tokens.css").read_text().startswith("/* Generated")
+    assert "@font-face" in (folder / "tokens.css").read_text()
+    assert "font: Inter (OFL-1.1): weights 400, 700" in capsys.readouterr().out
     capsys.readouterr()
     assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 0
     out = capsys.readouterr().out
@@ -59,6 +64,8 @@ def test_capture_tokens_check_end_to_end(fake, tmp_path, capsys):
     assert "match: score 100/100" in out
     report = json.loads((cap.run_dir(run) / "rounds" / "01" / "report.json").read_text())
     assert report["passed"] and set(report["images"]) == {"1440", "768", "390"}
+    stored = json.loads((cap.run_dir(run) / "rounds" / "01" / "master-capture.json").read_text())
+    assert stored["widths"]["1440"]["refs"]["card-1"] == 3
     for path in report["images"].values():
         assert path.startswith(str(cap.run_dir(run))) and path.endswith(".png")
     compare = (cap.run_dir(run) / "rounds" / "01" / "compare-390.html").read_text()
@@ -76,7 +83,7 @@ def test_check_fails_with_exit_1_and_lists_findings(fake, tmp_path, capsys):
     assert cli.main(["ui", "check", str(folder / "master.html"), "--run", run]) == 1
     out = capsys.readouterr().out
     assert ": FAIL" in out and "tokens FAIL (1)" in out and "master.css:7: literal 7px in margin" in out
-    assert "card-1 (e3): position off by 5.6% of the section (limit 2%)" in out
+    assert "card-1 (e3): position off by 5.6% / 80px (limits 2%, 16px)" in out
 
 
 def test_check_without_manifest_says_so(fake, tmp_path, capsys):
@@ -127,10 +134,11 @@ def test_missing_agent_browser_exit_2(monkeypatch, capsys):
 
 
 def test_roots_command(fake, capsys):
-    fake.set_roots({"v": 1, "roots": [{"path": [1, 4], "x": 0, "y": 900, "w": 1440, "h": 700}]})
+    fake.set_roots({"v": 1, "ph": 3000, "roots": [{"path": [1, 4], "x": 0, "y": 2900, "w": 1440, "h": 700}]})
     assert cli.main(["ui", "roots", "https://example.invalid/"]) == 0
     out = capsys.readouterr().out
-    assert "r1: y=900 1440x700  body > :nth-child(1) > :nth-child(4)" in out
+    assert "r1 (tile 2): y=2900 1440x700  body > :nth-child(1) > :nth-child(4)" in out
+    assert "labelled tiles (view the one each section is on):" in out and "roots-2.png" in out
     assert "--run " + run_id_from(out) in out
 
 
@@ -152,7 +160,7 @@ def test_ui_check_real_browser(tmp_path, real_ab, capsys):
     folder = make_master(tmp_path, manifest={"regions": [{"ref": "e1", "id": "title"}]})
     page = (folder / "master.html").as_uri()
     run = cap.capture(page, '[data-ref="root"]', widths=(800,))
-    assert cli.main(["ui", "tokens", run, "--out", str(folder)]) == 0
+    assert cli.main(["ui", "tokens", run, "--out", str(folder), "--no-font"]) == 0
     capsys.readouterr()
     code = cli.main(["ui", "check", str(folder / "master.html"), "--run", run])
     out = capsys.readouterr().out

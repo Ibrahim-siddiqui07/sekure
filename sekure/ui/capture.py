@@ -15,6 +15,7 @@ from typing import Callable
 
 from .. import paths
 from .browser import Session
+from .fonts import METRIC_SAMPLE
 
 WIDTHS = (1440, 768, 390)
 VIEWPORT_HEIGHTS = {1440: 900, 768: 1024, 390: 844}
@@ -30,7 +31,11 @@ MAX_ROOTS = 80
 LABEL_MIN_AREA = 0.004
 LABEL_MAX_DEPTH = 8
 MAX_LABELS = 90
-SCHEMA_VERSION = 1
+LABEL_PX = 11
+ROOT_LABEL_PX = 22
+TILE_HEIGHT = 2000        # roots map tiles: 1440x2000, so labels survive downscaling to ~1000 px
+MAX_TILES = 12
+SCHEMA_VERSION = 3
 LIMIT = 1e6
 RADIUS_CLAMP = 9999.0     # Chrome reports "infinite" pill radii as 33554400px
 
@@ -39,7 +44,8 @@ FONT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 \-]{0,31}")
 REF_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 FONT_WORDS = 3
 
-INT_KEYS = ("i", "p", "d", "v", "bi", "sh", "ds", "po", "cl", "t", "rp", "ff")
+INT_KEYS = ("i", "p", "d", "v", "bi", "sh", "ds", "po", "cl", "t", "rp", "ff", "k")
+KIND_CONTROL, KIND_LIST, KIND_SVG, KIND_MEDIA = 1, 2, 3, 4   # element kind codes ("k"), from tag names and roles
 NUM_KEYS = ("x", "y", "w", "h", "fs", "fw", "lh", "ls", "op")
 LIST_KEYS = {"c": 4, "bg": 4, "eb": 3, "pd": 4, "mg": 4, "gp": 2}
 ELEMENT_KEYS = frozenset(INT_KEYS + NUM_KEYS + ("r",) + tuple(LIST_KEYS))
@@ -65,6 +71,19 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
   const DISPLAY = {none: 0, block: 1, inline: 2, 'inline-block': 3, flex: 4, 'inline-flex': 5, grid: 6, 'inline-grid': 7};
   const POSITION = {static: 0, relative: 1, absolute: 2, fixed: 3, sticky: 4};
   const REPLACED = new Set(['IMG', 'SVG', 'svg', 'VIDEO', 'CANVAS', 'PICTURE', 'IFRAME']);
+  const CONTROL_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON']);
+  const CONTROL_ROLES = new Set(['button', 'switch', 'checkbox', 'radio', 'combobox', 'slider', 'tab', 'textbox']);
+  const LIST_TAGS = new Set(['UL', 'OL', 'DL', 'TABLE', 'TBODY']);
+  const LIST_ROLES = new Set(['list', 'listbox', 'table', 'grid', 'menu', 'tablist']);
+  const MEDIA = new Set(['IMG', 'VIDEO', 'CANVAS', 'PICTURE', 'IFRAME']);
+  const kindOf = (el) => {
+    const role = el.getAttribute('role') || '';
+    if (CONTROL_TAGS.has(el.tagName) || CONTROL_ROLES.has(role)) return 1;
+    if (LIST_TAGS.has(el.tagName) || LIST_ROLES.has(role)) return 2;
+    if (el.tagName === 'svg' || el.tagName === 'SVG') return 3;
+    if (MEDIA.has(el.tagName)) return 4;
+    return 0;
+  };
   const blend = (top, under) => [0, 1, 2].map(k => Math.round(top[k] * top[3] + under[k] * (1 - top[3])));
   const chain = [];
   for (let a = root.parentElement; a; a = a.parentElement) chain.push(a);
@@ -117,11 +136,19 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
       gp: [cs.rowGap === 'normal' ? 0 : num(cs.rowGap), cs.columnGap === 'normal' ? 0 : num(cs.columnGap)],
       r: num(cs.borderTopLeftRadius), sh: cs.boxShadow !== 'none' ? 1 : 0, ds,
       po: Object.hasOwn(POSITION, cs.position) ? POSITION[cs.position] : 0, cl, t,
-      rp: REPLACED.has(el.tagName) ? 1 : 0, op: num(cs.opacity), ff});
+      rp: REPLACED.has(el.tagName) ? 1 : 0, op: num(cs.opacity), ff, k: kindOf(el)});
     if (args.withRefs && el.hasAttribute('data-ref')) refs[el.getAttribute('data-ref')] = i;
   }
+  const SAMPLE = args.metricSample;
+  const r3 = (v) => Number.isFinite(v) ? Math.round(v * 1000) / 1000 : 0;
+  const fm = fonts.map(f => {
+    cx.font = '10px sans-serif';
+    cx.font = `400 100px ${f}`;
+    return [r3(cx.measureText(SAMPLE).width / 100), r3(cx.measureText('x').actualBoundingBoxAscent / 100),
+            r3(cx.measureText('H').actualBoundingBoxAscent / 100)];
+  });
   const de = document.documentElement;
-  const out = {v: 1, vp: {w: innerWidth, h: innerHeight, sw: de.scrollWidth, cw: de.clientWidth},
+  const out = {v: 3, fm, vp: {w: innerWidth, h: innerHeight, sw: de.scrollWidth, cw: de.clientWidth},
     root: {x: r2(rr.left + scrollX), y: r2(rr.top + scrollY), w: r2(rr.width), h: r2(rr.height)},
     total: all.length + 1, fonts, els};
   if (args.withRefs) out.refs = refs;
@@ -147,19 +174,19 @@ ROOTS_JS = r"""/* __SEKURE_ROOTS__ */
     }
   };
   walk(document.body, [], null, 1);
-  return {v: 1, roots: out};
+  return {v: 1, roots: out, ph: Math.round(document.documentElement.scrollHeight)};
 })()"""
 
 MAP_ON_JS = r"""((boxes) => {
   const layer = document.createElement('div');
   layer.id = '__sekure_ui_map';
   layer.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none';
-  for (const [label, x, y, w, h, hue] of boxes) {
+  for (const [label, x, y, w, h, hue, size] of boxes) {
     const box = document.createElement('div');
     box.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;outline:2px solid hsl(${hue} 90% 45%);outline-offset:-2px`;
     const tag = document.createElement('span');
     tag.textContent = label;
-    tag.style.cssText = `position:absolute;left:0;top:0;font:700 11px/1.3 monospace;color:#fff;background:hsl(${hue} 90% 30%);padding:0 3px`;
+    tag.style.cssText = `position:absolute;left:0;top:0;font:700 ${size}px/1.3 monospace;color:#fff;background:hsl(${hue} 90% 30%);padding:0 3px`;
     box.appendChild(tag);
     layer.appendChild(box);
   }
@@ -255,6 +282,8 @@ def _element(raw: object, count: int) -> dict:
     out["r"] = min(_number(raw["r"], 0, 1e12), RADIUS_CLAMP)
     for key, length in LIST_KEYS.items():
         out[key] = _color(raw[key], length) if key in COLOR_KEYS else _numbers(raw[key], length)
+    if not 0 <= out["k"] <= KIND_MEDIA:
+        raise CaptureError("capture element kind out of range")
     if not 0 <= out["i"] < count or not -1 <= out["p"] < count:
         raise CaptureError("capture element index out of range")
     return out
@@ -265,7 +294,7 @@ def sanitize(raw: object, with_refs: bool = False) -> dict:
     master only) data-ref names. Raises CaptureError on anything else."""
     if isinstance(raw, dict) and raw.get("missing") == 1 and len(raw) == 1:
         raise CaptureError("the selector matched nothing on the page")
-    expected = {"v", "vp", "root", "total", "fonts", "els"} | ({"refs"} if with_refs else set())
+    expected = {"v", "vp", "root", "total", "fonts", "fm", "els"} | ({"refs"} if with_refs else set())
     if not isinstance(raw, dict) or set(raw) != expected or raw["v"] != SCHEMA_VERSION:
         raise CaptureError("capture reply has unexpected keys")
     vp, root, els, fonts = raw["vp"], raw["root"], raw["els"], raw["fonts"]
@@ -277,11 +306,14 @@ def sanitize(raw: object, with_refs: bool = False) -> dict:
         raise CaptureError("capture element list has the wrong size")
     if not isinstance(fonts, list) or len(fonts) > MAX_FONTS:
         raise CaptureError("capture font list has the wrong size")
+    if not isinstance(raw["fm"], list) or len(raw["fm"]) != len(fonts):
+        raise CaptureError("capture font metrics have the wrong size")
     out = {
         "vp": {key: _number(vp[key]) for key in ("w", "h", "sw", "cw")},
         "root": {key: _number(root[key]) for key in ("x", "y", "w", "h")},
         "total": _integer(raw["total"], 0),
         "fonts": [font_stack(item) for item in fonts],
+        "fm": [_numbers(item, 3, 0, 100) for item in raw["fm"]],
         "els": [_element(item, len(els)) for item in els],
     }
     for index, element in enumerate(out["els"]):
@@ -315,7 +347,8 @@ def _js(template: str, marker: str, value: object) -> str:
 
 
 def capture_args(selector: str | None, with_refs: bool, delay: int = 0) -> dict:
-    return {"selector": selector, "withRefs": with_refs, "cap": MAX_ELEMENTS, "maxFonts": MAX_FONTS, "delay": delay}
+    return {"selector": selector, "withRefs": with_refs, "cap": MAX_ELEMENTS, "maxFonts": MAX_FONTS, "delay": delay,
+            "metricSample": METRIC_SAMPLE}
 
 
 def sample(session: Session, selector: str | None, with_refs: bool = False, delay: int = 0) -> dict:
@@ -339,7 +372,7 @@ def label_targets(cap: dict, prefix: str = "e") -> list[list]:
     picked = sorted(picked, key=lambda e: -e["w"] * e["h"])[:MAX_LABELS]
     picked.sort(key=lambda e: e["i"])
     return [[f"{prefix}{el['i']}", round(root["x"] + el["x"], 1), round(root["y"] + el["y"], 1), round(el["w"], 1),
-             round(el["h"], 1), (el["i"] * 47) % 360] for el in picked]
+             round(el["h"], 1), (el["i"] * 47) % 360, LABEL_PX] for el in picked]
 
 
 def draw_map(session: Session, boxes: list[list], shot: Path, selector: str | None, full: bool = False) -> Path:
@@ -396,21 +429,46 @@ def root_selector(path: list[int]) -> str:
     return " > ".join(["body", *(f":nth-child({int(k)})" for k in path)])
 
 
-def sanitize_roots(raw: object) -> list[dict]:
-    if not isinstance(raw, dict) or set(raw) != {"v", "roots"} or not isinstance(raw["roots"], list):
+def sanitize_roots(raw: object) -> tuple[list[dict], float]:
+    if not isinstance(raw, dict) or set(raw) != {"v", "roots", "ph"} or not isinstance(raw["roots"], list):
         raise CaptureError("roots reply has unexpected keys")
+    height = _number(raw["ph"], 0)
     out = []
     for item in raw["roots"][:MAX_ROOTS]:
         if not isinstance(item, dict) or set(item) != {"path", "x", "y", "w", "h"} or not isinstance(item["path"], list):
             raise CaptureError("roots entry has unexpected keys")
         path = [_integer(k, 1, 100000) for k in item["path"]][:12]
         out.append({"selector": root_selector(path), **{k: _number(item[k]) for k in ("x", "y", "w", "h")}})
-    return out
+    return out, height
+
+
+def tile_offsets(height: float) -> list[int]:
+    count = min(max(math.ceil(height / TILE_HEIGHT), 1), MAX_TILES)
+    return [k * TILE_HEIGHT for k in range(count)]
+
+
+def _tile_page(image: Path, offset: int, width: int) -> str:
+    return ("<!doctype html><html><head><style>html,body{margin:0;background:#fff}"
+            f"div{{width:{width}px;height:{TILE_HEIGHT}px;overflow:hidden}}img{{display:block;margin-top:-{offset}px}}"
+            f'</style></head><body><div><img src="{image.resolve().as_uri()}" alt=""></div></body></html>')
+
+
+def tile(session: Session, image: Path, height: float, width: int, prefix: str) -> list[Path]:
+    """Cut a tall labelled screenshot into readable tiles by rendering it in a local page (no image library)."""
+    tiles = []
+    session.viewport(width, TILE_HEIGHT)
+    for number, offset in enumerate(tile_offsets(height), 1):
+        page = image.parent / f"{prefix}-{number}.html"
+        page.write_text(_tile_page(image, offset, width), encoding="utf-8")
+        session.open(page.resolve().as_uri())
+        session.eval("Promise.all([...document.images].map(i => i.decode().catch(() => 0))).then(() => true)")
+        tiles.append(session.screenshot(image.parent / f"{prefix}-{number}.png"))
+    return tiles
 
 
 def roots(url: str, width: int = WIDTHS[0], run_id: str | None = None,
-          session_factory: SessionFactory = Session) -> tuple[str, list[dict], Path]:
-    """Candidate section roots as structural selectors (no page text), plus a labelled full-page map."""
+          session_factory: SessionFactory = Session) -> tuple[str, list[dict], list[Path]]:
+    """Candidate section roots as structural selectors (no page text), plus labelled map tiles of the page."""
     run_id = run_id or new_run_id()
     directory = run_dir(run_id)
     directory.mkdir(parents=True, exist_ok=True)
@@ -419,10 +477,13 @@ def roots(url: str, width: int = WIDTHS[0], run_id: str | None = None,
         session.reduced_motion()
         session.viewport(width, VIEWPORT_HEIGHTS.get(width, DEFAULT_HEIGHT))
         session.settle(None)
-        found = sanitize_roots(session.eval(ROOTS_JS.replace("__MAX__", str(MAX_ROOTS))))
+        found, height = sanitize_roots(session.eval(ROOTS_JS.replace("__MAX__", str(MAX_ROOTS))))
         for number, item in enumerate(found, 1):
             item["label"] = f"r{number}"
-        boxes = [[r["label"], r["x"], r["y"], r["w"], r["h"], (n * 67) % 360] for n, r in enumerate(found)]
+            item["tile"] = min(int(item["y"] // TILE_HEIGHT) + 1, MAX_TILES)
+        boxes = [[r["label"], r["x"], r["y"], r["w"], r["h"], (n * 67) % 360, ROOT_LABEL_PX] for n, r in enumerate(found)]
         shot = draw_map(session, boxes, directory / "roots.png", None, full=True)
-    write_json(directory / "roots.json", {"url": url, "width": width, "roots": found})
-    return run_id, found, shot
+        tiles = tile(session, shot, height, width, "roots")
+    write_json(directory / "roots.json", {"url": url, "width": width, "roots": found,
+                                          "tiles": [str(t) for t in tiles]})
+    return run_id, found, tiles

@@ -14,3 +14,39 @@ def real_ab(monkeypatch):
     monkeypatch.setenv("AGENT_BROWSER_SOCKET_DIR", short)
     yield
     shutil.rmtree(short, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def no_font_network(monkeypatch):
+    """Font fetches never reach Google from tests; a test that needs them passes its own opener."""
+    def refuse(url, *_args):
+        raise AssertionError(f"network in tests: {url}")
+
+    monkeypatch.setattr("sekure.ui.fonts._open", refuse)
+
+
+class FakeFontServer:
+    """Answers the Google Fonts CSS API and font URLs with canned bytes; records every URL."""
+
+    def __init__(self, css_text: str | None = None):
+        self.urls: list[str] = []
+        self.css = css_text if css_text is not None else GOOGLE_CSS
+
+    def __call__(self, url: str, timeout: float, limit: int) -> bytes:
+        self.urls.append(url)
+        if url.startswith("https://fonts.googleapis.com/"):
+            return self.css.encode()
+        return b"wOF2" + b"\0" * 32
+
+
+GOOGLE_CSS = """/* cyrillic */
+@font-face { font-family: 'Inter'; font-weight: 400; src: url(https://fonts.gstatic.com/s/inter/cyr400.woff2) format('woff2');
+  unicode-range: U+0460-052F; }
+/* latin */
+@font-face { font-family: 'Inter'; font-weight: 400; src: url(https://fonts.gstatic.com/s/inter/lat400.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131; }
+@font-face { font-family: 'Inter'; font-weight: 700; src: url(https://fonts.gstatic.com/s/inter/lat700.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131; }
+@font-face { font-family: 'Inter'; font-weight: 500; src: url(https://evil.example/x.woff2) format('woff2');
+  unicode-range: U+0000-00FF; }
+"""

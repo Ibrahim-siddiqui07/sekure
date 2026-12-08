@@ -33,16 +33,37 @@ Font names are the only words that cross. If a font is not installed, keep the s
 - Breakpoints: the reference is measured at 1440, 768 and 390, so make the layout change where the reference's does.
 - `manifest.json`, next to the master:
   ```json
-  {"regions": [{"ref": "e12", "id": "card-1"}, {"ref": "e7", "id": "title"}]}
+  {"regions": [{"ref": "e12", "id": "card-1"}, {"ref": "e7", "id": "title"},
+               {"ref": "e14", "id": "card-1-art", "decorative": true}]}
   ```
-  Pair 5 to 15 regions: the heading, the grid or row containers, each card or column, and the main buttons. Containers carry the column count, so include them.
+  - Pair 5 to 15 regions: the heading, the grid or row containers, each card or column, and the main buttons. Containers carry the column count, so include them.
+  - You may also pair individual widgets (a slot picker, an avatar row).
+  - Mark a region `"decorative": true` only when it is pure illustration, such as a photo, artwork or a product mock. Its box is still checked, but its insides are left out of the density, type and spacing checks. The card around it is still density-checked, including the illustration's contents.
+
+### Widgets (clean-room)
+Density is measured, so a box with a few chips fails. Rebuild each widget as the same **kind** of component, with your own neutral content:
+
+| Reference shows | Build | Never |
+|---|---|---|
+| slot or time picker | a row of slot buttons (`<button>`), one selected | its real times or dates |
+| avatar row or list of people | initials in circles, or generated SVG shapes, plus placeholder names ("Person A") | photos or their names |
+| code block | a `<pre><code>` with your own neutral snippet (`const value = load();`) | their code or package names |
+| calendar | a 7-column grid of day cells with one selected | their month or dates |
+| form or dropdown | a labelled `<input>` or `<select>` with placeholder options | their questions or options |
+| notification or step list | stacked rows with an svg icon, a label and a status pill | their wording |
+| photo or video | a gradient or simple shapes, with an svg control bar if they have one | the image |
+
+- Match the widget's size, its count of rows and items, and its hierarchy, so its density and boxes line up.
+- Draw icons as small inline svgs (a circle, a check, a chevron). Never trace the reference's icons.
+- Mark pure illustration `decorative` only when nothing in it is a widget.
 
 ## 5. Check (one round)
 `sekure ui check <master dir>/master.html --run <run>` exits 0 when everything passes, 1 when a gate or the match fails, and 2 on a usage or tool error. Each call is a new round.
 - **Gates:** parse, tokens (literals with file:line), a11y (main landmark, alt, labels), focus, motion, overflow (sideways scroll at any width), contrast (4.5:1, or 3:1 for large text).
 - **Match**, per width:
-  - each pair's position and size as a % of the section (limits 2% and 5%);
-  - the section height (5%);
+  - each pair's position and size: fails when over 2% / 5% of the section **or** over 16 px;
+  - the section height (5% or 16 px);
+  - content density for each non-decorative pair: the master needs at least 40% of the reference's descendant elements (when the reference has 5 or more), plus every kind of content the reference has (text, graphic for svg or img, control, rows of repeated items);
   - the type scale (each size needs a partner within 10%);
   - spacing rhythm (recurring paddings and gaps, within 15% or 2 px);
   - column counts, which must be equal.
@@ -50,6 +71,7 @@ Font names are the only words that cross. If a font is not installed, keep the s
 
 ## 6. Judge
 - View `compare-1440.png` first. It shows the reference on the left and the master on the right, about 1000 px wide. View 768 and 390 only when the round changed the responsive layout or the numbers fail there.
+- For each region, ask: does its content resemble the reference's kind of widget? For example, a slot picker should look like a slot picker, not a box with chips.
 - List taste issues the numbers miss: alignment, visual weight, hierarchy, density, spacing that is measured right but looks wrong, broken wrapping, orphans, and icon or placeholder sizes.
 - Write the judge notes apart from the score. They never change pass/fail.
 

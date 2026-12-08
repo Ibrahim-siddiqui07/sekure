@@ -89,3 +89,48 @@ Deviations from the plan, recorded as they happened:
   - Section-wide type and spacing scales are dominated by illustration internals. Score them only inside the paired regions, or let the manifest exclude decorative regions.
   - `COLOR_MERGE = 20` merged the panel colour (#181818) into the card colour (#1c1c1c), which is wrong for dark UIs. Use a perceptual ΔE, or a smaller merge distance for dark colours.
   - Column counts need `cl = 0` on one side treated as "not a container", not as a mismatch.
+
+## UI-1.5 as built
+Fidelity work (plan: `docs/plans/2026-12-08-ui-1-5-fidelity.md`). Decisions and deviations:
+- **Absolute cap.** `POSITION_LIMIT_PCT = 2`, `SIZE_LIMIT_PCT = 5` and `ABS_LIMIT_PX = 16`. A position or size delta fails when it is over its % limit or over 16 px; the section height uses the same rule. Px deltas are measured relative to each side's own section box. The score uses the stricter of the two ratios. Regression: one extra heading line (36 px) in a 2600 px section fails, while 16 px passes.
+- **Colour merge** uses CIE76 ΔE (sRGB → Lab, D65) at `COLOR_MERGE_DELTA_E = 1.5`. #181818 and #1c1c1c are ΔE 2.0 apart, so they stay separate. Colours that differ only by antialiasing (ΔE < 1) still merge.
+- **Columns** are compared only when both sides are containers (`cl > 0`).
+- **Roots map** is cut into 1440×2000 tiles (`roots-<n>.png`, at most 12) by rendering the full labelled screenshot in a local page, with 22 px labels. The CLI prints the tile each candidate is on.
+- **Content density gate (measured).** Each non-decorative pair compares the visible descendants of both sides. The captured element kind `k` (schema v2) is 1 for controls (input, select, textarea, button and control roles), 2 for lists (ul, ol, dl, table and list roles), 3 for svg and 4 for media. Content kinds are text, graphic (svg or img), control, and rows (a list, or at least 3 same-height children on one line or column). A pair fails when the master has fewer than `DENSITY_MIN_RATIO = 0.4` × the reference's descendants (checked only when the reference has at least `DENSITY_MIN_ELEMENTS = 5`), or when it lacks a kind the reference has. Regression fixture `tests/ui/fixtures/wireframe_card.json` (numbers only): the UI-1 round-5 card fails with 10 elements against 35 and is missing graphics, and fails nothing else. Re-run live against the recaptured reference (UI-1 run, round 6), the whole wireframe fails at all three widths.
+- **Decorative regions.** A manifest region may set `"decorative": true`. Its box is still checked, but its insides are left out of the density, type and spacing checks. An enclosing card still counts the illustration's contents, so marking panels decorative cannot hide a box-only card. The judge rubric now asks whether each region's content resembles the reference's kind of widget; the answer is a note and never changes the gate.
+- `check` now also stores `master-capture.json` in each round.
+- **Font** (`sekure/ui/fonts.py`, capture schema v3):
+  - **Choosing.** Each captured stack gets a free family:
+    1. the family itself when it is in `FREE_FONTS`, a table of 55 OFL or Apache Google Fonts families (names compared without case or punctuation, so `calSans` is Cal Sans);
+    2. otherwise a look-alike from `LOOKALIKES` (for example Helvetica Neue → Inter, Proxima Nova → Montserrat, SF Mono → JetBrains Mono);
+    3. otherwise the nearest family in the same generic category by canvas metrics. The capture measures every font stack with `measureText` on Sekure's own string `METRIC_SAMPLE` (width, x-height and cap height per em: numbers only). The table holds the same three numbers for each free family, measured in Chrome on 2026-12-08.
+  - **Delivery.** `sekure ui tokens` fetches the chosen family once, from the Google Fonts CSS API (a generic Chrome UA, needed to get woff2), into `<run>/fonts/`. Only Basic-Latin faces at weights 400–700 are fetched; only `https://fonts.gstatic.com/` URLs are accepted, and the files are checked by their magic bytes.
+  - `tokens.css` names each family, its licence and the reason it was chosen, and loads the font with `@font-face` pointing at the run's absolute `file://` path. The local-stylesheet gate is unchanged, and no font binary is written to the master folder or the repo.
+  - The reference's own font files are never requested. `--no-font` skips the fetch, and a failed fetch is a note: the generic fallback is used.
+  - **Caveat:** the absolute `file://` path ties the master to this machine's run directory. UI-2 (port) must replace it with the repo's own font loading.
+- **Widget guidance.** The skill and `references/loop.md` now say: rebuild the kind of component, never its content. No names, times, labels, code or copy, not even paraphrased. Avatars are initials or SVG, and photos become gradients or shapes. `loop.md` has a reference-to-build table for common widgets.
+
+### UI-1.5 proof runs (2026-12-08 UTC)
+Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed.
+
+**cal.com feature grid** (same selector as UI-1):
+- **Before:** the UI-1 round-5 wireframe, checked against the recaptured reference, fails at all three widths, only on density. For example, card-1 has 10 elements against 35 and is missing graphics; the grid has 66 against 210.
+- **After** (new run `20261208-032129-9f335f`):
+  - Round 1 scored 95 and failed. card-2 was missing rows, card-3 and card-5 were missing graphics, and two cards were 19 px short at 1440 because the description wrapped differently in Cal Sans.
+  - Round 2 scored 97 and passed. The avatars became generated SVG silhouettes, the calendar nav became SVG chevrons, the routing flow became an ordered list, and the copy was lengthened.
+  - Round 3 scored 97 and passed. A review found that the round-2 calendar copied the reference's date layout (month offset, open days and selected day), and that the status pill sat where the reference shows its label, so both were replaced with an invented pattern and a neutral label.
+  - Card-2's missing rows kind was met by turning the flow into an `<ol>`. The rows check is easy to satisfy with a list tag; the judge's widget-kind question is the backstop.
+  - The widgets were rebuilt by kind with neutral copy: an event row with a toggle and slot buttons, a question with a select and a person row, an avatar list, step cards with a status pill, a code block with a calendar, and a gradient video tile with SVG controls.
+  - **Judge:** the master reads as a designed section now. The remaining gap is the type: the captured `calSans` maps by name to Cal Sans, the display cut, whose canvas width is 16.39 em against the reference's 15.71 em, so body copy looks heavier and wider. A name match should also be checked against the captured metrics (follow-up).
+  - Capture to the round-2 pass took 2.5 min.
+
+**Mintlify pricing cards** (found through Saaspo's pricing gallery; `sekure ui roots` r2, 1086×633 at 1440, 215 elements):
+- **Rounds:**
+  - Round 1 scored 93 and failed: the tokens gate flagged two `color-mix()` literals, and the narrow-width root was 49 px wider.
+  - Round 2 scored 99 and passed.
+  - Round 3 scored 96 and failed. Replacing a label that paraphrased the reference removed a wrap, and the section came out 27 px (4.0%) short at 768. The 16 px cap caught it; UI-1's 5% limit would have passed it.
+  - Round 4 scored 99 and passed.
+- Density passed from round 1, because the cards were built as real pricing cards: a plan icon, a billing toggle, a price, a feature list with check icons, and a CTA.
+- **Judge:** a close match. The plan names look slightly heavier in the master.
+- Roots to pass took 2.5 min.
+- **Images viewed:** 4 for cal.com (the reference 1440, compare r1 1440, compare r2 390, compare r3 1440) and 3 for pricing (the roots tile, compare r2 1440, compare r4 768).

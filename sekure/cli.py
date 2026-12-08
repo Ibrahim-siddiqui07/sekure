@@ -231,10 +231,14 @@ def cmd_ui_roots(args: argparse.Namespace) -> int:
     from .ui import browser as uib, capture as uic
 
     uib.require_tool()
-    run_id, found, shot = uic.roots(args.url)
-    print(f"run {run_id}: {len(found)} candidate sections; labelled map: {shot}")
+    run_id, found, tiles = uic.roots(args.url)
+    print(f"run {run_id}: {len(found)} candidate sections")
+    print("labelled tiles (view the one each section is on):")
+    for number, path in enumerate(tiles, 1):
+        print(f"  tile {number}: {path}")
     for item in found:
-        print(f"  {item['label']}: y={item['y']:.0f} {item['w']:.0f}x{item['h']:.0f}  {item['selector']}")
+        print(f"  {item['label']} (tile {item['tile']}): y={item['y']:.0f} {item['w']:.0f}x{item['h']:.0f}  "
+              f"{item['selector']}")
     print(f"next: sekure ui capture {args.url} --selector '<selector>' --run {run_id}")
     return 0
 
@@ -262,8 +266,10 @@ def cmd_ui_capture(args: argparse.Namespace) -> int:
 def cmd_ui_tokens(args: argparse.Namespace) -> int:
     from .ui import tokens as uit
 
-    path = uit.write_tokens(args.run, Path(args.out) if args.out else None)
+    path, notes = uit.write_tokens(args.run, Path(args.out) if args.out else None, fetch=not args.no_font)
     print(f"wrote {path}")
+    for note in notes:
+        print(f"font: {note}")
     print(path.read_text(encoding="utf-8"), end="")
     return 0
 
@@ -292,6 +298,8 @@ def _add_ui(sub: argparse._SubParsersAction) -> None:
     tokens_p = actions.add_parser("tokens", help="derive tokens.css from a capture")
     tokens_p.add_argument("run")
     tokens_p.add_argument("--out", help="also write tokens.css into this folder")
+    tokens_p.add_argument("--no-font", action="store_true",
+                          help="do not fetch the chosen free font (from Google Fonts) into the run")
     tokens_p.set_defaults(fn=cmd_ui_tokens)
     check_p = actions.add_parser("check", help="one round: capture the master, run gates and the structural match")
     check_p.add_argument("master", help="the master's HTML file")

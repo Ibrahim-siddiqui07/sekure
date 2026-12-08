@@ -28,7 +28,7 @@ def test_sanitize_keeps_numbers_and_marks_stable():
 
 @pytest.mark.parametrize("field,value", [
     ("fs", "16px"), ("fs", True), ("fs", float("nan")), ("x", 1e9), ("c", [1, 2, 3]), ("c", [1, 2, 300, 1]),
-    ("c", [1, 2, 3, 2]), ("pd", "0"), ("i", 1.5), ("p", 99),
+    ("c", [1, 2, 3, 2]), ("pd", "0"), ("i", 1.5), ("p", 99), ("k", 5), ("k", -1),
 ])
 def test_sanitize_rejects_non_schema_values(field, value):
     raw = section()
@@ -53,6 +53,9 @@ def test_sanitize_rejects_extra_keys_anywhere():
         lambda r: r["vp"].update(title="x"),
         lambda r: r["root"].update(html="<b>"),
         lambda r: r.update(refs={"a": 1}),
+        lambda r: r.update(fm=[]),
+        lambda r: r.update(fm=[[1, 2]]),
+        lambda r: r.update(fm=[[1, 2, "x"]]),
     ):
         raw = section()
         mutate(raw)
@@ -61,7 +64,7 @@ def test_sanitize_rejects_extra_keys_anywhere():
 
 
 def test_sanitize_rejects_bad_containers():
-    for raw in ("text", [], {"missing": 1}, reply([]), {**section(), "v": 2}):
+    for raw in ("text", [], {"missing": 1}, reply([]), {**section(), "v": 99}):
         with pytest.raises(cap.CaptureError):
             cap.sanitize(raw)
     raw = section()
@@ -189,19 +192,34 @@ def test_capture_flake_values_are_numbers_or_none(fake):
     assert cap.load_capture(run)["widths"]["1440"]["flake"] == [1.5, 1.5]
 
 
-def test_roots_returns_structural_selectors(fake):
-    fake.set_roots({"v": 1, "roots": [{"path": [2, 1], "x": 0, "y": 0, "w": 1440, "h": 600},
-                                      {"path": [3], "x": 0, "y": 600, "w": 1440, "h": 900}]})
-    run, found, shot = cap.roots("https://example.invalid/")
+def test_roots_returns_structural_selectors_and_readable_tiles(fake):
+    fake.set_roots({"v": 1, "ph": 5000, "roots": [{"path": [2, 1], "x": 0, "y": 0, "w": 1440, "h": 600},
+                                                  {"path": [3], "x": 0, "y": 2100, "w": 1440, "h": 900}]})
+    run, found, tiles = cap.roots("https://example.invalid/")
     assert [r["selector"] for r in found] == ["body > :nth-child(2) > :nth-child(1)", "body > :nth-child(3)"]
     assert [r["label"] for r in found] == ["r1", "r2"]
-    assert shot.is_file() and (cap.run_dir(run) / "roots.json").is_file()
-    assert ["screenshot", "--full", "--", str(shot)] in fake.calls()
+    assert [r["tile"] for r in found] == [1, 2]
+    directory = cap.run_dir(run)
+    assert tiles == [directory / f"roots-{k}.png" for k in (1, 2, 3)] and all(t.is_file() for t in tiles)
+    assert ["screenshot", "--full", "--", str(directory / "roots.png")] in fake.calls()
+    pages = sorted(directory.glob("roots-*.html"))
+    assert len(pages) == 3 and "margin-top:-2000px" in pages[1].read_text()
+    assert ["set", "viewport", "1440", str(cap.TILE_HEIGHT)] in fake.calls()
+    label_js = [base64.b64decode(c[2]).decode() for c in fake.calls() if c[0] == "eval" and "__sekure_ui_map" in
+                base64.b64decode(c[2]).decode()]
+    assert any(f", {cap.ROOT_LABEL_PX}]" in js for js in label_js), "roots use large labels"
+
+
+def test_tiles_are_capped():
+    assert cap.tile_offsets(0) == [0]
+    assert cap.tile_offsets(cap.TILE_HEIGHT * 2) == [0, cap.TILE_HEIGHT]
+    assert len(cap.tile_offsets(10 ** 6)) == cap.MAX_TILES
 
 
 @pytest.mark.parametrize("raw", [
-    {"v": 1}, {"v": 1, "roots": [{"path": ["a"], "x": 0, "y": 0, "w": 1, "h": 1}]},
-    {"v": 1, "roots": [{"path": [1], "x": 0, "y": 0, "w": 1, "h": 1, "name": "x"}]},
+    {"v": 1}, {"v": 1, "ph": 1, "roots": [{"path": ["a"], "x": 0, "y": 0, "w": 1, "h": 1}]},
+    {"v": 1, "ph": 1, "roots": [{"path": [1], "x": 0, "y": 0, "w": 1, "h": 1, "name": "x"}]},
+    {"v": 1, "roots": []}, {"v": 1, "ph": "tall", "roots": []},
 ])
 def test_roots_reject_bad_replies(raw):
     with pytest.raises(cap.CaptureError):
@@ -232,8 +250,10 @@ def test_real_capture_returns_numbers_only(tmp_path, real_ab):
     assert els[1]["r"] == 8 and els[1]["t"] == 1 and els[0]["t"] == 0
     assert els[2]["op"] == 1, "finite animations end in their final state"
     assert els[1]["bg"][3] == 1 and els[1]["bg"][2] > els[1]["bg"][0], "oklch is resolved to sRGB numbers"
-    assert els[4]["rp"] == 1
+    assert els[4]["rp"] == 1 and els[4]["k"] == 4
     assert data["fonts"][0] == ["Georgia", "serif"]
+    width, x_height, cap_height = data["fm"][0]
+    assert 10 < width < 25 and 0.3 < x_height < cap_height < 1, data["fm"]
     assert data["flake"] == [0.0, 0.0] and all(el["u"] == 0 for el in els)
     assert "refs" not in data
 
