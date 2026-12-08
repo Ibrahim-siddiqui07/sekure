@@ -147,3 +147,27 @@ def test_real_agent_browser_roundtrip(tmp_path, real_ab):
         diff = s.diff(shot, tmp_path / "d.png", selector="#s")
     assert shot.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
     assert diff["mismatchPercentage"] == 0.0
+
+
+def _png(width: int, height: int) -> bytes:
+    import struct
+    import zlib
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = b"".join(b"\x00" + b"\xc0\x60\x20" * width for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def test_real_settle_waits_for_lazy_media_in_the_section(tmp_path, real_ab):
+    """Photos below the fold load only once the section scrolls in; the capture must not shoot the grey placeholder."""
+    (tmp_path / "a.png").write_bytes(_png(64, 64))
+    page = tmp_path / "p.html"
+    page.write_text("<!doctype html><body style='margin:0'><div style='height:9000px'></div><section id='s'>"
+                    + "".join(f"<img loading='lazy' src='a.png?{k}' width='64' height='64' alt=''>" for k in range(6))
+                    + "</section></body>")
+    with uib.Session() as s:
+        s.open(page.as_uri())
+        s.viewport(400, 300)
+        s.settle("#s")
+        assert s.eval("[...document.querySelectorAll('#s img')].every(i => i.complete && i.naturalWidth === 64)") is True
