@@ -216,12 +216,18 @@ def cmd_skills_disable(args: argparse.Namespace) -> int:
 def _ui(run):
     """UI commands import lazily (hooks never pay for them) and map tool failures to exit 2."""
     def wrapped(args: argparse.Namespace) -> int:
+        import http.client
+
         from .ui.browser import UiError
+        from .ui.similarity import SimilarityError
 
         try:
             return run(args)
-        except UiError as exc:
+        except (UiError, SimilarityError) as exc:
             print(f"sekure: {exc}", file=sys.stderr)
+            return 2
+        except http.client.HTTPException as exc:
+            print(f"sekure: invalid HTTP response ({type(exc).__name__}: {str(exc)[:120]})", file=sys.stderr)
             return 2
     return wrapped
 

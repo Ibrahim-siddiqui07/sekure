@@ -353,3 +353,126 @@ def test_real_port_dom_ignores_motion_rules_that_style_nothing_on_the_page(tmp_p
     with uib.Session() as session:
         session.open(page.as_uri())
         assert portcheck.port_dom(session)["animated"] == 0
+
+
+FAKE_GROUP = r'''#!{python}
+import os, socket, subprocess, sys, time
+mode = os.environ["FAKE_MODE"]
+# a long-lived child in the same process group, like a Next.js worker
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+open(os.environ["FAKE_PIDS"], "a").write(f"{os.getpid()} {child.pid}\n")
+if sys.argv[1] == "build":
+    if mode == "slow-build":
+        time.sleep(60)
+    sys.exit(0)
+if mode == "die":
+    sys.exit(3)
+p = int(sys.argv[sys.argv.index("-p") + 1])
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", p)); s.listen(5)
+reply = b"garbage\r\n\r\n" if mode == "garbage" else b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok"
+while True:
+    c, _ = s.accept(); c.recv(4096); c.sendall(reply); c.close()
+'''
+
+
+def group_project(tmp_path, monkeypatch, mode):
+    root = project(tmp_path, **NEXT_V4)
+    tool = root / "node_modules" / ".bin" / "next"
+    tool.parent.mkdir(parents=True)
+    tool.write_text(FAKE_GROUP.replace("{python}", sys.executable))
+    tool.chmod(0o755)
+    monkeypatch.setenv("FAKE_MODE", mode)
+    monkeypatch.setenv("FAKE_PIDS", str(tmp_path / "pids"))
+    return root
+
+
+def all_pids(tmp_path):
+    return [int(p) for line in (tmp_path / "pids").read_text().split("\n") if line for p in line.split()]
+
+
+def gone(pids, wait=5.0):
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        alive = []
+        for pid in pids:
+            try:
+                os.kill(pid, 0)
+                alive.append(pid)
+            except ProcessLookupError:
+                pass
+        if not alive:
+            return True
+        time.sleep(0.1)
+    for pid in alive:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, 9)
+    return False
+
+
+def test_server_answering_garbage_is_a_port_error_and_its_whole_group_stops(tmp_path, monkeypatch):
+    root = group_project(tmp_path, monkeypatch, "garbage")
+    with pytest.raises(port.PortError, match="not a valid HTTP response"):
+        with port.Server(port.detect(root), root, tmp_path / "log.txt"):
+            pass
+    assert gone(all_pids(tmp_path))
+
+
+def test_server_that_dies_early_still_has_its_children_stopped(tmp_path, monkeypatch):
+    root = group_project(tmp_path, monkeypatch, "die")
+    with pytest.raises(port.PortError, match="exited early"):
+        with port.Server(port.detect(root), root, tmp_path / "log.txt"):
+            pass
+    assert gone(all_pids(tmp_path))
+
+
+def test_build_timeout_stops_the_whole_build_group(tmp_path, monkeypatch):
+    root = group_project(tmp_path, monkeypatch, "slow-build")
+    monkeypatch.setattr(port, "BUILD_TIMEOUT", 1.0)
+    with pytest.raises(port.PortError, match="build took longer"):
+        with port.Server(port.detect(root), root, tmp_path / "log.txt"):
+            pass
+    assert gone(all_pids(tmp_path))
+
+
+def test_sigterm_to_the_holder_stops_the_server_group(tmp_path, monkeypatch):
+    import signal
+    import subprocess
+
+    root = group_project(tmp_path, monkeypatch, "serve")
+    code = (f"import sys, time; sys.path.insert(0, {str(Path(port.__file__).parents[2])!r})\n"
+            "from pathlib import Path\nfrom sekure.ui import port\n"
+            f"root = Path({str(root)!r})\n"
+            f"with port.Server(port.detect(root), root, Path({str(tmp_path / 'log.txt')!r})) as url:\n"
+            "    print('ready', flush=True); time.sleep(60)\n")
+    holder = subprocess.Popen([sys.executable, "-I", "-c", code], stdout=subprocess.PIPE, text=True)
+    assert holder.stdout.readline().strip() == "ready"
+    holder.send_signal(signal.SIGTERM)
+    assert holder.wait(timeout=20) != 0
+    assert gone(all_pids(tmp_path))
+
+
+def test_exit_cleanup_kills_the_group_even_after_the_leader_exited(tmp_path, monkeypatch):
+    root = group_project(tmp_path, monkeypatch, "serve")
+    server = port.Server(port.detect(root), root, tmp_path / "log.txt")
+    server.__enter__()
+    leader, child = all_pids(tmp_path)[-2:]
+    os.kill(leader, 9)
+    server.proc.wait()
+    server.__exit__(None, None, None)
+    assert gone([child])
+
+
+@pytest.mark.parametrize("error", ["http", "similarity"])
+def test_cli_maps_http_and_similarity_errors_to_exit_2_without_a_traceback(tmp_path, monkeypatch, capsys, error):
+    import http.client
+
+    from sekure.ui import browser as uib, similarity
+
+    def boom(*a, **k):
+        raise http.client.BadStatusLine("garbage") if error == "http" else similarity.SimilarityError("bad png")
+
+    monkeypatch.setattr(uib, "require_tool", lambda: None)
+    monkeypatch.setattr(portcheck, "check", boom)
+    assert cli.main(["ui", "port-check", str(tmp_path), "--run", "x", "--master", "m.html"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("sekure: ") and "Traceback" not in err and len(err.strip().splitlines()) == 1

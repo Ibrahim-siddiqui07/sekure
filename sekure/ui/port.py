@@ -220,7 +220,7 @@ def emit(stack: Stack, run_id: str, project: Path) -> list[Path]:
 
 BUILD_TIMEOUT = 600.0
 READY_TIMEOUT = 120.0
-STOP_TIMEOUT = 10.0
+STOP_TIMEOUT = 3.0     # SIGTERM, then SIGKILL for whatever is left
 LOCAL_URL = re.compile(r"https?://(127\.0\.0\.1|localhost)(:\d{1,5})?(/[A-Za-z0-9/_.\-]*)?")
 ROUTE = re.compile(r"/[A-Za-z0-9/_\-]{0,120}")
 
@@ -245,15 +245,77 @@ def commands(stack: Stack, project: Path, port_number: int) -> tuple[list[str], 
                                   "--strictPort"]
 
 
-class Server:
-    """Build the project, start it on a free local port, and always stop the whole process group."""
+def _group_alive(pgid: int) -> bool:
+    import os
 
-    def __init__(self, stack: Stack, project: Path, log: Path, build: bool = True):
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:   # a reused group id owned by someone else: not ours any more
+        return False
+
+
+def stop_group(proc, grace: float = STOP_TIMEOUT) -> None:
+    """SIGTERM the process's whole group, SIGKILL whatever is left after `grace` seconds. Safe to call twice and
+    after the leader has exited (its children may still run in the group)."""
+    import contextlib
+    import os
+    import signal
+    import time
+
+    if proc is None:
+        return
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGTERM)
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline:
+        proc.poll()   # reap the leader, so a zombie does not keep the group "alive"
+        if not _group_alive(proc.pid):
+            break
+        time.sleep(0.05)
+    else:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+    with contextlib.suppress(Exception):
+        proc.wait(timeout=grace)
+
+
+class Server:
+    """Build the project, start it on a free local port, and always stop the whole process group: on errors in
+    __enter__ (any exception, including KeyboardInterrupt), on SIGTERM to this process, and at interpreter exit."""
+
+    def __init__(self, stack: Stack, project: Path, log: Path, build: bool = True, env: dict | None = None):
         self.stack, self.project, self.log, self.build = stack, project.resolve(), log, build
+        self.env = env
         self.proc = None
+        self.builder = None
         self.url = ""
+        self._old_sigterm = None
 
     def __enter__(self) -> str:
+        try:
+            self._watch_signals()
+            return self._start()
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
+
+    def _watch_signals(self) -> None:
+        import atexit
+        import signal
+        import threading
+
+        atexit.register(self._cleanup)
+        if threading.current_thread() is threading.main_thread():
+            def terminated(signum, frame):
+                raise SystemExit(128 + signum)   # unwinds through __exit__, which stops the group
+
+            self._old_sigterm = signal.signal(signal.SIGTERM, terminated)
+
+    def _start(self) -> str:
+        import http.client
         import os
         import subprocess
         import time
@@ -262,49 +324,52 @@ class Server:
 
         number = free_port()
         build, serve = commands(self.stack, self.project, number)
-        env = {**os.environ, "NEXT_TELEMETRY_DISABLED": "1", "BROWSER": "none"}
+        env = {**(os.environ if self.env is None else self.env), "NEXT_TELEMETRY_DISABLED": "1", "BROWSER": "none"}
         self.log.parent.mkdir(parents=True, exist_ok=True)
-        with self.log.open("w", encoding="utf-8") as out:
-            if self.build:
+        if self.build:
+            with self.log.open("w", encoding="utf-8") as out:
+                self.builder = subprocess.Popen(build, cwd=self.project, env=env, stdout=out,
+                                                stderr=subprocess.STDOUT, start_new_session=True)
                 try:
-                    done = subprocess.run(build, cwd=self.project, env=env, stdout=out, stderr=subprocess.STDOUT,
-                                          timeout=BUILD_TIMEOUT, check=False)
+                    code = self.builder.wait(timeout=BUILD_TIMEOUT)
                 except subprocess.TimeoutExpired as exc:
                     raise PortError(f"build took longer than {BUILD_TIMEOUT:.0f}s; see {self.log}") from exc
-                if done.returncode != 0:
-                    raise PortError(f"build failed (exit {done.returncode}); see {self.log}")
-        out = self.log.open("a", encoding="utf-8")
-        self.proc = subprocess.Popen(serve, cwd=self.project, env=env, stdout=out, stderr=subprocess.STDOUT,
-                                     start_new_session=True)
-        out.close()
+                finally:
+                    stop_group(self.builder, grace=3.0)   # build workers may outlive the build command
+                    self.builder = None
+            if code != 0:
+                raise PortError(f"build failed (exit {code}); see {self.log}")
+        with self.log.open("a", encoding="utf-8") as out:
+            self.proc = subprocess.Popen(serve, cwd=self.project, env=env, stdout=out, stderr=subprocess.STDOUT,
+                                         start_new_session=True)
         self.url = f"http://127.0.0.1:{number}"
         deadline = time.monotonic() + READY_TIMEOUT
         while time.monotonic() < deadline:
             if self.proc.poll() is not None:
-                self.__exit__(None, None, None)
                 raise PortError(f"server exited early (exit {self.proc.returncode}); see {self.log}")
             try:
                 urllib.request.urlopen(self.url + "/", timeout=2).close()  # noqa: S310 - our own local server
                 return self.url
             except urllib.error.HTTPError:
                 return self.url   # it answers; the page itself may 404
+            except http.client.HTTPException as exc:
+                raise PortError(f"the server's answer is not a valid HTTP response ({type(exc).__name__}); "
+                                f"see {self.log}") from exc
             except (urllib.error.URLError, OSError):
                 time.sleep(0.25)
-        self.__exit__(None, None, None)
         raise PortError(f"server did not answer within {READY_TIMEOUT:.0f}s; see {self.log}")
 
-    def __exit__(self, *exc) -> None:
-        import os
-        import signal
-        import subprocess
+    def _cleanup(self) -> None:
+        stop_group(self.builder, grace=3.0)
+        self.builder = None
+        stop_group(self.proc, grace=3.0)
 
-        if self.proc is None or self.proc.poll() is not None:
-            return
-        try:
-            os.killpg(self.proc.pid, signal.SIGTERM)
-            self.proc.wait(timeout=STOP_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            os.killpg(self.proc.pid, signal.SIGKILL)
-            self.proc.wait(timeout=STOP_TIMEOUT)
-        except ProcessLookupError:
-            pass
+    def __exit__(self, *exc) -> None:
+        import atexit
+        import signal
+
+        self._cleanup()
+        atexit.unregister(self._cleanup)
+        if self._old_sigterm is not None:
+            signal.signal(signal.SIGTERM, self._old_sigterm)
+            self._old_sigterm = None

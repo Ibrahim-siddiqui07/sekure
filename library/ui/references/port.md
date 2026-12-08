@@ -25,7 +25,8 @@ Do this only after `sekure ui check` passes, or after the user accepts what is s
 
 ## 4. Check
 `sekure ui port-check <project> --run <run> --master <master dir>/master.html [--route /sekure-preview]`
-- It builds the project and serves it on 127.0.0.1 with the project's own CLI (`next build` + `next start`, or `vite build` + `vite preview`). The server is stopped when the check ends.
+- It builds the project and serves it on 127.0.0.1 with the project's own CLI (`next build` + `next start`, or `vite build` + `vite preview`). The server's whole process group is stopped when the check ends, on errors, and on SIGTERM.
+- A production build can take minutes (the build limit is 600 s). Run port-check in the background or with a long command timeout, so a harness timeout does not cut the round short.
 - It renders the master and the port at each width, then checks:
   - **pixels**: at most 1% of the root's pixels may differ from the master, at each width. A size mismatch is a finding.
   - **regions**: the % of red diff pixels inside each `data-ref` box shows where the difference is.
