@@ -391,7 +391,7 @@ The user compared the UI-2 proofs by eye and found what the checks missed: toggl
 - **Boxes.** Reference boxes that are painted, bordered or ringed, controls, svgs, media or with a background image pair by box (within 25%) with any non-text master box. Background and border colour must be within ΔE 3. A large unpaired painted box is a finding; small boxes, outlines, controls and 2 px rules stay with the inventory.
 - **Font smoothing** is captured (schema 6, element key `sm`) and compared once per region. The user's "brighter and bolder" body copy was subpixel text against the reference's grayscale antialiasing, which draws light-on-dark text about a quarter thinner.
 - **Deviation from the brief.** The brief said "/unit" was 600 against "/mo" at 400. The captures say both are 18/500; the visible difference was colour and smoothing, which the new checks catch.
-- **Rendered size** (schema 7, key `sc`, found by the cal.com judge). The calendar is drawn at 0.46 scale; its computed sizes said 14 px while the screen showed 6.4 px, so round 5 passed with text twice as large. The capture now records the render scale (laid-out over rendered width; transforms and CSS zoom both show up there) and folds it into font size, line height and letter-spacing.
+- **Rendered size** (schema 7, key `sc`, found by the cal.com judge). The calendar is drawn at 0.46 scale; its computed sizes said 14 px while the screen showed 6.4 px, so round 5 passed with text twice as large. The capture now records the render scale (laid-out over rendered width; transforms and CSS zoom both show up there) and folds it into font size, line height and letter-spacing. `offsetWidth` is whole pixels, so a new ratio is taken only when the rendered width is more than 1 px from the parent's scale; otherwise narrow unscaled text read as 1.02-1.04 (36 px digits as 36.72).
 - **Hidden layers.** Elements under an opacity-0 ancestor are skipped by the pairing and the inventory (cal.com's closed menus and hover overlays).
 - **Media colours.** Each reference photo, video or avatar of at least 16 px (cut to its frame) is read as a palette (colours within ΔE 6 merged). Its top 3 colours with a share of 10% or more each need a colour within ΔE 10 covering 3% of the master's placeholder: the same box within 25% and the nearest centre. Master media colours go in custom properties, which the token gate allows.
 - **Settle waits for media.** A recapture shot grey placeholders, because cal.com loads photos and the video only after scrolling. Settle now makes the section's images eager and waits, for at most 6 s, for them to decode and for videos to have a frame.
@@ -411,6 +411,7 @@ Findings by kind per round.
 | | 2 | 18 | type thickness 12, inventory 6 |
 | | 3 | 12 | type thickness 12 |
 | | 4 (schema 7 recapture) | 12 | type thickness 12 |
+| | 5 (recapture after the rounding fix) | 304 | not comparable: the live page changed from 3 plans (1086x633) to 4 (1278x597) during the session |
 | cal.com `20261208-220911-27d089` | 1 | 668 | unpaired text 231, inventory 85, weight 77, size 75, text colour 55, type thickness 42, background 30, smoothing 27, media 18, unpaired box 12, region style 6, position 5, border colour 3, section height 2 |
 | | 2 | 110 | inventory 41, size 20, text colour 12, weight 10, unpaired box 9, type thickness 6, unpaired text 5, density 3, spacing 3, gate tokens 1 |
 | | 3 | 46 | inventory 15, background 12, text colour 6, unpaired text 4, size 2, weight 3, density 3, ssim 1 |
@@ -418,8 +419,10 @@ Findings by kind per round.
 | | 5 | 0 | pass; the judge saw the calendar text twice too large, which led to the render-scale fix |
 | | 6 (schema 7 recapture) | 17 | text colour 6, weight 6, inventory 3, gate tokens 2 |
 | | 7, 8 | 0 | pass |
+| verify `20261208-225000-ca1c0a` (copy of the run after the rounding fix and a recapture; not a refinement round) | 1 | 0 | pass |
 
-- **Left over, pricing:** 16 px type is 2.1% narrower than the reference (limit 2%). The tokens step picks Inter Display; Inter Text is 7.7% wider. Closing it needs the brand font or the user's acceptance. Letter-spacing can't close it without breaking the 0.01em check.
+- **Pricing stopped at round 4 of 8, not at a pass.** The only findings left were the font gap below, which no honest master change closes. A recapture for round 5 found a different live page (4 plans), so round 4 is the final comparable state; its reference capture is kept as `pricing25_capture_schema6.json` in the proof scratchpad.
+- **Left over, pricing:** 16 px type is 2.1% narrower than the reference (limit 2%). The tokens step picks Inter Display; Inter Text is 7.7% wider. Closing it needs the brand font or the user's acceptance. Letter-spacing can't close it without breaking the 0.01em check. The price suffix matches in every number (18/500, colour, smoothing), but "/ unit" still reads a little heavier than "/mo": the font gap plus the extra space.
 - **Left over, cal.com** (round limit reached; seen by the judge, not gated):
   - The 24 px avatar's warm face covers about 10% in small buckets under 10% each, so the media rule doesn't require it.
   - The third tool icon is dimmer in the reference; svg colours are not compared.
