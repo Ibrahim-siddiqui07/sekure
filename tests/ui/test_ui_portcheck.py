@@ -56,7 +56,9 @@ def test_identical_port_passes_with_diff_and_region_numbers(fake, tmp_path):
         assert result["diff_pct"] == 0.0 and result["passed"]
         assert set(result["regions"]) == {"root", "title", "grid", "card-1", "card-2", "card-3"}
         assert result["diff_image"].endswith(f"port-diff-{width}.png")
-    assert "static gates" in report["not_run"][0]
+    assert "token discipline and HTML parse" in report["not_run"][0]
+    assert [g["name"] for g in report["gates"]] == ["a11y", "focus", "motion", "overflow", "contrast"]
+    assert all(g["passed"] for g in report["gates"])
     calls = fake.calls()
     opened = [c[-1] for c in calls if c[0] == "open"]
     assert "http://127.0.0.1:9/sekure-preview" in opened
@@ -295,3 +297,43 @@ def test_text_count_mismatch_is_reported_once(fake, tmp_path):
     fake.set_captures({str(w): section(width=w) for w in WIDTHS}, master, fewer)
     found = check(tmp_path)["widths"]["1440"]["findings"]
     assert "card-1: 1 text elements in the port vs 3 in the master" in found
+
+
+
+def test_port_dom_quality_gates_fail_when_accessibility_is_dropped(fake, tmp_path):
+    fake.env("FAKE_AB_PORT_A11Y", json.dumps({"main": 0, "img": ["plan-1"], "controls": ["form", "x<y"],
+                                               "focusables": 3, "focusVisible": 0, "animated": 1,
+                                               "reducedMotion": 0}))
+    report = check(tmp_path)
+    assert not report["passed"]
+    found = {g["name"]: [f["message"] for f in g["findings"]] for g in report["gates"]}
+    assert found["a11y"] == ["no <main> landmark", "image without alt text in plan-1",
+                             "form control without a label in form", "form control without a label in (element)"]
+    assert found["focus"] == ["3 focusable elements but no :focus-visible style"]
+    assert found["motion"] == ["animations or transitions without @media (prefers-reduced-motion)"]
+    assert "gates: a11y FAIL (4) | focus FAIL (1) | motion FAIL (1)" in portcheck.render(report)
+
+
+def test_real_port_dom_gates(tmp_path, real_ab):
+    from sekure.ui import browser as uib
+
+    page = tmp_path / "p.html"
+    page.write_text('<!doctype html><html><head><style>a{transition:color .2s}.unused{animation:spin 1s}</style></head><body>'
+                    '<div data-ref="hero"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">'
+                    '<input type="text"><label>Name <input type="text"></label><a href="#x">x</a></div></body></html>')
+    with uib.Session() as session:
+        session.open(page.as_uri())
+        result = portcheck.port_dom(session)
+    assert result == {"main": 0, "img": ["hero"], "controls": ["hero"], "focusables": 3, "focusVisible": 0,
+                      "animated": 1, "reducedMotion": 0}
+
+
+def test_real_port_dom_ignores_motion_rules_that_style_nothing_on_the_page(tmp_path, real_ab):
+    from sekure.ui import browser as uib
+
+    page = tmp_path / "p.html"
+    page.write_text('<!doctype html><html><head><style>.other-page{transition:color .2s}</style></head><body><main>'
+                    '<a href="#x">x</a></main></body></html>')
+    with uib.Session() as session:
+        session.open(page.as_uri())
+        assert portcheck.port_dom(session)["animated"] == 0

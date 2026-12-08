@@ -259,6 +259,27 @@ Both runs used a scratch `SEKURE_HOME`. No screenshots or masters were committed
   - Separately, no free mono font fits the reference's mono stack. The font-unavailable finding names JetBrains Mono: stem −10%, advance −0.3%.
   - `tests/ui/fixtures/calcom_type.json` now also holds the round 2 card text, which passes stem and advance.
 
+- **Text roles in `ui check`** (lead's item 5; `precision.text_roles`).
+  - Inside each paired region, text is assigned to its innermost region and grouped by font size, within the type scale's 10%.
+  - When a size has the same number of elements on both sides, they are paired in DOM order, and weight and letter-spacing are compared one to one: `card-1 (e3): 16px text 2 of 3: font-weight 600 vs reference 500`.
+  - When the counts differ, because the copy has a different number of lines, the weights and letter-spacings used at that size are compared as sets: `16px text: font-weight 600 in the master; the reference uses 400, 500 at this size`.
+  - Why not plain rank pairing: pairing across sizes by rank shifted every pair after one missing line. It produced 8 false findings per width on the good pricing master (e.g. 36 px against 18 px).
+  - With size groups, the good pricing master shows 2 findings per width: its 12 px toggle text lacks the reference's +0.02em letter-spacing, which is real. The cal.com round 3 master shows 6–8 findings, all real weight mismatches in its CSS.
+  - Font size is not compared per element; the type scale gates it.
+- **SSIM blind spot as a strict xfail.** `test_real_ssim_divider_missing_and_icon_moved_scores_under_the_limit` scores 0.868. It stays an expected failure until the lead decides, and fails loudly if that ever changes.
+- **Port DOM gates** (item 6; `portcheck.port_dom`).
+  - On the rendered port, one `eval` returns counts and `data-ref` ids or tag names only:
+    - `<main>` landmarks;
+    - images without `alt`;
+    - unlabelled form controls;
+    - focusable elements;
+    - whether a `:focus-visible` rule exists;
+    - whether a rule that styles an element on this page animates or transitions;
+    - whether a `prefers-reduced-motion` rule exists.
+  - These become the a11y, focus and motion gates, next to overflow and contrast.
+  - Motion counts only rules that match an element on the page. The first real run flagged create-next-app's home page `transition-colors`, which sits in the shared stylesheet but is not used by the preview route.
+  - The pricing port passes all five gates (round 7, 0.00% diff).
+
 ### Part B: port
 - **`sekure ui port <project> --run <run>`** (`port.py`).
   - **Detection.** It reads `package.json` (size-capped at 1 MB, parsed as data, never executed), the framework config, the Tailwind v3 config and the CSS entry. It recognises Next.js or Vite, with Tailwind v4, Tailwind v3 or plain CSS. Anything else exits 2.

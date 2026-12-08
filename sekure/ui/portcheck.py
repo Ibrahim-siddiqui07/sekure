@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import time
 from pathlib import Path
@@ -30,8 +31,10 @@ MAX_TEXT_FINDINGS = 4       # ...and at most this many text findings per region,
 ROUND_LIMIT = 5
 MAX_FINDINGS_SHOWN = 10
 HOT_REGIONS = 5
-NOT_RUN = ["static gates (landmarks, alt text, labels, token discipline, :focus-visible, reduced motion, parse) "
-           "read the master's HTML and CSS files; they were run on the master, not on the port's components"]
+NOT_RUN = ["token discipline and HTML parse read the master's HTML and CSS files; they ran on the master. The "
+           "port's landmarks, alt text, labels, focus and motion are checked from its rendered DOM"]
+MAX_DOM_NAMES = 20
+DOM_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 REDPX_JS = r"""/* __SEKURE_REDPX__ __COUNT__ */ (async () => {
   const a = __ARGS__;
@@ -52,6 +55,59 @@ REDPX_JS = r"""/* __SEKURE_REDPX__ __COUNT__ */ (async () => {
     return Math.round(red / ((x1 - x0) * (y1 - y0)) * 10000) / 100;
   });
 })()"""
+
+
+# The port is the user's own code, so its DOM may be read. Only counts and data-ref ids (or tag names) come back.
+PORT_DOM_JS = r"""/* __SEKURE_PORT_A11Y__ */ (() => {
+  const q = s => [...document.querySelectorAll(s)];
+  const where = el => { const r = el.closest('[data-ref]'); return r ? r.getAttribute('data-ref') : el.tagName.toLowerCase(); };
+  const labelled = c => (c.labels && c.labels.length) || c.getAttribute('aria-label') || c.getAttribute('aria-labelledby') || c.title;
+  const out = {main: q('main,[role=main]').length,
+    img: q('img').filter(i => !i.hasAttribute('alt')).map(where),
+    controls: q('input:not([type=hidden]):not([type=submit]):not([type=button]),select,textarea').filter(c => !labelled(c)).map(where),
+    focusables: q('a[href],button,input:not([type=hidden]),select,textarea,[tabindex]:not([tabindex="-1"])').length,
+    focusVisible: 0, animated: 0, reducedMotion: 0};
+  // motion counts only rules that style an element on this page: an app-wide stylesheet may hold other pages' classes
+  const used = sel => { try { return !!document.querySelector(sel.replace(/:(hover|focus|focus-visible|active)/g, '')); }
+                        catch (e) { return true; } };
+  const walk = (rules, outer) => { for (const r of rules) {
+    const sel = r.selectorText ? (r.selectorText.includes('&') && outer ? r.selectorText.replace(/&/g, outer) : r.selectorText) : outer;
+    if (r.selectorText && r.selectorText.includes(':focus-visible')) out.focusVisible = 1;
+    if (r.conditionText && r.conditionText.includes('prefers-reduced-motion')) out.reducedMotion = 1;
+    if (r.style && sel) { const a = r.style.animationName, tp = r.style.transitionProperty, td = r.style.transitionDuration;
+      if (((a && a !== 'none') || (tp && tp !== 'none' && td && td !== '0s')) && used(sel)) out.animated = 1; }
+    if (r.cssRules) walk(r.cssRules, sel); } };
+  for (const sheet of document.styleSheets) { let rules = null; try { rules = sheet.cssRules; } catch (e) {} if (rules) walk(rules, ''); }
+  return out;
+})()"""
+
+
+def port_dom(session: Session) -> dict:
+    raw = session.eval(PORT_DOM_JS)
+    raw = raw if isinstance(raw, dict) else {}
+    names = lambda v: [n if isinstance(n, str) and DOM_NAME.fullmatch(n) else "(element)"  # noqa: E731
+                       for n in (v if isinstance(v, list) else [])][:MAX_DOM_NAMES]
+    count = lambda v: int(v) if isinstance(v, (int, float)) and 0 <= v <= 1e6 else 0  # noqa: E731
+    return {"main": count(raw.get("main")), "img": names(raw.get("img")), "controls": names(raw.get("controls")),
+            "focusables": count(raw.get("focusables")), "focusVisible": 1 if raw.get("focusVisible") else 0,
+            "animated": 1 if raw.get("animated") else 0, "reducedMotion": 1 if raw.get("reducedMotion") else 0}
+
+
+def dom_gates(dom: dict) -> list[gates.Gate]:
+    """The master's HTML/CSS quality gates, on the port's rendered DOM: a port must not drop what the master had."""
+    a11y, focus, motion = gates.Gate("a11y"), gates.Gate("focus"), gates.Gate("motion")
+    add = lambda gate, msg: gate.findings.append(gates.Finding("port", 0, msg))  # noqa: E731
+    if not dom["main"]:
+        add(a11y, "no <main> landmark")
+    for name in dom["img"]:
+        add(a11y, f"image without alt text in {name}")
+    for name in dom["controls"]:
+        add(a11y, f"form control without a label in {name}")
+    if dom["focusables"] and not dom["focusVisible"]:
+        add(focus, f"{dom['focusables']} focusable elements but no :focus-visible style")
+    if dom["animated"] and not dom["reducedMotion"]:
+        add(motion, "animations or transitions without @media (prefers-reduced-motion)")
+    return [a11y, focus, motion]
 
 
 def _round_dir(run_id: str) -> tuple[int, Path]:
@@ -231,6 +287,7 @@ def check(project: Path, run_id: str, master: Path, route: str, build: bool = Tr
                                                    with_refs=True, samples=1, prefix="port-")
                 diffs[key] = session.diff(Path(master_caps[key]["shot"]), directory / f"port-diff-{key}.png",
                                           selector=master_check.MASTER_ROOT)
+            dom = port_dom(session)
         for width in widths:
             key = str(width)
             result = compare_width(master_caps[key], port_caps[key])
@@ -259,7 +316,7 @@ def check(project: Path, run_id: str, master: Path, route: str, build: bool = Tr
             result.update(diff_pct=round(pct, 2), diff_image=str(image) if image else None, regions=regions,
                           passed=not result["findings"])
             results[key] = result
-    port_gates = gates.capture_gates("port", port_caps)
+    port_gates = dom_gates(dom) + gates.capture_gates("port", port_caps)
     failing = {}
     for key, result in results.items():
         named = {f.split(":", 1)[0].split(" ", 1)[0] for f in result["findings"]}

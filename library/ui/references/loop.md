@@ -75,6 +75,8 @@ Density is measured, so a box with a few chips fails. Rebuild each widget as the
     - advance width within 2%;
     - stem width within 6%.
 
+    Inside each region, text is also paired by role: by size, then in reading order. Weight and letter-spacing are compared one to one, or as sets when the copy has a different number of lines. One label one weight too heavy fails.
+
     A finding says "heavier" or "lighter" and by how much. Ink density is printed as a diagnostic and never gates. Fix it with the master's weight or the font (re-run `tokens`), never by faking weight;
   - **font-unavailable**: no font in the table meets the stem and advance limits, so `check` names the closest font and its gap. Fix it with `sekure ui tokens <run> --font <family>` or with the brand's own licensed files. Only if the user agrees, pass `--accept-font-gap`: stem and advance findings on text in that font then become notes, and the report records that the gap was accepted. Never accept it on your own;
   - **region style**: background and text colour (ΔE ≤ 3), border width and colour, radius (1 px), shadow on both or neither, opacity, and icon size (1 px);

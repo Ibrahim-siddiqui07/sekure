@@ -62,6 +62,9 @@ elif cmd == "eval":
         result = table[key].get(str(state["width"]), table[key].get("*"))
     elif "__SEKURE_ROOTS__" in script:
         result = json.load(open(env["FAKE_AB_ROOTS"]))
+    elif "__SEKURE_PORT_A11Y__" in script:
+        result = json.loads(env.get("FAKE_AB_PORT_A11Y", '{"main": 1, "img": [], "controls": [], "focusables": 2, '
+                                                         '"focusVisible": 1, "animated": 0, "reducedMotion": 0}'))
     elif "__SEKURE_REDPX__" in script:
         count = int(script.split("__SEKURE_REDPX__ ", 1)[1].split(" ", 1)[0])
         result = [float(env.get("FAKE_AB_REDPX", "0"))] * count
