@@ -32,8 +32,12 @@ MASK_PAD = 2              # text, icon and media boxes are masked with this marg
 CROP_PAD = 3              # a region's crop includes its own outer edges
 STEP_LEVELS = 6.0         # a luminance step (0-255) this large starts a structure; calibrated, see the spec
 RUN_GAP_PX = 2            # unmasked pixels that may break a run (antialiasing)
-LINE_ROWS = 4             # opposite steps this close make one line
+LINE_ROWS = 4             # opposite edges this close are reported as one thin line
 CONTRAST_RATIO = 1.6      # matched structures' contrast within this ratio; calibrated, see the spec
+MASTER_STEP = 0.5         # hysteresis: steps are collected at half the step on both sides (so an antialiased edge
+                          # sums over the same rows); a reference edge needs a full step at its peak, a master edge
+                          # half: a reference line near the threshold is only "missing" when the master lacks it
+MERGE_GAP_PX = 8          # collinear pieces of one line (split by a mask or a crossing line) are joined
 MAX_STRUCTURES = 120      # per crop
 MAX_CROPS = 64
 
@@ -147,15 +151,16 @@ def fits(r: dict, m: dict, r_size: tuple[float, float], m_size: tuple[float, flo
     return off + shift
 
 
-def pair(ref: list[dict], master: list[dict], r_size, m_size, accept=None) -> list[tuple[dict, dict | None]]:
+def pair(ref: list[dict], master: list[dict], r_size, m_size, accept=None, cost=None) -> list[tuple[dict, dict | None]]:
     """Greedy one-to-one pairing of reference lines with master lines, nearest first; `accept(r, m)` can veto a pair
-    (sign of contrast for structures)."""
+    (sign of contrast for structures) and `cost(r, m)` is added to the distance (colour, for DOM lines a pixel
+    apart)."""
     candidates = []
     for i, r in enumerate(ref):
         for j, m in enumerate(master):
             d = fits(r, m, r_size, m_size)
             if d is not None and (accept is None or accept(r, m)):
-                candidates.append((d, i, j))
+                candidates.append((d + (cost(r, m) if cost else 0.0), i, j))
     used_r, used_m, found = set(), set(), {}
     for _, i, j in sorted(candidates):
         if i not in used_r and j not in used_m:
@@ -190,6 +195,16 @@ def suggest(s: dict, master: dict, m_index: int | None) -> str:
     return f"{sel} {{ border-{side}: {s['w']:g}px solid {colour} }}"
 
 
+def recolour(m: dict, master: dict, want) -> str:
+    """Suggested CSS to give a matched master line the wanted colour (as seen: an opaque value), by how it is drawn."""
+    sel, colour = inspector.selector(master, m["el"]), _hex(want)
+    if m["src"] == "border":
+        return f"{sel} {{ border-{SIDES[m['side']]}-color: {colour} }}"
+    if m["src"] == "shadow":
+        return f"{sel} {{ box-shadow: <same offsets> {colour} }} /* the layer drawing its {SIDES[m['side']]} edge */"
+    return f"{sel} {{ background: {colour} }}"
+
+
 def dom_findings(name: str, ident: str, ref: dict, r_index: int, master: dict, m_index: int,
                  owners: tuple[dict, dict], element_pairs: dict[int, int], pixel_lines: list[dict] | None = None
                  ) -> list[str]:
@@ -201,7 +216,7 @@ def dom_findings(name: str, ident: str, ref: dict, r_index: int, master: dict, m
     r_segs = segments(ref, r_index, owners[0], ident)
     m_segs = segments(master, m_index, owners[1], ident)
     out = []
-    for r, m in pair(r_segs, m_segs, r_size, m_size):
+    for r, m in pair(r_segs, m_segs, r_size, m_size, cost=lambda a, b: delta_e(tuple(a["rgb"]), tuple(b["rgb"])) / 200):
         if m is None:
             if pixel_lines is not None and any(fits(r, p, r_size, m_size) is not None for p in pixel_lines):
                 continue
@@ -211,9 +226,10 @@ def dom_findings(name: str, ident: str, ref: dict, r_index: int, master: dict, m
         distance = delta_e(tuple(m["rgb"]), tuple(r["rgb"]))
         if distance > LINE_DELTA_E:
             out.append(f"{name}: edge colour: {describe(r)}: have {_hex(m['rgb'])}, want {_hex(r['rgb'])} as seen "
-                       f"(ΔE {distance:.1f}, limit {LINE_DELTA_E:g})")
+                       f"(ΔE {distance:.1f}, limit {LINE_DELTA_E:g}); suggested: {recolour(m, master, r['rgb'])}")
         if abs(m["w"] - r["w"]) > LINE_WIDTH_PX:
-            out.append(f"{name}: edge width: {describe(r)}: have {m['w']:g}px, want {r['w']:g}px")
+            out.append(f"{name}: edge width: {describe(r)}: have {m['w']:g}px, want {r['w']:g}px "
+                       f"(on {inspector.selector(master, m['el'])})")
     return out
 
 
@@ -225,7 +241,9 @@ STRUCT_JS = r"""/* __SEKURE_STRUCTURES__ __COUNT__ */
   for (const id of Object.keys(args.scale)) {
     const i = document.getElementById(id); await i.decode(); imgs[id] = i;
   }
-  return args.crops.map(([id, x, y, w, h, masks]) => {
+  return args.crops.map(([id, x, y, w, h, masks, keep]) => {
+    const step = args.step * args.low;   // steps are collected at the low threshold on both sides, so an
+                                         // antialiased edge sums over the same rows; `keep` gates the edge's peak
     const img = imgs[id], s = img.naturalWidth / args.scale[id];
     const cx = Math.max(0, Math.round(x * s)), cy = Math.max(0, Math.round(y * s));
     const W = Math.max(1, Math.min(img.naturalWidth - cx, Math.round(w * s)));
@@ -258,7 +276,7 @@ STRUCT_JS = r"""/* __SEKURE_STRUCTURES__ __COUNT__ */
           const p = at(a, b), q = at(a - 1, b);
           if (M[p] || M[q]) continue;
           const dv = L[p] - L[q], sign = dv > 0 ? 1 : -1;
-          if (Math.abs(dv) >= args.step) {
+          if (Math.abs(dv) >= step) {
             if (run && run.sign === sign) { run.s1 = b; run.n++; run.sum += Math.abs(dv); gap = 0; continue; }
             close(); run = {sign, s0: b, s1: b, n: 1, sum: Math.abs(dv)}; continue;
           }
@@ -266,27 +284,17 @@ STRUCT_JS = r"""/* __SEKURE_STRUCTURES__ __COUNT__ */
         }
         close();
       }
-      // merge same-sign steps in neighbouring rows (antialiased edges), then pair opposite steps into lines
+      // merge same-sign steps in neighbouring rows (an antialiased edge spreads over two); a thin line is two
+      // opposite edges, matched one by one
       steps.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
       const merged = [];
       for (const st of steps) {
         const prev = merged.find(m => m.sign === st[3] && st[0] - m.a1 === 1 && Math.min(m.b1, st[2]) - Math.max(m.b0, st[1]) > 0.5 * (st[2] - st[1]));
         if (prev) { prev.a1 = st[0]; prev.c += st[4]; prev.b0 = Math.min(prev.b0, st[1]); prev.b1 = Math.max(prev.b1, st[2]); }
-        else merged.push({a0: st[0], a1: st[0], b0: st[1], b1: st[2], sign: st[3], c: st[4], used: false});
+        else merged.push({a0: st[0], a1: st[0], b0: st[1], b1: st[2], sign: st[3], c: st[4]});
+        (prev || merged[merged.length - 1]).peak = Math.max((prev || merged[merged.length - 1]).peak || 0, st[4]);
       }
-      for (const m of merged) {
-        if (m.used) continue;
-        const partner = merged.find(n => !n.used && n !== m && n.sign === -m.sign && n.a0 > m.a1 && n.a0 - m.a1 <= args.lineRows * s
-          && Math.min(m.b1, n.b1) - Math.max(m.b0, n.b0) > 0.6 * Math.min(m.b1 - m.b0, n.b1 - n.b0));
-        if (partner) {
-          partner.used = true; m.used = true;
-          out.push([o, (m.a0 + partner.a0) / 2 / s, Math.min(m.b0, partner.b0) / s, Math.max(m.b1, partner.b1) / s,
-                    m.sign, (m.c + partner.c) / 2, (partner.a0 - m.a0) / s]);
-        } else {
-          m.used = true;
-          out.push([o, m.a0 / s, m.b0 / s, m.b1 / s, m.sign, m.c, 0]);
-        }
-      }
+      for (const m of merged) if (m.peak >= keep) out.push([o, (m.a0 + m.a1) / 2 / s, m.b0 / s, m.b1 / s, m.sign, Math.min(m.c, 255), (m.a1 - m.a0 + 1) / s]);
     }
     return out.slice(0, args.max);
   });
@@ -294,7 +302,8 @@ STRUCT_JS = r"""/* __SEKURE_STRUCTURES__ __COUNT__ */
 
 
 def sanitize(raw: object, count: int) -> list[list[dict]]:
-    """[[{"o", "pos", "a", "b", "sign", "contrast", "w"}, ...] per crop]; w = 0 for a band edge."""
+    """[[{"o", "pos", "a", "b", "sign", "contrast", "w"}, ...] per crop]: edges (luminance steps) with w the rows
+    the step spreads over."""
     if not isinstance(raw, list) or len(raw) != count:
         raise LinesError("structure reply has the wrong shape")
     out = []
@@ -307,7 +316,7 @@ def sanitize(raw: object, count: int) -> list[list[dict]]:
                     isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in item):
                 raise LinesError("a structure is not seven numbers")
             o, pos, a, b, sign, contrast, width = item
-            if o not in (0, 1) or sign not in (-1, 1) or not 0 <= contrast <= 255 or width < 0 or b < a:
+            if o not in (0, 1) or sign not in (-1, 1) or not 0 <= contrast <= 255 or width <= 0 or b < a:
                 raise LinesError("structure value out of range")
             found.append({"o": "h" if o == 0 else "v", "pos": round(pos, 2), "a": round(a, 2), "b": round(b, 2),
                           "sign": int(sign), "contrast": round(contrast, 1), "w": round(width, 2)})
@@ -349,34 +358,83 @@ def read(session: Session, out_dir: Path, crops: list[tuple[str, tuple, list]], 
         f'<img id="{name}" alt="" src="{_data_uri(path)}">' for name, (path, _) in images.items()) + "</body></html>",
         encoding="utf-8")
     session.open(page.resolve().as_uri())
-    args = {"crops": [[name, *box, m] for name, box, m in crops], "scale": {k: v[1] for k, v in images.items()},
-            "step": step, "gap": RUN_GAP_PX, "lineRows": LINE_ROWS, "minPx": STRUCT_MIN_PX,
-            "minShare": STRUCT_MIN_SHARE, "max": MAX_STRUCTURES}
+    args = {"crops": [[name, *box, m, step * (MASTER_STEP if name == "master" else 1)] for name, box, m in crops],
+            "scale": {k: v[1] for k, v in images.items()}, "step": step, "low": MASTER_STEP, "gap": RUN_GAP_PX,
+            "minPx": STRUCT_MIN_PX, "minShare": STRUCT_MIN_SHARE, "max": MAX_STRUCTURES}
     script = STRUCT_JS.replace("__COUNT__", str(len(crops))).replace("__ARGS__", json.dumps(args))
     return sanitize(session.eval(script, timeout=180), len(crops))
 
 
+def merge(found: list[dict]) -> list[dict]:
+    """Join collinear pieces of the same line or edge: same orientation, sign and kind, position within 1.5 px,
+    gap up to 8 px. Contrast and position are length-weighted."""
+    out: list[dict] = []
+    for s in sorted(found, key=lambda s: (s["o"], s["sign"], s["pos"], s["a"])):
+        for m in out:
+            if m["o"] == s["o"] and m["sign"] == s["sign"] \
+                    and abs(m["pos"] - s["pos"]) <= 1.5 and s["a"] - m["b"] <= MERGE_GAP_PX and m["a"] - s["b"] <= MERGE_GAP_PX:
+                la, lb = m["b"] - m["a"] or 1, s["b"] - s["a"] or 1
+                m.update(pos=round((m["pos"] * la + s["pos"] * lb) / (la + lb), 2),
+                         contrast=round((m["contrast"] * la + s["contrast"] * lb) / (la + lb), 1),
+                         a=min(m["a"], s["a"]), b=max(m["b"], s["b"]), w=max(m["w"], s["w"]))
+                break
+        else:
+            out.append(dict(s))
+    return out
+
+
 def _contrast_ok(r: dict, m: dict, ratio: float = CONTRAST_RATIO) -> bool:
-    if r["sign"] != m["sign"] or (r["w"] > 0) != (m["w"] > 0):
+    if r["sign"] != m["sign"]:
         return False
     lo, hi = sorted((r["contrast"], m["contrast"]))
     return hi <= ratio * max(lo, 1e-6)
 
 
+def _lines_of(edges: list[dict]) -> list[tuple[dict, dict | None]]:
+    """Group edges for reporting: an edge and an opposite one up to 4 px further, overlapping by 60%, are one thin
+    line (first edge, second edge); any other edge stands alone (edge, None)."""
+    out, used = [], set()
+    ordered = sorted(edges, key=lambda e: (e["o"], e["pos"], e["a"]))
+    for i, e in enumerate(ordered):
+        if i in used:
+            continue
+        for j in range(i + 1, len(ordered)):
+            f = ordered[j]
+            if j in used or f["o"] != e["o"] or f["sign"] == e["sign"] or not 0 < f["pos"] - e["pos"] <= LINE_ROWS:
+                continue
+            if min(e["b"], f["b"]) - max(e["a"], f["a"]) > 0.6 * min(e["b"] - e["a"], f["b"] - f["a"]):
+                used.update((i, j))
+                out.append((e, f))
+                break
+        else:
+            used.add(i)
+            out.append((e, None))
+    return out
+
+
 def structure_findings(name: str, r_lines: list[dict], m_lines: list[dict], r_size, m_size,
                        ratio: float = CONTRAST_RATIO) -> list[str]:
-    """Each reference structure needs a master one at the same place with the same sign and a contrast within the
-    ratio."""
-    out = []
-    for r, m in pair(r_lines, m_lines, r_size, m_size, lambda a, b: a["sign"] == b["sign"] and (a["w"] > 0) == (b["w"] > 0)):
-        kind = f"{r['w']:g}px line" if r["w"] > 0 else "band edge"
-        tone = "lighter" if r["sign"] > 0 else "darker"
+    """Each reference edge needs a master edge at the same place with the same sign and a contrast within the
+    ratio. Two missing opposite edges a few pixels apart are reported as one missing line."""
+    missing, weak = [], []
+    for r, m in pair(r_lines, m_lines, r_size, m_size, lambda a, b: a["sign"] == b["sign"]):
         if m is None:
-            out.append(f"{name}: structure missing: {kind}, {describe(r)}, {tone} by {r['contrast']:.0f} levels "
-                       "(have none)")
+            missing.append(r)
         elif not _contrast_ok(r, m, ratio):
-            out.append(f"{name}: structure contrast: {kind}, {describe(r)}: have {m['contrast']:.0f} levels, want "
-                       f"{r['contrast']:.0f} (ratio limit {ratio:g})")
+            weak.append((r, m))
+    out = []
+    for e, f in _lines_of(missing):
+        if f is not None:
+            tone = "lighter" if e["sign"] > 0 else "darker"
+            line = dict(e, pos=round((e["pos"] + f["pos"]) / 2, 2), a=min(e["a"], f["a"]), b=max(e["b"], f["b"]))
+            out.append(f"{name}: structure missing: {f['pos'] - e['pos']:g}px {tone} line, {describe(line)}, "
+                       f"{(e['contrast'] + f['contrast']) / 2:.0f} levels (have none)")
+        else:
+            out.append(f"{name}: structure missing: edge, {describe(e)}, "
+                       f"{'lighter' if e['sign'] > 0 else 'darker'} below/right by {e['contrast']:.0f} levels (have none)")
+    for r, m in weak:
+        out.append(f"{name}: structure contrast: edge, {describe(r)}: have {m['contrast']:.0f} levels, want "
+                   f"{r['contrast']:.0f} (ratio limit {ratio:g})")
     return out
 
 
@@ -400,6 +458,14 @@ def region_crops(cap_: dict, regions_at: dict[str, int], owner: dict[int, str]) 
                       [[m[0] - root["x"], m[1] - root["y"], m[2], m[3]] for m in masks(cap_, index, nested)])
         # (root is the root element, at 0, 0: element boxes are already in screenshot coordinates)
     return out
+
+
+def shared_masks(r_masks: list, m_masks: list, r_origin, m_origin) -> tuple[list, list]:
+    """Mask each side where either side is masked (text, media, nested regions), mapped through the region origins:
+    a line half hidden by an image on one side only would otherwise differ in extent."""
+    (rx, ry), (mx, my) = r_origin, m_origin
+    return (r_masks + [[x - mx + rx, y - my + ry, w, h] for x, y, w, h in m_masks],
+            m_masks + [[x - rx + mx, y - ry + my, w, h] for x, y, w, h in r_masks])
 
 
 def _shift(lines: list[dict], dx: float, dy: float) -> list[dict]:
@@ -426,15 +492,18 @@ def check_width(session: Session, out_dir: Path, ref_shot: Path, master_shot: Pa
         r_crops = region_crops(ref, {i: in_ref[i] for i in both}, owners[0])
         m_crops = region_crops(master, {i: in_master[i] for i in both}, owners[1])
         ids = [i for i in both if i in r_crops and i in m_crops]
-        jobs = [("ref", r_crops[i][0], r_crops[i][1]) for i in ids] + [("master", m_crops[i][0], m_crops[i][1]) for i in ids]
+        shared = {i: shared_masks(r_crops[i][1], m_crops[i][1],
+                                  (ref["els"][in_ref[i]]["x"], ref["els"][in_ref[i]]["y"]),
+                                  (master["els"][in_master[i]]["x"], master["els"][in_master[i]]["y"])) for i in ids}
+        jobs = [("ref", r_crops[i][0], shared[i][0]) for i in ids] + [("master", m_crops[i][0], shared[i][1]) for i in ids]
         images = {"ref": (ref_shot, ref["root"]["w"]), "master": (master_shot, master["root"]["w"])}
         found = read(session, out_dir, jobs, images, step) if ids and len(jobs) <= MAX_CROPS else []
         for k, ident in enumerate(ids if found else []):
             r_el, m_el = ref["els"][in_ref[ident]], master["els"][in_master[ident]]
             (rx, ry, _, _), (mx, my, _, _) = r_crops[ident][0], m_crops[ident][0]
             # crops are in root coordinates (the root element sits at 0, 0); lines go to region coordinates
-            lines[ident] = (_shift(found[k], rx - r_el["x"], ry - r_el["y"]),
-                            _shift(found[len(ids) + k], mx - m_el["x"], my - m_el["y"]))
+            lines[ident] = (merge(_shift(found[k], rx - r_el["x"], ry - r_el["y"])),
+                            merge(_shift(found[len(ids) + k], mx - m_el["x"], my - m_el["y"])))
     findings: list[str] = []
     kinds: dict[str, int] = {}
     record: dict[str, dict] = {}

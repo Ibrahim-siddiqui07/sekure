@@ -70,6 +70,15 @@ def test_icon_moved_names_direction_and_distance():
     assert out == ["card (e1): icon moved 4 px left and 14 px up (reference x=24, y=24; master x=20, y=10)"]
 
 
+def test_an_approximate_pseudo_box_pairs_by_size_not_place():
+    # an in-flow ::after has no measurable box: the capture puts it at its parent's content box (ap = 1)
+    guess = dict(DOT, x=24, y=150, ps=2, ap=1)
+    assert [f for f in findings(FULL, [ICON, DIVIDER, BUTTON, guess]) if "dot" in f] == []
+    assert [f for f in findings([ICON, DIVIDER, BUTTON, guess], FULL) if "dot" in f] == []
+    big = dict(guess, w=30, h=30)
+    assert any("missing" in f or "extra" in f for f in findings(FULL, [ICON, DIVIDER, BUTTON, big]))
+
+
 def test_small_drift_within_tolerance_passes():
     # max(8 px, 3% of the region): 12 px across a 400 px card, 8 px down a 240 px card
     assert findings(FULL, [dict(ICON, x=35, y=31), DIVIDER, BUTTON, DOT]) == []

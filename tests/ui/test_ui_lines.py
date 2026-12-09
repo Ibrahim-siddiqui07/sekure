@@ -81,20 +81,37 @@ def test_dom_findings_name_missing_and_wrong_lines_and_trust_the_pixels():
 
 
 def test_structure_findings_need_place_sign_and_contrast():
-    r = [{"o": "h", "pos": 48.5, "a": 0, "b": 400, "sign": 1, "contrast": 17, "w": 1}]
-    same = [dict(r[0], pos=49)]
-    assert lines.structure_findings("card", r, same, (400, 200), (400, 200)) == []
-    assert "structure missing" in lines.structure_findings("card", r, [], (400, 200), (400, 200))[0]
-    assert "structure missing" in lines.structure_findings("card", r, [dict(r[0], sign=-1)], (400, 200), (400, 200))[0]
-    weak = lines.structure_findings("card", r, [dict(r[0], contrast=8)], (400, 200), (400, 200))
+    up = {"o": "h", "pos": 48, "a": 0, "b": 400, "sign": 1, "contrast": 17, "w": 1}
+    down = dict(up, pos=49, sign=-1)
+    r = [up, down]   # a 1 px lighter line: two opposite edges
+    assert lines.structure_findings("card", r, [dict(up, pos=48.5), dict(down, pos=49.5)], (400, 200), (400, 200)) == []
+    missing = lines.structure_findings("card", r, [], (400, 200), (400, 200))
+    assert len(missing) == 1 and "structure missing: 1px lighter line, horizontal 400 px at y=48" in missing[0]
+    half = lines.structure_findings("card", r, [dict(down, pos=49.5)], (400, 200), (400, 200))
+    assert len(half) == 1 and "structure missing: edge" in half[0]
+    flipped = lines.structure_findings("card", [up], [dict(up, sign=-1)], (400, 200), (400, 200))
+    assert "structure missing" in flipped[0]
+    weak = lines.structure_findings("card", [up], [dict(up, contrast=8)], (400, 200), (400, 200))
     assert "structure contrast" in weak[0] and "have 8 levels, want 17" in weak[0]
+
+
+def test_collinear_pieces_join():
+    a = {"o": "h", "pos": 10, "a": 0, "b": 100, "sign": 1, "contrast": 10, "w": 1}
+    joined = lines.merge([a, dict(a, a=105, b=205, contrast=20), dict(a, pos=30)])
+    assert sorted((s["pos"], s["a"], s["b"], s["contrast"]) for s in joined) == [(10, 0, 205, 15), (30, 0, 100, 10)]
+
+
+def test_each_side_is_masked_where_either_side_is():
+    r, m = lines.shared_masks([[10, 20, 5, 5]], [[100, 200, 4, 4]], (0, 0), (50, 60))
+    assert r == [[10, 20, 5, 5], [50, 140, 4, 4]]
+    assert m == [[100, 200, 4, 4], [60, 80, 5, 5]]
 
 
 def test_structure_reply_is_checked():
     good = [[[0, 48.5, 0, 400, 1, 17, 1]]]
     assert lines.sanitize(good, 1)[0][0]["o"] == "h"
-    for bad in ([[[0, 1, 0, 10, 2, 5, 0]]], [[[2, 1, 0, 10, 1, 5, 0]]], [[[0, 1, 0, 10, 1, 300, 0]]], [[[0, 1]]],
-                [[[0, 1, 10, 0, 1, 5, 0]]], "x", [[[0, True, 0, 10, 1, 5, 0]]]):
+    for bad in ([[[0, 1, 0, 10, 2, 5, 1]]], [[[2, 1, 0, 10, 1, 5, 1]]], [[[0, 1, 0, 10, 1, 300, 1]]], [[[0, 1]]],
+                [[[0, 1, 10, 0, 1, 5, 1]]], "x", [[[0, True, 0, 10, 1, 5, 1]]], [[[0, 1, 0, 10, 1, 5, 0]]]):
         with pytest.raises(lines.LinesError):
             lines.sanitize(bad, 1)
 
