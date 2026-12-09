@@ -21,6 +21,8 @@ LETTER_SPACING_EM = 0.01
 TOKEN_DELTA_E = 2.0       # a suggestion names a token when one is this close to the wanted colour
 MAX_PAIRS = 400
 HIDDEN_PX = 2             # text in a box under 2 px is visually hidden
+PLACE_PX = 4              # a paired element may sit this far from its place in its frame (a 6 px nudge is caught)
+PLACE_MAX_PX = 24         # further off, the pair is likely two different elements: inventory and region checks
 RULE_PX = 2               # painted boxes this thin are dividers and rules (the inventory's)
 INVENTORY_PX = 48         # painted boxes up to this size are the detail inventory's (tiles, dots, badges)
 SMOOTHING = {0: "auto", 1: "antialiased", 2: "none"}
@@ -151,7 +153,8 @@ def _own_box(el: dict) -> bool:
 
 
 def _box_class(el: dict) -> int:
-    return el["k"] if el["k"] in (1, 3, 4) else 0
+    """Icons and media pair only with their own kind; a control may be drawn as a plain box on the other side."""
+    return el["k"] if el["k"] in (3, 4) else 0
 
 
 def _box_fits(a: dict, b: dict) -> bool:
@@ -257,6 +260,73 @@ def _box_diffs(region, r, m, origin, master, tokens) -> list[dict]:
     return [d for d in out if d]
 
 
+def _frame(els: list[dict], i: int, paired) -> int:
+    """The nearest ancestor of element i that is paired (the region root always is)."""
+    k = els[i]["p"]
+    while k >= 0 and k not in paired:
+        k = els[k]["p"]
+    return k
+
+
+def _before(els: list[dict], i: int, frame: int, paired) -> int | None:
+    """The nearest earlier paired element in the same frame that is not an ancestor of i: the one it flows after."""
+    above, k = set(), els[i]["p"]
+    while k >= 0:
+        above.add(k)
+        k = els[k]["p"]
+    for j in range(i - 1, frame, -1):
+        if j in paired and j not in above and _frame(els, j, paired) == frame:
+            return j
+    return None
+
+
+def _offset(a: dict, fa: dict, b: dict, fb: dict, axis: int) -> float:
+    """Signed offset of b in its frame against a in its own, on the best-aligned anchor (start, centre or end)."""
+    p, size = ("x", "w") if axis == 0 else ("y", "h")
+    deltas = [(b[p] + f * b[size] - fb[p] - f * fb[size]) - (a[p] + f * a[size] - fa[p] - f * fa[size])
+              for f in (0.0, 0.5, 1.0)]
+    return min(deltas, key=abs)
+
+
+def _placement_diffs(region: str, ref: dict, master: dict, matched: dict[int, int], m_origin) -> list[dict]:
+    """Paired elements that sit elsewhere in their frame (the nearest paired ancestor) AND after their previous
+    paired neighbour: a nudge or a wrong offset. Flow after wider or narrower copy keeps the gap to the neighbour,
+    and centred or end-aligned content keeps one anchor, so neither is a diff. Inline boxes (they move with the
+    copy) and approximate pseudo-element boxes are skipped."""
+    r_els, m_els = ref["els"], master["els"]
+    back = {m: r for r, m in matched.items()}
+    out = []
+    for r_i, m_i in matched.items():
+        a, b = r_els[r_i], m_els[m_i]
+        if a.get("ap") or b.get("ap") or 2 in (a["ds"], b["ds"]):
+            continue
+        fa, fb = _frame(r_els, r_i, matched), _frame(m_els, m_i, back)
+        if fa < 0 or fb < 0 or matched.get(fa) != fb:   # the region root, or frames that are not partners
+            continue
+        pa = _before(r_els, r_i, fa, matched)
+        pb = matched.get(pa) if pa is not None else None
+        flows = pb is not None and _before(m_els, m_i, fb, back) == pb
+        off = []
+        for axis, (p, size) in enumerate((("x", "w"), ("y", "h"))):
+            delta = _offset(a, r_els[fa], b, m_els[fb], axis)
+            if flows:
+                gap = (b[p] - m_els[pb][p] - m_els[pb][size]) - (a[p] - r_els[pa][p] - r_els[pa][size])
+                if p == "y" and r_els[pa]["y"] + r_els[pa]["h"] > a["y"]:   # side by side: compare the tops
+                    gap = (b["y"] - m_els[pb]["y"]) - (a["y"] - r_els[pa]["y"])
+                delta = min(delta, gap, key=abs)
+            off.append(round(delta, 1))
+        moved = [(axis, d) for axis, d in zip("xy", off) if abs(d) > PLACE_PX]
+        if any(abs(d) > PLACE_MAX_PX for d in off):
+            continue
+        if moved:
+            have = ", ".join(f"{axis}{d:+g}" for axis, d in moved)
+            want = ", ".join(f"{axis}+0" for axis, _ in moved)
+            out.append(_record(region, _label(b, m_origin, "text" if b["t"] else "box"), selector(master, m_i),
+                               "placement", have, want, f"px in its frame and after its neighbour, limit {PLACE_PX:g}px",
+                               None))
+    return out
+
+
 def _smoothing_diff(region: str, pairs: list[tuple], master: dict) -> dict | None:
     """Font smoothing is inherited and changes every text at once, so it is one diff per region, aimed at the root."""
     off = [(r, m) for r, m in pairs if r.get("sm", 0) != m.get("sm", 0)]
@@ -272,7 +342,8 @@ def _smoothing_diff(region: str, pairs: list[tuple], master: dict) -> dict | Non
 
 
 def region_diffs(region: str, ref: dict, r_index: int, master: dict, m_index: int,
-                 tokens: dict | None = None, owners: tuple[dict, dict] | None = None, label: str | None = None) -> dict:
+                 tokens: dict | None = None, owners: tuple[dict, dict] | None = None, label: str | None = None,
+                 placement: bool = True) -> dict:
     """{"pairs": [...], "diffs": [...]} for one paired region at one width. `owners` (element -> innermost region,
     for each side) keeps nested regions out; `label` names the region in the records (default: its id)."""
     ident, region = region, label or region
@@ -280,7 +351,7 @@ def region_diffs(region: str, ref: dict, r_index: int, master: dict, m_index: in
     r_origin, m_origin = (r_region["x"], r_region["y"]), (m_region["x"], m_region["y"])
     r_els = region_elements(ref, r_index, *((owners[0], ident) if owners else ()))
     m_els = region_elements(master, m_index, *((owners[1], ident) if owners else ()))
-    pairs, diffs, both = [], [], []
+    pairs, diffs, both, matched = [], [], [], {r_index: m_index}
     for kind, fits, r_pick, m_pick in (("text", _text_fits, lambda e: e["t"], lambda e: e["t"]),
                                        ("box", _box_fits, lambda e: _salient(e) and not _line(e) and e["i"] != r_index,
                                         lambda e: not _line(e) and e["i"] != m_index)):   # the root is the region style's
@@ -291,6 +362,7 @@ def region_diffs(region: str, ref: dict, r_index: int, master: dict, m_index: in
                           "master": summary(master, m, m_origin) if m else None,
                           "selector": selector(master, m["i"]) if m else None})
             if r and m:
+                matched.setdefault(r["i"], m["i"])
                 if kind == "text":
                     both.append((r, m))
                     diffs += _text_diffs(region, r, m, m_origin, master, tokens)
@@ -302,15 +374,17 @@ def region_diffs(region: str, ref: dict, r_index: int, master: dict, m_index: in
                 continue    # unpaired outlines, controls, icons and small boxes are the inventory's findings
             diffs.append(_record(region, _label(el, origin, kind), selector(master, m["i"]) if m else None,
                                  kind, "missing" if r else "extra", "present" if r else "absent", "unpaired", None))
+    if placement:
+        diffs += _placement_diffs(region, ref, master, matched, m_origin)
     smoothing = _smoothing_diff(region, both, master)
     if smoothing:
         diffs.append(smoothing)
-    return {"pairs": pairs, "diffs": diffs}
+    return {"pairs": pairs, "diffs": diffs, "matched": matched}
 
 
 KINDS = {"color": "text colour", "font-weight": "weight", "font-size": "size", "letter-spacing": "letter-spacing",
          "-webkit-font-smoothing": "smoothing", "background-color": "background", "border-color": "border colour",
-         "text": "unpaired text", "box": "unpaired box"}
+         "text": "unpaired text", "box": "unpaired box", "placement": "position"}
 MAX_FINDINGS = 6          # per region in the check report; `inspect` and `fixlist` list them all
 
 
@@ -319,9 +393,9 @@ def kind(d: dict) -> str:
 
 
 def check_region(name: str, ident: str, ref: dict, r_index: int, master: dict, m_index: int,
-                 owners: tuple[dict, dict]) -> tuple[list[str], dict]:
+                 owners: tuple[dict, dict], placement: bool = True) -> tuple[list[str], dict]:
     """The gated per-element check of one region: findings (capped) and {"pairs": n, "kinds": {kind: count}}."""
-    out = region_diffs(ident, ref, r_index, master, m_index, owners=owners, label=name)
+    out = region_diffs(ident, ref, r_index, master, m_index, owners=owners, label=name, placement=placement)
     kinds: dict[str, int] = {}
     for d in out["diffs"]:
         kinds[kind(d)] = kinds.get(kind(d), 0) + 1
@@ -408,7 +482,8 @@ def inspect(run_id: str, region: str, width: str | None = None, at: tuple[float,
     if m_index is None:
         raise cap.CaptureError(f'the master has no data-ref="{region}"')
     out = region_diffs(region, reference[width], cap.position(reference[width], found.index), master[width], m_index, _tokens(run_id),
-                       owners_for(reference[width], master[width], regions))
+                       owners_for(reference[width], master[width], regions),
+                       placement=width == _widths(reference, master)[0])
     if at:
         def contains(side):
             if not side:
@@ -471,7 +546,7 @@ def fixlist(run_id: str) -> list[dict]:
             if region.decorative or m_index is None or r_index >= len(reference[width]["els"]):
                 continue
             for d in region_diffs(region.id, reference[width], r_index, master[width], m_index, tokens,
-                                  owned)["diffs"]:
+                                  owned, placement=width == _widths(reference, master)[0])["diffs"]:
                 texts.add(finding(d))
                 key = (d["region"], d["selector"] or d["el"], d["prop"])
                 if key not in seen:

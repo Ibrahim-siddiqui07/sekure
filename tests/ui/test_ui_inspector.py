@@ -35,6 +35,43 @@ def diffs(ref_texts, master_texts, ref_boxes=None, master_boxes=None, tokens=Non
     return inspector.region_diffs("plan-2", ref, 1, master, master["refs"]["plan-2"], tokens=tokens)
 
 
+def test_an_element_moved_inside_its_frame_is_a_placement_diff():
+    moved = diffs(REF, [MONTHLY, YEARLY, dict(PRICE, x=30), SUFFIX, BODY])["diffs"]
+    assert [(d["prop"], d["have"], d["want"]) for d in moved] == [("placement", "x+6", "x+0")]
+    assert inspector.kind(moved[0]) == "position"
+
+
+def test_placement_is_gated_at_the_widest_width_only():
+    from sekure.ui import match
+    regions = match.load_manifest({"regions": [{"ref": "e1", "id": "plan-2"}]})
+    moved = plan([MONTHLY, YEARLY, dict(PRICE, x=30), SUFFIX, BODY], refs=True)
+    out = match.compare({"1440": plan(REF), "390": plan(REF)}, {"1440": moved, "390": moved}, regions)
+    assert any("placement x+6" in f for f in out["widths"]["1440"]["findings"])
+    assert not any("placement" in f for f in out["widths"]["390"]["findings"])
+
+
+def test_flow_after_wider_content_is_not_a_placement_diff():
+    wider = diffs(REF, [dict(MONTHLY, w=70), dict(YEARLY, x=110), PRICE, SUFFIX, BODY])["diffs"]
+    assert [d["prop"] for d in wider] == []
+    centred = diffs(REF, [MONTHLY, YEARLY, PRICE, SUFFIX, dict(BODY, x=34, w=250)])["diffs"]
+    assert [d["prop"] for d in centred] == []
+
+
+def test_far_pairs_are_not_placement_diffs():
+    assert diffs(REF, [MONTHLY, YEARLY, dict(PRICE, y=110), SUFFIX, BODY])["diffs"] == []
+
+
+def test_inline_and_approximate_boxes_have_no_placement():
+    assert diffs(REF, [MONTHLY, YEARLY, dict(PRICE, x=30, ds=2), SUFFIX, BODY])["diffs"] == []
+    assert diffs(REF, [MONTHLY, YEARLY, dict(PRICE, x=30, ap=1), SUFFIX, BODY])["diffs"] == []
+
+
+def test_a_master_control_pairs_with_a_plain_reference_box():
+    ring = dict(x=24, y=240, w=200, h=34, sl=[[0, 0, 0, 1, 40, 40, 40, 1, 1]])
+    out = diffs(REF, REF, [ring], [dict(ring, k=1, sl=[[0, 0, 0, 1, 40, 40, 40, 1, 0]])])
+    assert [p["kind"] for p in out["pairs"] if p["ref"] and p["master"] and p["ref"]["box"][1] == 240] == ["box"]
+
+
 def test_identical_region_has_no_diffs():
     assert diffs(REF, REF)["diffs"] == []
 

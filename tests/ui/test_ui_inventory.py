@@ -34,7 +34,8 @@ FULL = [ICON, DIVIDER, BUTTON, DOT]
 
 def findings(ref_details, master_details, text=("", "")):
     ref, master = card(ref_details, text=text[0]), card(master_details, refs=True, text=text[1])
-    return match.compare({"800": ref}, {"800": master}, MANIFEST)["widths"]["800"]["findings"]
+    found = match.compare({"800": ref}, {"800": master}, MANIFEST)["widths"]["800"]["findings"]
+    return [f for f in found if "placement" not in f]   # the element check's own nudge rule (test_ui_inspector)
 
 
 def test_items_are_classified_by_kind():
