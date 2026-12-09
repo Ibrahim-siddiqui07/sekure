@@ -34,7 +34,8 @@ FULL = [ICON, DIVIDER, BUTTON, DOT]
 
 def findings(ref_details, master_details, text=("", "")):
     ref, master = card(ref_details, text=text[0]), card(master_details, refs=True, text=text[1])
-    return match.compare({"800": ref}, {"800": master}, MANIFEST)["widths"]["800"]["findings"]
+    found = match.compare({"800": ref}, {"800": master}, MANIFEST)["widths"]["800"]["findings"]
+    return [f for f in found if "placement" not in f]   # the element check's own nudge rule (test_ui_inspector)
 
 
 def test_items_are_classified_by_kind():
@@ -68,6 +69,15 @@ def test_icon_moved_names_direction_and_distance():
     assert out == ["card (e1): icon moved 14 px right (reference x=24, y=24; master x=38, y=24)"]
     out = [f for f in findings(FULL, [dict(ICON, x=20, y=10), DIVIDER, BUTTON, DOT]) if "icon" in f]
     assert out == ["card (e1): icon moved 4 px left and 14 px up (reference x=24, y=24; master x=20, y=10)"]
+
+
+def test_an_approximate_pseudo_box_pairs_by_size_not_place():
+    # an in-flow ::after has no measurable box: the capture puts it at its parent's content box (ap = 1)
+    guess = dict(DOT, x=24, y=150, ps=2, ap=1)
+    assert [f for f in findings(FULL, [ICON, DIVIDER, BUTTON, guess]) if "dot" in f] == []
+    assert [f for f in findings([ICON, DIVIDER, BUTTON, guess], FULL) if "dot" in f] == []
+    big = dict(guess, w=30, h=30)
+    assert any("missing" in f or "extra" in f for f in findings(FULL, [ICON, DIVIDER, BUTTON, big]))
 
 
 def test_small_drift_within_tolerance_passes():

@@ -84,6 +84,8 @@ def items(cap: dict, owner: dict[int, str], ident: str, index: int) -> list[dict
         kind = _kind(el, text[el["i"]])
         item = {"kind": kind, "x": round(el["x"] - region["x"]), "y": round(el["y"] - region["y"]),
                 "w": round(el["w"]), "h": round(el["h"]), "text": text[el["i"]]}
+        if el.get("ap"):
+            item["ap"] = 1   # an in-flow pseudo-element: its place is a guess (the parent's content box)
         if kind and item not in out:   # a wrapper and its content on the same box are one detail
             out.append(item)
             if len(out) >= MAX_ITEMS:
@@ -150,7 +152,9 @@ def compare(name: str, ref: list[dict], master: list[dict], region: tuple[float,
             ref_boxes: list[dict] = ()) -> list[str]:
     """Findings for one region: details missing, moved, resized or extra in the master."""
     tol = (max(POS_PX, POS_PCT * region[0]), max(POS_PX, POS_PCT * region[1]))
-    matched = _greedy(ref, master, lambda a, b: all(_fits(a, b, tol)), alike=True)
+    # an approximate box (in-flow pseudo-element) has no known place: it pairs by kind and size only
+    matched = _greedy(ref, master, lambda a, b: all(_fits(a, b, tol)) or ((a.get("ap") or b.get("ap")) and _fits(a, b, tol)[1]),
+                      alike=True)
     left_r = [i for i in range(len(ref)) if i not in {p[0] for p in matched}]
     left_m = [j for j in range(len(master)) if j not in {p[1] for p in matched}]
     # a master control may pair with any reference element of the same box (the reference may draw it as a div)

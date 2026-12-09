@@ -23,6 +23,8 @@ DEFAULT_HEIGHT = 900
 SAMPLES = 3
 SAMPLE_DELAY_MS = 300
 MAX_ELEMENTS = 2000
+MAX_PSEUDO = 200        # painted ::before/::after kept per capture, as elements of their own
+MAX_LAYERS = 3          # box-shadow layers kept per element, edges and rings first
 STABLE_PX = 1.0
 CAPTURE_TIMEOUT = 60.0
 MAX_FONTS = 32
@@ -35,13 +37,14 @@ LABEL_PX = 11
 ROOT_LABEL_PX = 22
 TILE_HEIGHT = 2000        # roots map tiles: 1440x2000, so labels survive downscaling to ~1000 px
 MAX_TILES = 12
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 # Capture code: bumped when a fix changes what is measured, so `ui check` can warn about older references.
-CAPTURE_CODE = 5
+CAPTURE_CODE = 6
 CAPTURE_FIXES = {2: "border width from any side (f73be5f)",
                  3: "box-shadow rings captured with offsets, blur and spread (schema 5)",
                  4: "font smoothing captured (schema 6)",
-                 5: "text size as rendered under transforms and zoom (schema 7)"}
+                 5: "text size as rendered under transforms and zoom (schema 7)",
+                 6: "border sides, shadow layers, pseudo-element paint and text boxes (schema 8)"}
 MAX_STYLES = 48         # distinct (family, weight, style) text styles measured per capture
 LIMIT = 1e6
 RADIUS_CLAMP = 9999.0     # Chrome reports "infinite" pill radii as 33554400px
@@ -52,11 +55,11 @@ FONT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 \-]{0,31}")
 REF_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 FONT_WORDS = 3
 
-INT_KEYS = ("i", "p", "d", "v", "bi", "sh", "ds", "po", "cl", "t", "rp", "ff", "k", "s", "sm")
+INT_KEYS = ("i", "p", "d", "v", "bi", "sh", "ds", "po", "cl", "t", "rp", "ff", "k", "s", "sm", "ps", "ap")
 KIND_CONTROL, KIND_LIST, KIND_SVG, KIND_MEDIA = 1, 2, 3, 4   # element kind codes ("k"), from tag names and roles
 NUM_KEYS = ("x", "y", "w", "h", "fs", "fw", "lh", "ls", "op", "sc")
-LIST_KEYS = {"c": 4, "bg": 4, "eb": 3, "pd": 4, "mg": 4, "gp": 2, "bc": 4, "bs": 4, "bsc": 4}
-ELEMENT_KEYS = frozenset(INT_KEYS + NUM_KEYS + ("r", "bw") + tuple(LIST_KEYS))
+LIST_KEYS = {"c": 4, "bg": 4, "eb": 3, "pd": 4, "mg": 4, "gp": 2, "bc": 4, "bs": 4, "bsc": 4, "tb": 4}
+ELEMENT_KEYS = frozenset(INT_KEYS + NUM_KEYS + ("r", "bw", "sd", "sl") + tuple(LIST_KEYS))
 COLOR_KEYS = ("c", "bg", "eb", "bc", "bsc")
 STYLE_KEYS = ("ff", "fw", "it", "wf", "adv", "ink", "stem")
 
@@ -95,6 +98,67 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
     if (MEDIA.has(el.tagName)) return 4;
     return 0;
   };
+  // border sides [width, r, g, b, a] (top, right, bottom, left) and box-shadow layers [x, y, blur, spread, r, g, b,
+  // a, inset], edges and rings (blur <= 1) first; geometry as rendered (times the render scale)
+  const paint = (cs, sc) => {
+    const sd = [['Top'], ['Right'], ['Bottom'], ['Left']].map(([s]) => {
+      const st = cs[`border${s}Style`], w = num(cs[`border${s}Width`]);
+      return st === 'none' || st === 'hidden' || w <= 0 ? [0, 0, 0, 0, 0] : [r2(w * sc), ...rgba(cs[`border${s}Color`])];
+    });
+    const edges = [], soft = [];
+    if (cs.boxShadow && cs.boxShadow !== 'none') {
+      for (const layer of cs.boxShadow.split(/,(?![^(]*\))/)) {
+        const cm = layer.match(/[a-z-]+\([^)]*\)|#[0-9a-f]+/i);
+        const col = cm ? rgba(cm[0]) : [0, 0, 0, 0];
+        const rest = cm ? layer.replace(cm[0], ' ') : layer;
+        const ns = rest.match(/-?[\d.]+px|\b0\b/g) || [];
+        const g = [0, 1, 2, 3].map(k => k < ns.length ? num(ns[k]) : 0);
+        if (col[3] <= 0 || (!g[0] && !g[1] && !g[2] && !g[3])) continue;
+        (g[2] <= 1 ? edges : soft).push([...g.map(n => r2(n * sc)), ...col, /\binset\b/.test(rest) ? 1 : 0]);
+      }
+    }
+    return {sd, sl: edges.concat(soft).slice(0, args.maxLayers)};
+  };
+  const painted = (cs, pt) => rgba(cs.backgroundColor)[3] > 0 || cs.backgroundImage !== 'none'
+    || pt.sd.some(s => s[0] > 0 && s[4] > 0) || pt.sl.length > 0;
+  // a ::before/::after box: absolute and fixed ones from their insets against the containing block; any other
+  // sits in the parent's content box (approximate: flagged)
+  const pseudoBox = (el, b, cs, pcs, sc) => {
+    const box = (s) => ['Left', 'Right', 'Top', 'Bottom'].map(k => num(s[`border${k}Width`]) + num(s[`padding${k}`]));
+    const pb = box(pcs), extra = pcs.boxSizing === 'border-box' ? [0, 0] : [pb[0] + pb[1], pb[2] + pb[3]];
+    const pw = num(pcs.width), ph = num(pcs.height);
+    if (pcs.position === 'absolute' || pcs.position === 'fixed') {
+      const left = parseFloat(pcs.left), top = parseFloat(pcs.top);
+      if (Number.isFinite(left) && Number.isFinite(top)) {
+        let hx = 0, hy = 0;
+        if (pcs.position === 'absolute') {
+          const own = cs.position !== 'static' || cs.transform !== 'none';
+          const host = own ? el : (el.offsetParent || root), hb = own ? b : host.getBoundingClientRect();
+          const hcs = own ? cs : getComputedStyle(host);
+          hx = hb.left + num(hcs.borderLeftWidth) * sc; hy = hb.top + num(hcs.borderTopWidth) * sc;
+        }
+        return [hx + left * sc, hy + top * sc, (pw + extra[0]) * sc, (ph + extra[1]) * sc, 0];
+      }
+    }
+    const own = box(cs);
+    const cw = b.width - (own[0] + own[1]) * sc, ch = b.height - (own[2] + own[3]) * sc;
+    return [b.left + own[0] * sc, b.top + own[2] * sc, pw > 0 ? (pw + extra[0]) * sc : cw,
+            ph > 0 ? (ph + extra[1]) * sc : ch, 1];
+  };
+  // the tight box of an element's own text nodes, from DOM ranges (empty when it holds none)
+  const range = document.createRange();
+  const textBox = (el) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of el.childNodes) {
+      if (n.nodeType !== 3 || !/\S/.test(n.data)) continue;
+      range.selectNodeContents(n);
+      for (const q of range.getClientRects()) {
+        if (q.width <= 0 || q.height <= 0) continue;
+        x0 = Math.min(x0, q.left); y0 = Math.min(y0, q.top); x1 = Math.max(x1, q.right); y1 = Math.max(y1, q.bottom);
+      }
+    }
+    return x1 > x0 ? [r2(x0 - rr.left), r2(y0 - rr.top), r2(x1 - x0), r2(y1 - y0)] : [0, 0, 0, 0];
+  };
   const blend = (top, under) => [0, 1, 2].map(k => Math.round(top[k] * top[3] + under[k] * (1 - top[3])));
   const chain = [];
   for (let a = root.parentElement; a; a = a.parentElement) chain.push(a);
@@ -110,10 +174,11 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
   for (let k = 0; k < all.length && nodes.length <= args.cap; k++) nodes.push(all[k]);
   const index = new Map(), under = [], img = [], els = [], fonts = [], fontIdx = new Map(), refs = {};
   const styles = [], styleIdx = new Map();
-  for (let i = 0; i < nodes.length; i++) {
-    const el = nodes[i];
+  let pseudos = 0;
+  for (let n = 0; n < nodes.length; n++) {
+    const el = nodes[n], i = els.length;   // output index: painted pseudo-elements take slots of their own
     index.set(el, i);
-    const p = i === 0 ? -1 : (index.has(el.parentElement) ? index.get(el.parentElement) : -1);
+    const p = n === 0 ? -1 : (index.has(el.parentElement) ? index.get(el.parentElement) : -1);
     const cs = getComputedStyle(el);
     const b = el.getBoundingClientRect();
     // rendered over laid-out width: a transform or CSS zoom draws text at a size its computed style doesn't show
@@ -143,6 +208,7 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
     const sides = [[cs.borderTopWidth, cs.borderTopColor, cs.borderTopStyle], [cs.borderRightWidth, cs.borderRightColor, cs.borderRightStyle],
                    [cs.borderBottomWidth, cs.borderBottomColor, cs.borderBottomStyle], [cs.borderLeftWidth, cs.borderLeftColor, cs.borderLeftStyle]];
     let bw = 0, bc = [0, 0, 0, 0];
+    const pt = paint(cs, sc);
     for (const [sw, sc, st] of sides) {
       const wv = num(sw);
       if (wv > bw && st !== 'none' && st !== 'hidden') { bw = wv; bc = rgba(sc); }
@@ -187,8 +253,33 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
       r: num(cs.borderTopLeftRadius), sh: cs.boxShadow !== 'none' ? 1 : 0, ds,
       po: Object.hasOwn(POSITION, cs.position) ? POSITION[cs.position] : 0, cl, t,
       rp: REPLACED.has(el.tagName) ? 1 : 0, op: num(cs.opacity), ff, k: kindOf(el), s, bw, bc, bs, bsc,
-      sm: SMOOTHING[cs.webkitFontSmoothing] || 0, sc});
+      sm: SMOOTHING[cs.webkitFontSmoothing] || 0, sc, ps: 0, ap: 0, sd: pt.sd, sl: pt.sl, tb: t ? textBox(el) : [0, 0, 0, 0]});
     if (args.withRefs && el.hasAttribute('data-ref')) refs[el.getAttribute('data-ref')] = i;
+    // painted ::before/::after: synthetic children (their content text is never read)
+    for (const [which, code] of [['::before', 1], ['::after', 2]]) {
+      if (pseudos >= args.maxPseudo || !v) break;
+      const pcs = getComputedStyle(el, which);
+      if (pcs.content === 'none' || pcs.content === 'normal' || pcs.display === 'none') continue;
+      const ppt = paint(pcs, sc);
+      if (!painted(pcs, ppt)) continue;
+      const [qx, qy, qw, qh, ap] = pseudoBox(el, b, cs, pcs, sc);
+      if (!(qw > 0 && qh > 0) || pcs.visibility !== 'visible' || num(pcs.opacity) <= 0) continue;
+      const k = els.length, pbg = rgba(pcs.backgroundColor);
+      under[k] = blend(pbg, under[i]);
+      img[k] = img[i] || (pcs.backgroundImage !== 'none' ? 1 : 0);
+      let pbw = 0, pbc = [0, 0, 0, 0];
+      for (const s of ppt.sd) if (s[0] > pbw) { pbw = s[0]; pbc = s.slice(1); }
+      const ring = ppt.sl.find(l => !l[0] && !l[1] && !l[2] && l[3] > 0) || ppt.sl[0];
+      els.push({i: k, p: i, d: els[i].d + 1, v: 1, x: r2(qx - rr.left), y: r2(qy - rr.top), w: r2(qw), h: r2(qh),
+        c: rgba(pcs.color), bg: pbg, eb: under[k], bi: img[k], fs: els[i].fs, fw: els[i].fw, lh: 0, ls: 0,
+        pd: [0, 0, 0, 0], mg: [0, 0, 0, 0], gp: [0, 0], r: num(pcs.borderTopLeftRadius), sh: ppt.sl.length ? 1 : 0,
+        ds: Object.hasOwn(DISPLAY, pcs.display) ? DISPLAY[pcs.display] : 8,
+        po: Object.hasOwn(POSITION, pcs.position) ? POSITION[pcs.position] : 0, cl: 0, t: 0, rp: 0,
+        op: num(pcs.opacity), ff, k: 0, s: -1, bw: pbw, bc: pbc, bs: ring ? ring.slice(0, 4) : [0, 0, 0, 0],
+        bsc: ring ? ring.slice(4, 8) : [0, 0, 0, 0], sm: els[i].sm, sc, ps: code, ap, sd: ppt.sd, sl: ppt.sl,
+        tb: [0, 0, 0, 0]});
+      pseudos++;
+    }
   }
   const SAMPLE = args.metricSample;
   const r3 = (v) => Number.isFinite(v) ? Math.round(v * 1000) / 1000 : 0;
@@ -201,7 +292,7 @@ CAPTURE_JS = r"""/* __SEKURE_CAPTURE__ */
   const ts = [];
   for (const [f, w, it, fam] of styles) ts.push([f, w, it, ...await sekureMeasure(fam, w, it, SAMPLE)]);
   const de = document.documentElement;
-  const out = {v: 7, fm, ts, vp: {w: innerWidth, h: innerHeight, sw: de.scrollWidth, cw: de.clientWidth},
+  const out = {v: 8, fm, ts, vp: {w: innerWidth, h: innerHeight, sw: de.scrollWidth, cw: de.clientWidth},
     root: {x: r2(rr.left + scrollX), y: r2(rr.top + scrollY), w: r2(rr.width), h: r2(rr.height)},
     total: all.length + 1, fonts, els};
   if (args.withRefs) out.refs = refs;
@@ -347,6 +438,16 @@ def _element(raw: object, count: int, styles: int) -> dict:
     out["bw"] = _number(raw["bw"], 0, 1000)
     for key, length in LIST_KEYS.items():
         out[key] = _color(raw[key], length) if key in COLOR_KEYS else _numbers(raw[key], length)
+    sides = raw["sd"]
+    if not isinstance(sides, list) or len(sides) != 4:
+        raise CaptureError("capture border sides have the wrong shape")
+    out["sd"] = [[_number(_numbers(s, 5)[0], 0, 1000), *_color(s[1:], 4)] for s in sides]
+    layers = raw["sl"]
+    if not isinstance(layers, list) or len(layers) > MAX_LAYERS:
+        raise CaptureError("capture shadow layers have the wrong shape")
+    out["sl"] = [[*_numbers(layer, 9)[:4], *_color(layer[4:8], 4), _integer(layer[8], 0, 1)] for layer in layers]
+    if not 0 <= out["ps"] <= 2 or not 0 <= out["ap"] <= 1:
+        raise CaptureError("capture pseudo-element flags out of range")
     if not 0 <= out["k"] <= KIND_MEDIA:
         raise CaptureError("capture element kind out of range")
     if not 0 <= out["sm"] <= 2:
@@ -373,7 +474,7 @@ def sanitize(raw: object, with_refs: bool = False) -> dict:
         raise CaptureError("capture viewport has unexpected keys")
     if not isinstance(root, dict) or set(root) != {"x", "y", "w", "h"}:
         raise CaptureError("capture root has unexpected keys")
-    if not isinstance(els, list) or not 0 < len(els) <= MAX_ELEMENTS + 1:
+    if not isinstance(els, list) or not 0 < len(els) <= MAX_ELEMENTS + 1 + MAX_PSEUDO:
         raise CaptureError("capture element list has the wrong size")
     if not isinstance(fonts, list) or len(fonts) > MAX_FONTS:
         raise CaptureError("capture font list has the wrong size")
@@ -422,12 +523,29 @@ def _js(template: str, marker: str, value: object) -> str:
 
 def capture_args(selector: str | None, with_refs: bool, delay: int = 0) -> dict:
     return {"selector": selector, "withRefs": with_refs, "cap": MAX_ELEMENTS, "maxFonts": MAX_FONTS, "delay": delay,
-            "metricSample": METRIC_SAMPLE, "maxStyles": MAX_STYLES}
+            "metricSample": METRIC_SAMPLE, "maxStyles": MAX_STYLES,
+            "maxPseudo": MAX_PSEUDO, "maxLayers": MAX_LAYERS}
 
 
 def sample(session: Session, selector: str | None, with_refs: bool = False, delay: int = 0) -> dict:
     raw = session.eval(_js(CAPTURE_JS, "__ARGS__", capture_args(selector, with_refs, delay)), timeout=CAPTURE_TIMEOUT)
     return sanitize(raw, with_refs)
+
+
+def position(cap_: dict, n: int) -> int:
+    """List position of DOM node n (e<n> on the map and in manifests): painted pseudo-elements take list slots of
+    their own (schema 8), node numbers don't count them. len(els) when there is no such node."""
+    els = cap_["els"]
+    if not any(e.get("ps") for e in els):
+        return n if 0 <= n < len(els) else len(els)
+    nodes = [e["i"] for e in els if not e.get("ps")]
+    return nodes[n] if 0 <= n < len(nodes) else len(els)
+
+
+def node_number(cap_: dict, index: int) -> int:
+    """The e<N> number of the element at list position `index` (its pseudo-elements share it)."""
+    els = cap_["els"]
+    return sum(1 for e in els[:index + 1] if not e.get("ps")) - 1
 
 
 def label_targets(cap: dict, prefix: str = "e") -> list[list]:
@@ -437,7 +555,7 @@ def label_targets(cap: dict, prefix: str = "e") -> list[list]:
     els = cap["els"]
     picked = []
     for el in els[1:]:
-        if not el["v"] or el["d"] > LABEL_MAX_DEPTH or el["w"] * el["h"] < area * LABEL_MIN_AREA:
+        if el.get("ps") or not el["v"] or el["d"] > LABEL_MAX_DEPTH or el["w"] * el["h"] < area * LABEL_MIN_AREA:
             continue
         parent = els[el["p"]] if el["p"] >= 0 else None
         if parent and all(abs(el[k] - parent[k]) <= 1 for k in ("x", "y", "w", "h")):
@@ -445,7 +563,7 @@ def label_targets(cap: dict, prefix: str = "e") -> list[list]:
         picked.append(el)
     picked = sorted(picked, key=lambda e: -e["w"] * e["h"])[:MAX_LABELS]
     picked.sort(key=lambda e: e["i"])
-    return [[f"{prefix}{el['i']}", round(root["x"] + el["x"], 1), round(root["y"] + el["y"], 1), round(el["w"], 1),
+    return [[f"{prefix}{node_number(cap, el['i'])}", round(root["x"] + el["x"], 1), round(root["y"] + el["y"], 1), round(el["w"], 1),
              round(el["h"], 1), (el["i"] * 47) % 360, LABEL_PX] for el in picked]
 
 

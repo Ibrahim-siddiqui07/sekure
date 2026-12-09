@@ -171,7 +171,7 @@ def media(session: Session, out_dir: Path, width: str, ref_shot: Path, master_sh
     """Findings and a record for every photo, video or avatar of the reference in a paired region."""
     from . import precision
 
-    in_ref = {r.id: r.index for r in regions if r.index < len(ref["els"])}
+    in_ref = {r.id: cap.position(ref, r.index) for r in regions if cap.position(ref, r.index) < len(ref["els"])}
     in_master = {r.id: master["refs"][r.id] for r in regions if r.id in master.get("refs", {})}
     r_owner, m_owner = precision.owners(ref, in_ref), precision.owners(master, in_master)
     jobs, findings = [], []
@@ -239,7 +239,7 @@ def pick(run_id: str, at: tuple[float, float] | None = None, width: str | None =
 
 def _region_index(run_id: str, region: str, data: dict) -> int:
     if region.startswith("e") and region[1:].isdigit():
-        index = int(region[1:])
+        index = cap.position(data, int(region[1:]))
     else:
         from .inspector import _round_inputs
 
@@ -247,7 +247,7 @@ def _region_index(run_id: str, region: str, data: dict) -> int:
         found = next((r for r in regions if r.id == region), None)
         if found is None:
             raise cap.CaptureError(f"region {region!r} is not e<N> or an id in the latest round's manifest")
-        index = found.index
+        index = cap.position(data, found.index)
     if not 0 <= index < len(data["els"]):
         raise cap.CaptureError(f"region {region} is not in the capture")
     return index

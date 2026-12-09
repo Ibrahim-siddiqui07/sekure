@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import fsutil
+from . import capture as cap
 from . import inventory, inspector, precision
 from .tokens import SPACE_ABS, SPACE_REL, TEXT_ABS, TEXT_REL, cluster
 
@@ -127,7 +128,7 @@ def content_kinds(cap: dict, index: int) -> dict:
     count = depth = 0
     for i in (index, *subtree(cap, index)):
         el = els[i]
-        if not el["v"]:
+        if not el["v"] or el.get("ps"):   # pseudo-element paint is checked as boxes, not counted as content
             continue
         if i != index:
             count += 1
@@ -223,9 +224,9 @@ def _count(kinds: dict[str, int], kind: str, found: list[str]) -> None:
         kinds[kind] = kinds.get(kind, 0) + len(found)
 
 
-def _pair(region: Region, ref: dict, master: dict,
-          owned: tuple[dict, dict] = ({}, {})) -> tuple[dict, list[str], list[str], list[float]]:
-    label, index, ident = region.label, region.index, region.id
+def _pair(region: Region, ref: dict, master: dict, owned: tuple[dict, dict] = ({}, {}),
+          widest: bool = True) -> tuple[dict, list[str], list[str], list[float]]:
+    label, index, ident = region.label, cap.position(ref, region.index), region.id
     name = f"{ident} ({label})"
     pair = {"id": ident, "ref": label, "pos": None, "size": None, "pos_px": None, "size_px": None, "cols": None,
             "density": None, "type": None, "style": None, "details": None, "elements": None, "decorative": region.decorative, "passed": True}
@@ -278,7 +279,8 @@ def _pair(region: Region, ref: dict, master: dict,
         _count(kinds, "type thickness", type_findings)
         notes += type_notes
         scores += type_scores
-        element_findings, pair["elements"] = inspector.check_region(name, ident, ref, index, master, m_index, owned)
+        element_findings, pair["elements"] = inspector.check_region(name, ident, ref, index, master, m_index, owned,
+                                                                         placement=widest)
         findings += element_findings
         for kind, count in pair["elements"]["kinds"].items():
             kinds[kind] = kinds.get(kind, 0) + count
@@ -296,7 +298,8 @@ def _pair(region: Region, ref: dict, master: dict,
     return pair, findings, notes, scores
 
 
-def compare_width(ref: dict, master: dict, regions: list[Region]) -> dict:
+def compare_width(ref: dict, master: dict, regions: list[Region], widest: bool = True) -> dict:
+    """`widest`: placement inside frames is gated only at the widest width (narrower ones reflow with the copy)."""
     findings: list[str] = []
     notes: list[str] = []
     scores: list[float] = []
@@ -311,13 +314,14 @@ def compare_width(ref: dict, master: dict, regions: list[Region]) -> dict:
         findings.append(f"section height off by {height:.1f}% / {height_px:.0f}px ({master_h:.0f} vs {ref_h:.0f}px, "
                         f"limits {SIZE_LIMIT_PCT:g}%, {ABS_LIMIT_PX:g}px)")
     pairs = []
-    skip = (_decorative_insides(ref, [r.index for r in regions if r.decorative]),
+    skip = (_decorative_insides(ref, [cap.position(ref, r.index) for r in regions if r.decorative]),
             _decorative_insides(master, [master.get("refs", {}).get(r.id, -1) for r in regions if r.decorative]))
-    in_ref = {r.id: r.index for r in regions if not r.decorative and r.index < len(ref["els"])}
+    in_ref = {r.id: cap.position(ref, r.index) for r in regions
+              if not r.decorative and cap.position(ref, r.index) < len(ref["els"])}
     in_master = {r.id: master["refs"][r.id] for r in regions if not r.decorative and r.id in master.get("refs", {})}
     owned = (precision.owners(ref, in_ref), precision.owners(master, in_master))
     for region in regions:
-        pair, pair_findings, pair_notes, pair_scores = _pair(region, ref, master, owned)
+        pair, pair_findings, pair_notes, pair_scores = _pair(region, ref, master, owned, widest)
         if "kinds" not in pair:     # missing or hidden: the region could not be compared
             _count(kinds, "region missing", pair_findings)
         for kind, count in pair.pop("kinds", {}).items():
@@ -344,7 +348,7 @@ def compare_width(ref: dict, master: dict, regions: list[Region]) -> dict:
 def compare(ref_caps: dict[str, dict], master_caps: dict[str, dict], regions: list[Region]) -> dict:
     widths = sorted(set(ref_caps) & set(master_caps), key=int, reverse=True)
     missing = sorted(set(ref_caps) - set(master_caps), key=int, reverse=True)
-    per = {w: compare_width(ref_caps[w], master_caps[w], regions) for w in widths}
+    per = {w: compare_width(ref_caps[w], master_caps[w], regions, widest=w == widths[0]) for w in widths}
     scores = [r["score"] for r in per.values()]
     return {"passed": bool(per) and not missing and all(r["passed"] for r in per.values()),
             "score": round(sum(scores) / len(scores)) if scores else 0, "widths": per, "missing_widths": missing,

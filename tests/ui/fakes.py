@@ -73,6 +73,9 @@ elif cmd == "eval":
         count = int(script.split("__SEKURE_PALETTE__ ", 1)[1].split(" ", 1)[0])
         crops = json.loads(env.get("FAKE_AB_PALETTE", "null")) or [[[200, 120, 60, 90], [30, 30, 30, 10]]] * count
         result = [[sum(b[3] for b in crop) + int(env.get("FAKE_AB_PALETTE_REST", "0")), crop] for crop in crops]
+    elif "__SEKURE_STRUCTURES__" in script:
+        count = int(script.split("__SEKURE_STRUCTURES__ ", 1)[1].split(" ", 1)[0])
+        result = json.loads(env.get("FAKE_AB_STRUCTURES", "null")) or [[] for _ in range(count)]
     elif "__SEKURE_SSIM__" in script:
         count = int(script.split("__SEKURE_SSIM__ ", 1)[1].split(" ", 1)[0])
         result = [float(env.get("FAKE_AB_SSIM", "0.97"))] * count

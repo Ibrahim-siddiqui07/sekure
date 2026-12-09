@@ -35,6 +35,51 @@ def diffs(ref_texts, master_texts, ref_boxes=None, master_boxes=None, tokens=Non
     return inspector.region_diffs("plan-2", ref, 1, master, master["refs"]["plan-2"], tokens=tokens)
 
 
+def test_an_element_moved_inside_its_frame_is_a_placement_diff():
+    moved = diffs(REF, [MONTHLY, YEARLY, dict(PRICE, x=30), SUFFIX, BODY])["diffs"]
+    assert [(d["prop"], d["have"], d["want"]) for d in moved] == [("placement", "x+6", "x+0")]
+    assert inspector.kind(moved[0]) == "position"
+
+
+def test_placement_is_gated_at_the_widest_width_only():
+    from sekure.ui import match
+    regions = match.load_manifest({"regions": [{"ref": "e1", "id": "plan-2"}]})
+    moved = plan([MONTHLY, YEARLY, dict(PRICE, x=30), SUFFIX, BODY], refs=True)
+    out = match.compare({"1440": plan(REF), "390": plan(REF)}, {"1440": moved, "390": moved}, regions)
+    assert any("placement x+6" in f for f in out["widths"]["1440"]["findings"])
+    assert not any("placement" in f for f in out["widths"]["390"]["findings"])
+
+
+def test_a_text_under_a_wider_neighbour_nudged_sideways_is_a_placement_diff():
+    title = dict(x=24, y=20, w=60, h=20, t=1, fs=14, fw=500, c=WHITE)
+    body = dict(x=24, y=48, w=270, h=40, t=1, fs=13, fw=400, c=GREY)
+    out = diffs([title, body], [dict(title, w=66), dict(body, x=30)])["diffs"]
+    assert [(d["prop"], d["have"]) for d in out] == [("placement", "x+6")]
+    assert diffs([title, body], [dict(title, w=53), body])["diffs"] == []
+
+
+def test_flow_after_wider_content_is_not_a_placement_diff():
+    wider = diffs(REF, [dict(MONTHLY, w=70), dict(YEARLY, x=110), PRICE, SUFFIX, BODY])["diffs"]
+    assert [d["prop"] for d in wider] == []
+    centred = diffs(REF, [MONTHLY, YEARLY, PRICE, SUFFIX, dict(BODY, x=34, w=250)])["diffs"]
+    assert [d["prop"] for d in centred] == []
+
+
+def test_far_pairs_are_not_placement_diffs():
+    assert diffs(REF, [MONTHLY, YEARLY, dict(PRICE, y=110), SUFFIX, BODY])["diffs"] == []
+
+
+def test_inline_and_approximate_boxes_have_no_placement():
+    assert diffs(REF, [MONTHLY, YEARLY, dict(PRICE, x=30, ds=2), SUFFIX, BODY])["diffs"] == []
+    assert diffs(REF, [MONTHLY, YEARLY, dict(PRICE, x=30, ap=1), SUFFIX, BODY])["diffs"] == []
+
+
+def test_a_master_control_pairs_with_a_plain_reference_box():
+    ring = dict(x=24, y=240, w=200, h=34, sl=[[0, 0, 0, 1, 40, 40, 40, 1, 1]])
+    out = diffs(REF, REF, [ring], [dict(ring, k=1, sl=[[0, 0, 0, 1, 40, 40, 40, 1, 0]])])
+    assert [p["kind"] for p in out["pairs"] if p["ref"] and p["master"] and p["ref"]["box"][1] == 240] == ["box"]
+
+
 def test_identical_region_has_no_diffs():
     assert diffs(REF, REF)["diffs"] == []
 
@@ -188,8 +233,14 @@ def test_inspect_and_fixlist_read_the_latest_round(tmp_path, monkeypatch):
         "manifest": str(manifest), "round": 1, "gates": [{"name": "focus", "passed": False, "notes": [],
                                                            "findings": [{"file": "m.html", "line": 0,
                                                                          "message": "no :focus-visible style"}]}],
-        "match": {"widths": {"1440": {"findings": ["type scale: master 13px has no reference size"]}}}}))
+        "match": {"widths": {"1440": {"findings": [
+            "type scale: master 13px has no reference size",
+            "plan-2 (e1): edge missing: horizontal 320 px at y=75 (x 0-320), 1px #323232 as seen (reference shadow)",
+            "plan-2 (e1): structure missing: 1px lighter line, horizontal 320 px at y=75 (x 0-320), 17 levels (have none)",
+            "plan-1 (e0): structure missing: edge, horizontal 40 px at y=5 (x 0-40), darker below/right by 9 levels"]}}}}))
     listing = inspector.inspect(run, "plan-2")
+    assert [f.split(":")[1].strip() for f in listing["lines"]] == ["edge missing", "structure missing"]
+    assert "lines and bands (from the round's check):" in inspector.render_inspect(listing)
     assert listing["width"] == "1440" and len(listing["pairs"]) == 5 and len(listing["diffs"]) == 1
     text = inspector.render_inspect(listing)
     assert "plan-2 at 1440px" in text and "color: var(--color-4) /* want #8a8f98, have #f2f2f2 */" in text
