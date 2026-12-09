@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from sekure import cli, paths
+from sekure import __version__, cli, paths
 
 
 @pytest.fixture
@@ -20,7 +20,7 @@ def env(tmp_path, skills_root, monkeypatch):
 
 def test_version(capsys):
     assert cli.main(["version"]) == 0
-    assert capsys.readouterr().out.strip() == "0.1.0"
+    assert capsys.readouterr().out.strip() == __version__
 
 
 def test_init_dry_run_then_apply(env, capsys, tmp_path):

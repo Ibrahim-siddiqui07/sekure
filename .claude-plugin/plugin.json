@@ -1,7 +1,7 @@
 {
   "name": "sekure",
   "description": "Agent harness for clean, secure, low-slop code shipped fast: lean rules, auto-routed skills, 4by1 review panel, onboarding profiles.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "keywords": [
     "skills",
