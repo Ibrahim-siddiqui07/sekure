@@ -433,3 +433,111 @@ Findings by kind per round.
   - The 24 px avatar's warm face covers about 10% in small buckets under 10% each, so the media rule doesn't require it.
   - The third tool icon is dimmer in the reference; svg colours are not compared.
   - The orange status dot is a pseudo-element, which the capture doesn't see. The master draws it the same way, with a colour from `pick`.
+
+## UI-2.6 as built
+The user found two misses in cal.com round 8 that the checks passed: the 1 px separator between header and body in the workflow step cards, and the grey highlight bar on one code line. Plan: `docs/plans/2026-12-08-ui-2-6-structure-and-generality.md`. No rule is keyed to a site.
+
+### Step 0: what the reference draws (numbers only)
+- **Divider:** `box-shadow: inset 0 1px 0 0 rgba(255,255,255,.078)` on the step body. It is an inset shadow on a 1 px-thick box, which box pairing skipped, and offset shadows were not treated as edges.
+- **Highlight bar:** a `span::before`, absolute at inset 0 inside the position-relative code line, 586x21.59, `rgba(255,255,255,.08)`. `elementsFromPoint` only returns the line, and the capture didn't see pseudo-elements.
+
+### A: capture schema 8 (`CAPTURE_CODE` 6)
+- **`sd`:** per-side borders, `[w, r, g, b, a]` x4, scaled by the render scale.
+- **`sl`:** up to 3 box-shadow layers `[x, y, blur, spread, r, g, b, a, inset]`, sharp edges (blur ≤ 1 px) first.
+- **Pseudo-elements:** a painted `::before`/`::after` (background, border, shadow or background image; never its `content`) is an element of its own right after its parent (`ps` 1 or 2), capped at 200 per capture.
+  - An absolute or fixed one gets its box from the used insets against its containing block.
+  - An in-flow one gets its parent's content box and `ap = 1`, because its place is a guess.
+- **`tb`:** the text glyph box (union of Range client rects), used as a tight text mask.
+- **Numbering:** `e<N>` stays the DOM node number. `capture.position()` and `node_number()` convert between node numbers and list positions, so manifests are unchanged.
+
+### B: DOM edges (`lines.py`)
+- **Segments:** each region's lines in region coordinates. They come from border sides, sharp shadow edges (offset or spread of 1–2 px, inside when inset, outside otherwise) and thin painted boxes (≤ 2.5 px, `<hr>` and pseudo-elements), at least 24 px long. Colour is as seen, blended over the backdrop.
+- **Matching:** same orientation; position within max(4 px, 3%) of the region; length within 15%; nearest first. A colour cost of ΔE/200 breaks ties between lines a pixel apart. Matching is by place, not by "the same side of the paired box", so a divider drawn as a border can pair with one drawn as a shadow, pseudo-element or `<hr>`.
+- **Findings (kind `edge`):** missing, colour as seen ΔE > 3, width off by > 0.5 px. Each comes with suggested CSS for the master element. A DOM line the master draws in another way, such as a gradient, is excused when the master's pixels have a line in that place.
+- Text-holding boxes count as boxes, and thin boxes (≤ 2 px) and the region root stay out of box pairing (they are lines).
+- **Inventory:** approximate boxes (`ap`) pair by kind and size, not by place.
+- **Placement** (kind `position`; added after the mutation harness caught 0 of 6 nudges). A paired text or box is misplaced when both of these hold:
+  - it sits more than 4 px off on its best-aligned anchor (start, centre or end) inside its nearest paired ancestor;
+  - and, along the flow, it is more than 4 px off from where it sits after its previous paired neighbour (the gap on that axis; the tops for side-by-side neighbours).
+
+  Copy of another length moves the next chip or token but keeps the gap, so it passes. A box above says nothing about the horizontal place, so across rows only the frame counts (a fix found by the held-out run). Inline boxes (they move with the copy) and approximate pseudo boxes are skipped. Offsets over 24 px are left to the inventory and region checks, because such a pair is likely two different elements. Placement is gated at the widest width only, like the pixel structures, because narrower widths reflow with the copy. At 768 and 390 the cal.com master has 6–7 px content-driven offsets, and pricing has a feature icon 11 px lower where its copy wraps.
+  - The old inventory tests allowed an icon to drift by (11, 7) px. Whole-check findings now flag that as placement; the inventory's own tolerance is unchanged, and its tests read inventory findings only.
+- **Box pairing:** a master control may pair with a plain reference box (only icons and media keep their own class). The reference drew a widget as a ringed `div` and the master as a `button`, so the box paired with a text 43 px away.
+
+### C: pixel structures (`lines.py`, in the browser canvas)
+- **What is read:** each paired region's crop, padded 3 px, at the widest width only. Text glyph boxes, icons and media are masked with 2 px of padding. **Each side is masked wherever either side is**, mapped through the region origins, so an image on one side can't shorten a line.
+- **Edges:** an edge is a run of luminance steps between neighbouring rows (or columns) at least min(48 px, 40% of the region) long. Same-sign steps in neighbouring rows merge (antialiasing), and collinear pieces within 8 px join. A thin line is two opposite edges.
+- **Hysteresis:** steps are collected at half the step on both sides, so an antialiased edge sums over the same rows. A reference edge needs a full step at its peak; a master edge needs half.
+- **Matching:** each reference edge needs a master edge with the same orientation and sign, position within max(4 px, 3%), length within 15%, and contrast within a ratio of 1.6.
+- **Findings (kind `structure`):** "structure missing: 1px lighter line …" when both edges of a line are absent, "structure missing: edge …" otherwise, and "structure contrast" for a weak or strong edge. They are shown in `fixlist` and in `inspect` under "lines and bands".
+- **Calibration** (step in luminance levels 0–255; structure findings counted with the contrast ratio off and after de-duplication against DOM edge findings; pricing is the round-4 stored 3-plan screenshots and cal.com is round 8 recaptured at schema 8):
+
+| Step | pricing structures ref/master, findings | cal.com r8 structure findings | cal.com matched contrast ratios > 1.4 |
+|---|---|---|---|
+| 2–2.5 | 34/34, 0 | – | – |
+| 3 | 34/34, 0 | 3 | 34 (up to 5.3: real ring differences) |
+| 4 | 34/34, 0 | 3 | 25 (up to 3.2) |
+| **6** | 34/34, 0 | 3 missing: the band's two edges and the code block's under-edge (the divider's two pixel lines are named by its DOM `edge missing` findings and de-duplicated) | 19 (1.78–1.93: the opaque rings the user also saw) |
+| 8 | 34/34, 0 | 3 | 19 |
+
+  - The pricing control has no noise at any step down to 1: its largest matched contrast ratio is 1.17.
+  - The divider is about 17 levels in one row, or 8.5 + 8.5 when antialiased over two. The band's edges are about 19 levels.
+  - A step of 6 keeps both with a margin. Lower steps add only antialiasing pairs, with ratios up to 5.3 at a step of 3.
+  - The contrast ratio of 1.6 sits between noise (≤ 1.17 on pricing, ≤ 1.44 on matched cal.com lines that are alike) and real differences (≥ 1.74).
+- **Known limits:**
+  - A capture without `tb` (schema ≤ 7) masks whole text elements. With shared masks, those boxes hide lines on both sides, so recapture old references.
+  - A band drawn as a gradient in the master against a background in the reference gives a DOM background finding even when the pixels match.
+
+### D: proof of generality (2026-12-09)
+- **Fixtures** (`tests/ui/linepages.py`, `test_ui_lines.py`, real browser): one divider drawn six ways (border side, inset shadow, offset shadow, `::before`, gradient, `<hr>`) and one band drawn three ways (background, `::before`, gradient). Each is caught when missing from the master: by the pixel check always, and by the DOM check except for gradients. Any drawing method is accepted for any other. Identical pages give no findings.
+- **Mutation harness** (`evals/ui_mutation.py`, a dev script; tests in `tests/ui/test_ui_mutation.py`).
+  - It works on a copy of the run and adds one CSS rule per mutation to a copy of the master.
+  - Every divider and band is tried, plus up to 6 per other kind (seed 7). Dividers are single-side edge groups: a border side, a sharp shadow edge, or a thin box or pseudo-element.
+  - A mutation counts only when it changes pixels (more than 2 levels on at least 4 pixels, any width).
+  - It is caught when a match finding the unmutated master lacks names its region or a region around it.
+
+| Run | divider | band | border | background | text colour | fill colour | weight | shift | overall |
+|---|---|---|---|---|---|---|---|---|---|
+| cal.com, before placement | 5/5 | 2/2 | 6/6 | 6/6 | 6/6 | 5/6 | 5/6 | 0/6 | 35/43 (81.4%) |
+| cal.com, with placement | 5/5 | 2/2 | 6/6 | 6/6 | 6/6 | 5/6 | 5/5 | 3/4 | 38/40 (95.0%) |
+| cal.com, final code | 5/5 | 2/2 | 6/6 | 6/6 | 6/6 | 5/6 | 4/4 | 3/4 | 37/39 (94.9%) |
+| held-out (Clerk), as measured | 4/4 | none | 4/4 | 2/5 | 3/3 | 6/6 | 4/4 | 1/3 | 24/29 (82.8%) |
+| held-out after the fix it found (not a held-out rate) | 4/4 | none | 4/4 | 2/5 | 3/3 | 6/6 | 4/4 | 2/3 | 25/29 (86.2%) |
+
+  - **Left over, cal.com:**
+    - A 6 px nudge of a calendar cell drawn at 0.46 scale is 2.8 px on screen, below the 4 px limit.
+    - A ΔE 5 change of a photo stand-in passes, because media placeholders are compared at ΔE 10 by design.
+    - The last two cal.com runs differ in their denominator: one weight mutation changed pixels in one run and not the other. The first run also counted 61 changed pixels on mutations that should change nothing (a glyph icon, an inline box), so render noise reaches the changed-pixel test.
+  - **Held-out:**
+    - The four "dividers" are the cards' `0 1px 1px` drop-shadow layers, caught as region style. It is weak evidence for dividers, and the section has no band-shaped box.
+    - The background misses are a 2%-alpha tile fill (ΔE about 1.6 as seen, under the ΔE 3 limit) and two avatar circles hidden under their photos (about 75 edge pixels).
+    - The first held-out run found a placement bug: the gap to a neighbour in the row above excused a horizontal nudge. It is fixed (only the frame counts across rows).
+    - The other shift miss is a header link whose placeholder is narrower: its centre lines up after a 6 px nudge. The best-anchor rule can't tell that apart from centred content.
+- **Pricing false-positive control.** On the stored round-4 screenshots (3 plans; the live page now has 4), the pixel check finds 34 reference edges and 0 findings. The DOM edge check and placement find 0 at 1440 between the schema-6 reference capture and the round-4 master capture.
+- **Held-out section:** Clerk's multi-tenancy block (`#b2b-saas`, 213 elements, light theme), picked after the checks were frozen, run `20261209-004350-fa13ce`.
+
+| Round | Findings by kind |
+|---|---|
+| 1 | density 15, edge 33, font 1, gate contrast 24, inventory 17, media 9, position 9, size 10, ssim 2, structure 2, type thickness 32, unpaired text 30 |
+| 2 | density 15, edge 22, font 1, inventory 9, media 9, size 3, ssim 2, structure 2, text colour 15, type thickness 30, unpaired text 18 |
+| 3 | edge 6, font 1, gate contrast 9, inventory 15, region style 6, ssim 1, structure 1, text colour 24, type thickness 24 |
+| 4 | font 1, ssim 1, text colour 24, type thickness 24 |
+| 5 | font 1, text colour 24, type thickness 24 |
+
+  Stopped at round 5 of 8. No master change closes what is left:
+  - **The font:** the brand face is a commercial Suisse cut, and Golos Text is 7% heavier in stem. Closing it needs the brand files or the user's acceptance.
+  - **The role tabs:** the reference draws them at #b7b8c2 on white (2:1), which the contrast gate refuses, so the master uses a darker grey.
+  - **The selected tab's label:** captured as #b7b8c2 but seen as about #4a493f. Another layer draws over it, so the computed colour is not what is on screen. That is the same class of blind spot as the user's original two misses; not fixed, because it was found on held-out data.
+  - Also seen: density and the contrast gate still count opacity-0 layers, such as the reference's closed organisation menu.
+- **cal.com loop** (run `20261209-000000-ca126d`, continued from round 8 of the UI-2.5 run with a schema-8 recapture):
+
+| Round | Findings by kind |
+|---|---|
+| 1 | background 3, edge 135, inventory 1, structure 28: both user misses found (the step-card divider as `edge missing` and as a 1 px lighter line; the code band as a background ΔE 8.0 and as two band edges) |
+| 2 | edge 2, inventory 1, structure 19 |
+| 3 | inventory 1, structure 9 |
+| 4–5 | structure 19 then 6: the edge matching was reworked (edges one by one, shared masks, hysteresis) |
+| 6 | 0: passes the checks |
+| 7 (final code: placement, box classes) | 0: passes the checks |
+
+  The master changed only through findings: translucent white edge rings and the top highlight, the step-body divider, the code block's three shadow layers, the code-line band, the separators between grouped buttons, and the inset ring on the tool group. The round-5 inventory finding was an approximate pseudo box (fixed in the checker, not the master).
