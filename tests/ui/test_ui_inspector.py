@@ -50,6 +50,14 @@ def test_placement_is_gated_at_the_widest_width_only():
     assert not any("placement" in f for f in out["widths"]["390"]["findings"])
 
 
+def test_a_text_under_a_wider_neighbour_nudged_sideways_is_a_placement_diff():
+    title = dict(x=24, y=20, w=60, h=20, t=1, fs=14, fw=500, c=WHITE)
+    body = dict(x=24, y=48, w=270, h=40, t=1, fs=13, fw=400, c=GREY)
+    out = diffs([title, body], [dict(title, w=66), dict(body, x=30)])["diffs"]
+    assert [(d["prop"], d["have"]) for d in out] == [("placement", "x+6")]
+    assert diffs([title, body], [dict(title, w=53), body])["diffs"] == []
+
+
 def test_flow_after_wider_content_is_not_a_placement_diff():
     wider = diffs(REF, [dict(MONTHLY, w=70), dict(YEARLY, x=110), PRICE, SUFFIX, BODY])["diffs"]
     assert [d["prop"] for d in wider] == []

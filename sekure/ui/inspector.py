@@ -309,9 +309,11 @@ def _placement_diffs(region: str, ref: dict, master: dict, matched: dict[int, in
         off = []
         for axis, (p, size) in enumerate((("x", "w"), ("y", "h"))):
             delta = _offset(a, r_els[fa], b, m_els[fb], axis)
-            if flows:
+            # the gap to the neighbour counts along the flow only: across rows (x after a box above) it says nothing
+            beside = flows and r_els[pa]["y"] + r_els[pa]["h"] > a["y"]
+            if flows and (p == "y" or beside):
                 gap = (b[p] - m_els[pb][p] - m_els[pb][size]) - (a[p] - r_els[pa][p] - r_els[pa][size])
-                if p == "y" and r_els[pa]["y"] + r_els[pa]["h"] > a["y"]:   # side by side: compare the tops
+                if p == "y" and beside:   # side by side: compare the tops
                     gap = (b["y"] - m_els[pb]["y"]) - (a["y"] - r_els[pa]["y"])
                 delta = min(delta, gap, key=abs)
             off.append(round(delta, 1))
