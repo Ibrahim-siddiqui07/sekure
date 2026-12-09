@@ -1,6 +1,6 @@
 # Handoff: Sekure (2026-12-07)
 
-Read this first in a new session. The repo is `~/Developer/agents/sekure` and is published at github.com/Ibrahim-siddiqui07/sekure. `main` is at dcbb696 or later and CI is green.
+Read this first in a new session. The repo is `~/Developer/agents/sekure` and is published at github.com/Ibrahim-siddiqui07/sekure. `main` is at UI-2.6's merge or later and CI is green.
 
 ## Done
 - **Phase 1 (Foundation):** core rules (`sekure/templates/agents_core.md`), 13 skills (including `plan`), 5 agents (scout plus the 4by1 panel), profiles and presets, onboarding (`sekure detect/init`), doctor/setup (reuses tools already on PATH and the system Chrome), status line, off switch, routing hint, and a CLI shim at `bin/sekure`. Always-on cost is about 1.9k tokens.
@@ -56,6 +56,9 @@ Read this first in a new session. The repo is `~/Developer/agents/sekure` and is
      - Per-element fidelity: texts pair by position (not as sets), with colour ΔE ≤ 3, exact weight, size within 0.5 px and letter-spacing within 0.01em. Boxes pair with background and border colour ΔE ≤ 3. Font smoothing and render scale (transforms and zoom) are captured (schema 7). Media placeholders must carry the reference's main colours.
      - Clean-room allows a widget's pattern (selected cells, start weekday, counts), never its labels. The judge goes region by region with a six-item checklist.
      - Proofs: cal.com passes (rounds 7 and 8 and a verify run). Pricing stops at a 2.1% font-width gap (limit 2%) that needs the brand font or the user's acceptance. Leftovers are listed in the spec's "UI-2.5 as built".
+   - **UI-2.6 merged:** capture schema 8 records border sides, up to 3 shadow layers (with inset) and painted `::before`/`::after`. Lines and bands are checked through DOM edges plus a pixel-structure check (text and media masked). Placement of paired elements is checked too. `evals/ui_mutation.py` measures catch rates.
+     - cal.com passes the checks, and both misses the user found by eye (the code-line bar and the step-card dividers) were found by the checks and fixed by the loop. Mutation catch rate: 94.9% (dividers 5/5, bands 2/2). Pricing: 0 new findings.
+     - Held-out section from a new website (Clerk B2B): 82.8% catch rate. It stops at a font gap (commercial brand font) and a contrast-gate conflict. The held-out run also found a capture blind spot: text whose colour as seen differs from its computed colour because another layer draws over it. Not fixed yet. Next: a band-heavy second held-out.
    - **Known, slop:** on CPython 3.12 and 3.14 (3.14.5 included; 3.15 is fine), `ast.parse` is quadratic on long invalid f-string input (1 MB takes about 2.7 s), so `test_slop_comment_scanner_is_linear[slop.handlers.python]` fails locally on those versions. CI runs 3.11 and 3.13 and passes. Follow-up: cap or guard the handler parse on affected versions.
    - Next: UI-3 (polish and brief modes, plus the directions, brief-expansion and one-question steps from `docs/research/research-creativity-and-intent.md`) and UI-4 (extract a design system).
 6. **Later phases:** 5 (automatic 4by1 triggers and model routing; also the deferred "starter prompts" and "prompt nudge" ideas), 6 (vault learning loop and integrations registry).
