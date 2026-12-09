@@ -42,6 +42,8 @@ def _painted(colour: list[float]) -> bool:
 def _bordered(el: dict) -> bool:
     if el.get("bw", 0) > 0 and _painted(el.get("bc", [0, 0, 0, 0])):
         return True
+    if any(layer[2] <= 1 and (layer[0] or layer[1] or layer[3]) and layer[7] > 0 for layer in el.get("sl", [])):
+        return True     # an edge or ring drawn with box-shadow (schema 8)
     x, y, blur, spread = el.get("bs", [0, 0, 0, 0])
     return not (x or y or blur) and spread > 0 and _painted(el.get("bsc", [0, 0, 0, 0]))
 
@@ -136,6 +138,11 @@ def _salient(el: dict) -> bool:
     return _painted(el["bg"]) or _bordered(el) or el["k"] in (1, 3, 4) or bool(el.get("bi"))
 
 
+def _line(el: dict) -> bool:
+    """A box this thin is a line: the lines check compares it (any drawing method), not the box pairing."""
+    return min(el["w"], el["h"]) <= RULE_PX
+
+
 def _own_box(el: dict) -> bool:
     """A painted box that is not the inventory's (bordered boxes, controls, and painted boxes up to 48 px are
     checked there for presence and position)."""
@@ -155,10 +162,13 @@ def _box_fits(a: dict, b: dict) -> bool:
 def selector(cap_: dict, index: int) -> str:
     """A CSS selector for a master element: its nearest data-ref ancestor, then :nth-child steps."""
     els = cap_["els"]
+    if els[index].get("ps"):   # painted pseudo-elements are addressed through their parent
+        return selector(cap_, els[index]["p"]) + ("::before" if els[index]["ps"] == 1 else "::after")
     names = {i: name for name, i in (cap_.get("refs") or {}).items()}
     children: dict[int, list[int]] = {}
     for el in els:
-        children.setdefault(el["p"], []).append(el["i"])
+        if not el.get("ps"):
+            children.setdefault(el["p"], []).append(el["i"])
     steps, at = [], index
     while at >= 0 and at not in names:
         parent = els[at]["p"]
@@ -272,7 +282,8 @@ def region_diffs(region: str, ref: dict, r_index: int, master: dict, m_index: in
     m_els = region_elements(master, m_index, *((owners[1], ident) if owners else ()))
     pairs, diffs, both = [], [], []
     for kind, fits, r_pick, m_pick in (("text", _text_fits, lambda e: e["t"], lambda e: e["t"]),
-                                       ("box", _box_fits, lambda e: not e["t"] and _salient(e), lambda e: not e["t"])):
+                                       ("box", _box_fits, lambda e: _salient(e) and not _line(e) and e["i"] != r_index,
+                                        lambda e: not _line(e) and e["i"] != m_index)):   # the root is the region style's
         for r, m in _pair([e for e in r_els if r_pick(e)], [e for e in m_els if m_pick(e)], r_region, m_region, fits):
             if kind == "box" and m is not None and r is None and not _salient(m):
                 continue    # master wrappers have no reference partner by design

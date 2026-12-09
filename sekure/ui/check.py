@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import capture as cap
 from . import fonts as fontlib
-from . import gates, match, palette, similarity
+from . import gates, lines, match, palette, similarity
 from .browser import Session
 
 MASTER_ROOT = '[data-ref="root"]'
@@ -168,7 +168,7 @@ def check(master: Path, run_id: str, manifest: Path | None = None,
             images[key] = str(render_compare(session, Path(reference["widths"][key]["shot"]),
                                              Path(master_caps[key]["shot"]), key, directory))
         matched = match.compare(reference["widths"], master_caps, regions)
-        sims, zooms, media = {}, {}, {}
+        sims, zooms, media, structures = {}, {}, {}, {}
         for key, result in matched["widths"].items():
             ref_shot, master_shot = Path(reference["widths"][key]["shot"]), Path(master_caps[key]["shot"])
             sims[key] = similarity.measure(session, directory, key, ref_shot, master_shot,
@@ -182,6 +182,14 @@ def check(master: Path, run_id: str, manifest: Path | None = None,
             if media_findings:
                 result["findings"] += media_findings
                 result["kinds"]["media"] = len(media_findings)
+                result["passed"] = False
+            line_findings, line_kinds, structures[key] = lines.check_width(
+                session, directory, ref_shot, master_shot, reference["widths"][key], master_caps[key], regions,
+                structures=key == str(widths[0]))
+            if line_findings:
+                result["findings"] += line_findings
+                for kind, count in line_kinds.items():
+                    result["kinds"][kind] = result["kinds"].get(kind, 0) + count
                 result["passed"] = False
             zooms[key] = similarity.zoom(session, directory, key, ref_shot, master_shot, reference["widths"][key],
                                          master_caps[key], regions,
@@ -198,7 +206,7 @@ def check(master: Path, run_id: str, manifest: Path | None = None,
         "gates": [g.to_dict() for g in result_gates], "match": matched,
         "font": {"findings": font_gap, "accepted": bool(font_gap and accept_gap)},
         "passed": all(g.passed for g in result_gates) and matched["passed"] and (not font_gap or accept_gap),
-        "images": images, "ssim": sims, "zooms": zooms, "media": media,
+        "images": images, "ssim": sims, "zooms": zooms, "media": media, "structures": structures,
         "reference": {w: v["shot"] for w, v in reference["widths"].items()},
         "master_shots": {w: v["shot"] for w, v in master_caps.items()},
         "seconds": round(time.monotonic() - started, 1),
