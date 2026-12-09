@@ -397,7 +397,7 @@ def _widths(reference: dict, master: dict) -> list[str]:
 def inspect(run_id: str, region: str, width: str | None = None, at: tuple[float, float] | None = None) -> dict:
     """Every element of one region, both sides, paired; with --at, only pairs whose box contains the point
     (region coordinates)."""
-    reference, master, regions, _, directory = _round_inputs(run_id)
+    reference, master, regions, report, directory = _round_inputs(run_id)
     found = next((r for r in regions if r.id == region), None)
     if found is None:
         raise cap.CaptureError(f"region {region!r} is not in the round's manifest")
@@ -416,6 +416,10 @@ def inspect(run_id: str, region: str, width: str | None = None, at: tuple[float,
             x, y, w, h = side["box"]
             return x <= at[0] <= x + w and y <= at[1] <= y + h
         out["pairs"] = [p for p in out["pairs"] if contains(p["ref"]) or contains(p["master"])]
+    # lines and bands are measured by the check itself (DOM edges, pixel structures): show the round's findings
+    stored = (report.get("match") or {}).get("widths", {}).get(width, {}).get("findings", [])
+    out["lines"] = [f for f in stored if f.split(" (", 1)[0].split(":", 1)[0] == region
+                    and f.partition(":")[2].strip().startswith(LINE_FINDINGS)]
     return {"run": run_id, "round": directory.name, "region": region, "width": width, **out}
 
 
@@ -434,6 +438,9 @@ def _side(s: dict | None) -> str:
     return "; ".join(parts)
 
 
+LINE_FINDINGS = ("edge ", "structure ")
+
+
 def render_inspect(listing: dict) -> str:
     lines = [f"{listing['region']} at {listing['width']}px (round {listing['round']}): "
              f"{len(listing['pairs'])} pairs, {len(listing['diffs'])} differences"]
@@ -444,6 +451,9 @@ def render_inspect(listing: dict) -> str:
     if listing["diffs"]:
         lines.append("differences (suggested CSS):")
         lines.extend(f"  {finding(d)}" + (f"\n    {d['css']}" if d["css"] else "") for d in listing["diffs"])
+    if listing.get("lines"):
+        lines.append("lines and bands (from the round's check):")
+        lines.extend(f"  {f.split(': ', 1)[1]}" for f in listing["lines"])
     return "\n".join(lines)
 
 

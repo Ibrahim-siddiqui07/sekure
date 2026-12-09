@@ -92,9 +92,10 @@ Look the way a person comparing the two would: region by region, not at the whol
   1. **Colours:** each text, fill, card and button. Is a label grey on one side and white on the other? Are photo and avatar placeholders the same warmth?
   2. **Text weight and brightness:** does any text look heavier, thinner, brighter or dimmer? Suffixes and small labels first.
   3. **Borders and outlines:** present on both sides, the same thickness and contrast; rings around toggles and inputs.
-  4. **Icons:** the same size, stroke weight and style (outline or filled).
-  5. **Spacing:** gaps between rows, padding inside cards, alignment of the left edges.
-  6. **Widget pattern:** which cell, tab or option is selected or highlighted, where the month starts, how many slots, rows and avatars.
+  4. **Dividers, separators and highlight bands:** the faint line between a card's header and body, the separators between grouped buttons, the grey bar behind a highlighted row or code line. They are easy to miss at a glance: look for each one on both sides.
+  5. **Icons:** the same size, stroke weight and style (outline or filled).
+  6. **Spacing:** gaps between rows, padding inside cards, alignment of the left edges.
+  7. **Widget pattern:** which cell, tab or option is selected or highlighted, where the month starts, how many slots, rows and avatars.
 - When something differs, get the exact number instead of guessing: `sekure ui inspect <run> --region <id> --at x,y` for an element, `sekure ui pick <run> --at x,y` for a colour in the reference.
 - Write each judge note in the fixlist's format: `<region> > <element>: <property> have <X> want <Y>`, with the suggested CSS when you know it. For example: `plan-2 > toggle label "inactive": color have #f2f2f2 want #8a8f98`.
 - Also list what the numbers cannot see: alignment, visual weight, hierarchy, density, spacing that is measured right but looks wrong, broken wrapping and orphans.
@@ -104,7 +105,7 @@ Look the way a person comparing the two would: region by region, not at the whol
 Start every round from `sekure ui fixlist <run>`. It turns the latest report into an ordered to-do list: region, element, property, have and want, and a suggested CSS declaration (a token when one is within ΔE 2). The other findings follow. Work down it, then the judge notes. Run `check` again.
 
 When you need an exact number, ask for it instead of guessing from a screenshot:
-- `sekure ui inspect <run> --region <id> [--at x,y] [--width W]`: every element of the region, reference and master paired by position, with colour, border, radius, opacity, shadow, font, size, weight, line height and letter-spacing, and the differences as CSS.
+- `sekure ui inspect <run> --region <id> [--at x,y] [--width W]`: every element of the region, reference and master paired by position, with colour, border, radius, opacity, shadow, font, size, weight, line height and letter-spacing, and the differences as CSS. It also lists the round's line findings for the region: `edge` (a DOM border side or sharp shadow edge missing, or another colour or width as seen) and `structure` (a line or band edge in the pixels missing, or of another contrast).
 - `sekure ui pick <run> --at x,y`: the reference screenshot's colour at that point (section pixels). `--region <id> --palette N` lists a region's N main colours by area, for photos, gradients and illustrations.
 
 Stop when every gate and every width passes, or at the round limit: 5 rounds, or 8 when the reference section has more than 150 elements. The last round prints "round limit reached".
@@ -115,3 +116,5 @@ Stop when every gate and every width passes, or at the round limit: 5 rounds, or
 - the judge notes from the last round;
 - the final `compare-<width>.png` paths, the number of images viewed, and the wall time;
 - what is still failing, and why.
+
+Say "passes the checks", never "matches fully": the checks catch what they measure, not everything a person sees.

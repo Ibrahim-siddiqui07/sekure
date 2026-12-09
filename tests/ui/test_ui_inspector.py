@@ -188,8 +188,14 @@ def test_inspect_and_fixlist_read_the_latest_round(tmp_path, monkeypatch):
         "manifest": str(manifest), "round": 1, "gates": [{"name": "focus", "passed": False, "notes": [],
                                                            "findings": [{"file": "m.html", "line": 0,
                                                                          "message": "no :focus-visible style"}]}],
-        "match": {"widths": {"1440": {"findings": ["type scale: master 13px has no reference size"]}}}}))
+        "match": {"widths": {"1440": {"findings": [
+            "type scale: master 13px has no reference size",
+            "plan-2 (e1): edge missing: horizontal 320 px at y=75 (x 0-320), 1px #323232 as seen (reference shadow)",
+            "plan-2 (e1): structure missing: 1px lighter line, horizontal 320 px at y=75 (x 0-320), 17 levels (have none)",
+            "plan-1 (e0): structure missing: edge, horizontal 40 px at y=5 (x 0-40), darker below/right by 9 levels"]}}}}))
     listing = inspector.inspect(run, "plan-2")
+    assert [f.split(":")[1].strip() for f in listing["lines"]] == ["edge missing", "structure missing"]
+    assert "lines and bands (from the round's check):" in inspector.render_inspect(listing)
     assert listing["width"] == "1440" and len(listing["pairs"]) == 5 and len(listing["diffs"]) == 1
     text = inspector.render_inspect(listing)
     assert "plan-2 at 1440px" in text and "color: var(--color-4) /* want #8a8f98, have #f2f2f2 */" in text
