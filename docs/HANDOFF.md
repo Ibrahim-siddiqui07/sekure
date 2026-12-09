@@ -1,6 +1,31 @@
 # Handoff: Sekure (2026-12-07)
 
-Read this first in a new session. The repo is `~/Developer/agents/sekure` and is published at github.com/Ibrahim-siddiqui07/sekure. `main` is at UI-2.6's merge or later and CI is green.
+Read this first in a new session. The repo is `~/Developer/agents/sekure` and is published at github.com/Ibrahim-siddiqui07/sekure. `main` is at 8c0359d (version 0.2.0) or later and CI is green.
+
+## In flight (2026-12-09): read this first
+- **Plugin 0.2.0 is published.** Plugin updates key on the version, so bump it in all five manifests when shipping (`tests/test_content.py::test_manifests_in_sync` checks them). The user has 0.2.0 installed.
+- **Live trial with the user (match mode, HTML only).** Runs are in the real `~/.sekure/ui/`, masters in `~/Developer/ui-masters/`. Neither is in this repo.
+  - **CodeRabbit "01 review" section:** run `20261209-032913-ec0493`, master `coderabbit-review/`, **at round 7 of 8**.
+    - Every visible difference is fixed. Everything left comes from slides 2 and 3 of the reference's carousel, which are clipped out of view but still counted (bug A).
+    - A scratch copy of round 8 shows only those findings.
+    - **Save round 8 for after fix A.**
+  - **CodeRabbit "Fast code. Faster chaos." section:** run `20261209-034224-b99242`, master `coderabbit-chaos/`, **at round 4 of 5**.
+    - Text, layout and gates pass at every width, and 768 and 390 pass completely. The art is our own SVG: tiles, wires, bar and beam, anchored on the bar at 43%, with a pulse animation that is off under reduced motion.
+    - Only 22 `structure` findings remain at 1440. They come from the animated canvas (bug B).
+    - **Save round 5 for after fix B.**
+  - Test master changes on a copy of the run (`HOME=<scratch> sekure ui check …`) so the user's round limit isn't used up.
+- **Checker fixes in progress:** builder agent, worktree `../sekure-ui`, branch `fix/ui-clipped-content`. Briefs sent; not merged yet.
+  - **A, clipped content:** an element whose box is entirely outside its clipping ancestors' visible box counts as hidden, like opacity-0 layers. Reuse `palette.visible_box`, with no schema bump. It applies to density, type scale and dominant style, thickness, pairing, unpaired items, inventory, edges, placement and media.
+  - **B, animated canvas or video:**
+    - Flag unstable replaced elements in the capture, and pick a deterministic frame (the page's poster or reduced-motion fallback, else the sample with the most ink).
+    - Mask the pixel checks (structure, SSIM, palette) inside that element's box and on lines crossing out of it into text regions. Keep its box, size and position checks.
+  - Both fixes: tests first with synthetic fixtures, nothing keyed to CodeRabbit, and before/after findings measured on scratch copies of the runs.
+  - **Then:** verify (suite, budget, hygiene), merge, push and bump the version. Run the final rounds on both live runs, and show the user the side-by-sides.
+- **User wishes not started yet:**
+  - a second held-out site with highlight bands (Linear's diff panel was suggested);
+  - the full stage animation for the chaos section (burst, then lining up into the beam), if the user wants it;
+  - then UI-3.
+- **Known, separate:** the CPython 3.12/3.14 `ast.parse` slowdown in slop (see item 5).
 
 ## Done
 - **Phase 1 (Foundation):** core rules (`sekure/templates/agents_core.md`), 13 skills (including `plan`), 5 agents (scout plus the 4by1 panel), profiles and presets, onboarding (`sekure detect/init`), doctor/setup (reuses tools already on PATH and the system Chrome), status line, off switch, routing hint, and a CLI shim at `bin/sekure`. Always-on cost is about 1.9k tokens.
